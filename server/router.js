@@ -37,6 +37,7 @@ const notifications = require('./services/notifications');
 const postsale = require('./services/postsale');
 const treasury = require('./services/treasury');
 const meetings = require('./services/meetings');
+const academy = require('./services/academy');
 
 function createRouter(db) {
   const routes = [];
@@ -52,6 +53,8 @@ function createRouter(db) {
   add('POST', '/api/setup', ({ req, res, body }) => auth.setup(db, req, res, body), { public: true });
   add('POST', '/api/login', ({ req, res, body }) => auth.login(db, req, res, body), { public: true });
   add('POST', '/api/logout', ({ req, res }) => auth.logout(db, req, res), { public: true });
+  // Menu Treinamentos: abre o Vero Academy já logado (sem sessão no CRM, leva à LP de consórcios)
+  add('GET', '/api/academy/abrir', ({ req, res, query }) => academy.open(db, req, res, query), { public: true });
 
   /* ---------- Integrações externas (autenticação por token da integração) ---------- */
   add('POST', '/api/integracoes/discadora/eventos', ({ req, body }) => {
@@ -70,6 +73,8 @@ function createRouter(db) {
     const integ = integrations.authenticate(db, 'api_leads', req);
     return { resultados: inbound.receiveLeads(db, integ, body) };
   }, { integration: true });
+  // Avisos do Vero Academy para o sino do CRM (autenticação pelo segredo compartilhado CRM_ACADEMY_SECRET)
+  add('POST', '/api/integracoes/academy/notificacoes', ({ req, body }) => academy.receiveNotifications(db, req, body), { integration: true });
   add('POST', '/api/integracoes/whatsapp/mensagens', ({ req, body }) => {
     const integ = integrations.authenticate(db, 'whatsapp', req);
     return { resultados: inbound.receiveMessages(db, integ, body) };

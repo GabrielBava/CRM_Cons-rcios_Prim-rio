@@ -429,3 +429,47 @@ Provedor **Fluxo do n8n na VPS** na tela do agente (seção 19). A IA roda num f
 - **VPS:** n8n 2.49.6 (banco interno SQLite; o n8n 2.x pede Postgres 17 e o do conector é o 15), base de conhecimento num Postgres 17 com pgvector separado (`base-ia`), `N8N_LISTEN_ADDRESS=0.0.0.0` (VPS sem IPv6 no Docker), execuções guardadas por 14 dias. O instalador do conector reconhece o n8n (`n8n.env` + `docker-compose.n8n.yml`, `COMPOSE_FILE` no `.env`) e o mantém ao rodar de novo. O n8n usa cerca de 400 MB: recomendado VPS de 2 GB.
 - **Caminho até o CRM:** algumas redes de VPS (Locaweb) não alcançam os endereços novos da Vercel (64.29.17.x, 216.198.79.x): a conexão fica esperando até o tempo acabar. Os instaladores testam `GET /api/saude`. Se o caminho normal não responde, testam outros endereços da Vercel (76.76.21.21, 76.76.21.98, 216.198.79.1, 64.29.17.1; a Vercel atende o site em qualquer um deles). O primeiro que responder fica fixo em `extra_hosts` do conector e do n8n (`crm.env`, `docker-compose.crm.yml`). Isso também resolve o aviso do conector ao CRM (respostas dos leads). Sem nenhum caminho, o instalador do n8n mostra um bloco de diagnóstico (DNS, cada endereço, GitHub, Vercel e Google) e para. No instalador do conector, o teste é opcional (`CRM_URL=...`).
 - **Testes:** `test/api.test.js` (token, mensagem repassada, ações, resposta, ocupada, turno expirado, R1, Assumir/Devolver, falha, modo de teste, base de conhecimento). Teste ponta a ponta feito com os instaladores (conector + n8n) e um Gemini simulado: triagem, horários, R1 agendada, consulta à base, falha do modelo, Assumir/Devolver e mensagens seguidas.
+
+## 22. Vero Academy (treinamentos com login único)
+
+O item **Treinamentos** do menu abre o Vero Academy numa nova guia, já logado com a conta do CRM. O Academy é a plataforma de treinamentos da Vero: trilhas, apostilas, avaliações e dúvidas.
+
+**Quem está logado no CRM.** O CRM assina um token com quem é a pessoa: e-mail, nome e perfil.
+- O token vale 60 segundos e uma única vez.
+- O Academy confere a assinatura com o segredo compartilhado e abre a sessão.
+- No primeiro acesso, o Academy cria a conta com o perfil equivalente: administrador vira administrador, gestor vira líder, e especialista e leitura viram colaborador.
+- Administradores e líderes confirmam a verificação em duas etapas do Academy.
+
+**Quem não está logado no CRM.** Vai para a tela inicial do site, a LP de consórcios (`/lp/`, ou o endereço de `ACADEMY_SEM_LOGIN_URL`).
+
+**Quem tenta abrir o Academy por fora.** O Academy manda de volta para `GET /api/academy/abrir` do CRM:
+- com sessão no CRM, a pessoa entra;
+- sem sessão, cai na LP.
+
+No Academy, e-mail e senha valem só como acesso de emergência de administradores.
+
+**Senha provisória.** Quem ainda está com a senha provisória troca primeiro no CRM.
+
+**Avisos.**
+- O Academy envia ao sino do CRM os avisos de cada pessoa por `POST /api/integracoes/academy/notificacoes`. São avisos como nova dúvida de colaborador (para o líder da área e os administradores), prazos, avaliações e certificados.
+- O item Treinamentos mostra quantos avisos ainda não foram vistos.
+- Clicar num aviso abre o Academy no ponto certo (por exemplo, na dúvida, para responder).
+- Abrir o Academy pelo menu marca os avisos dele como vistos.
+
+**Configuração na Vercel.** Em Settings › Environment Variables, marque Production e Preview e, depois, faça Redeploy nos dois projetos.
+
+| Projeto | Variável | Valor |
+| --- | --- | --- |
+| CRM | `ACADEMY_URL` | endereço do Academy (ex.: `https://academy.veroconsorciosbr.com.br`) |
+| CRM | `CRM_ACADEMY_SECRET` | segredo gerado uma vez: `openssl rand -base64 48` |
+| CRM (opcional) | `ACADEMY_SEM_LOGIN_URL` | para onde vai quem não está logado no CRM (padrão `/lp/`) |
+| Academy | `CRM_URL` | endereço deste CRM (ex.: `https://crm.veroconsorciosbr.com.br`) |
+| Academy | `CRM_ACADEMY_SECRET` | **o mesmo valor** cadastrado no CRM |
+
+Sem essas variáveis, o item Treinamentos continua abrindo os materiais internos do CRM, como antes.
+
+**Segurança.**
+- O segredo nunca trafega. Dele saem duas chaves, uma para assinar o login e outra para os avisos (enviada só por HTTPS).
+- O destino depois do login é sempre um caminho dentro do Academy, sem redirecionamento para outros sites.
+- Contas desligadas no Academy continuam bloqueadas.
+- Cada entrada fica registrada na auditoria do Academy.

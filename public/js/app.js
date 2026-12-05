@@ -1,6 +1,6 @@
 // Estrutura da aplicação: autenticação, navegação, busca global e roteamento.
 import { get, post, setUnauthorizedHandler } from './api.js';
-import { html, render, state, $, $$, on, toastError, relBadge, can, fresh, avatar, relTime } from './ui.js';
+import { html, raw, render, state, $, $$, on, toastError, relBadge, can, fresh, avatar, relTime } from './ui.js';
 import { quickCreateContact } from './forms.js';
 import * as dashboard from './views/dashboard.js';
 import * as leads from './views/leads.js';
@@ -95,7 +95,14 @@ const EXTRA = {
   'meu-cadastro': [profileView, null, null],
   integracao: [onboardingView, null, 'treinamentos'],
 };
-const navLink = ([k, label, ic]) => html`<a href="#/${k}" data-nav="${k}" title="${label}">${icon(ic)}<span>${label}</span>${k.startsWith('comunicacao/') ? html`<b class="nav-count" data-count="${k.split('/')[1]}" hidden></b>` : ''}</a>`;
+const navLink = ([k, label, ic]) => {
+  // Treinamentos com o Vero Academy configurado: abre o Academy em nova guia, já logado (login único),
+  // com o contador de avisos do Academy ainda não vistos (ex.: nova dúvida de colaborador)
+  if (k === 'treinamentos' && state.meta?.settings?.academy) {
+    return html`<a href="/api/academy/abrir" target="_blank" rel="noopener" data-nav="${k}" title="${label}: abre o Academy em nova guia">${icon(ic)}<span>${label}</span><b class="nav-count" data-count="treinamentos" hidden></b></a>`;
+  }
+  return html`<a href="#/${k}" data-nav="${k}" title="${label}">${icon(ic)}<span>${label}</span>${k.startsWith('comunicacao/') ? html`<b class="nav-count" data-count="${k.split('/')[1]}" hidden></b>` : ''}</a>`;
+};
 const allowed = (mod) => !mod || (state.user?.modules || []).includes(mod);
 // Financeiro da empresa: quem não tem o módulo, mas é responsável por lançamentos, abre pagar/receber pelos avisos.
 const finAccess = () => allowed('financeiro') || !!state.user?.fin_responsible;
@@ -366,6 +373,12 @@ function shell() {
     post('/api/notificacoes/lidas', { ids: [Number(a.dataset.notif)] }).then(() => loadNotifications(false)).catch(() => {});
     closeMenus();
   });
+  // Treinamentos abre o Academy em nova guia e marca os avisos dele como vistos: o contador some na hora
+  on(app, 'click', 'a[href="/api/academy/abrir"]', () => {
+    const b = $('[data-count="treinamentos"]', app);
+    if (b) b.hidden = true;
+    setTimeout(() => loadNotifications(false), 1500);
+  });
   setupSearch();
   startNotifications();
 }
@@ -417,7 +430,7 @@ async function loadNotifications(renderPanel) {
   if (!renderPanel && panel.hidden) return;
   render(panel, html`<div class="np-head"><strong>Notificações</strong>${d.unread ? html`<button type="button" class="link-btn" data-act="notif-all">Marcar todas como lidas</button>` : ''}</div>
     <div class="np-list">${d.rows.length
-      ? d.rows.map((n) => html`<a href="${n.link || '#/painel'}" class="np-item lvl-${n.level} ${n.read_at ? '' : 'unread'}" data-notif="${n.id}">
+      ? d.rows.map((n) => html`<a href="${n.link || '#/painel'}" ${String(n.link || '').startsWith('/api/academy/') ? raw('target="_blank" rel="noopener"') : ''} class="np-item lvl-${n.level} ${n.read_at ? '' : 'unread'}" data-notif="${n.id}">
           <span class="np-dot" aria-hidden="true"></span><span class="np-text"><strong>${n.title}</strong>${n.body ? html`<small>${n.body}</small>` : ''}<small class="muted">${relTime(n.created_at)}</small></span></a>`)
       : html`<div class="empty small">Nenhuma notificação por enquanto.</div>`}</div>`);
 }
