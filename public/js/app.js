@@ -132,16 +132,16 @@ function previewBackLink(show) {
 
 async function boot() {
   stopNotifications();
-  previewBackLink(/^#\/(ficha|nps|proposta)\//.test(location.hash));
+  previewBackLink(/^#\/(ficha|nps)\//.test(location.hash));
   // Link enviado ao cliente: página pública, sem login
   const pub = location.hash.match(/^#\/ficha\/([A-Za-z0-9_-]+)/);
   if (pub) return publicForm.show(app, pub[1]);
   // Pesquisa de satisfação enviada ao cliente: página pública, sem login
   const nps = location.hash.match(/^#\/nps\/([A-Za-z0-9_-]+)/);
   if (nps) return publicForm.showNps(app, nps[1]);
-  // Proposta on-line enviada ao cliente (link rastreável): página pública, sem login
+  // Proposta on-line enviada ao cliente (link rastreável): os links antigos (#/proposta/<código>) abrem a página nova
   const prop = location.hash.match(/^#\/proposta\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
-  if (prop) return import('./views/proposal-page.js').then((m) => m.show(app, prop[1], new URLSearchParams(prop[2] || '')));
+  if (prop) return location.replace(`${location.pathname.replace(/[^/]*$/, '')}proposta/${prop[1]}${prop[2] ? `?${prop[2]}` : ''}`);
   setUnauthorizedHandler(() => showLogin('Sua sessão expirou. Entre novamente.'));
   try {
     const s = await get('/api/setup');

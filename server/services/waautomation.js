@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Avisos por WhatsApp para o responsável: novo lead no CRM e R1 agendada.
+ * Avisos por WhatsApp para o responsável: novo lead no CRM, R1 agendada e o cliente no link da proposta (aceite pelo
+ * botão "Avançar" e dúvida enviada pelo botão "Tirar dúvidas").
  *
  * O aviso entra numa fila (wa_automation_log) junto com o evento (cadastro, distribuição, agendamento) e é enviado logo
  * depois da requisição (e pelas rotinas, que tentam de novo as falhas), pelo número do WhatsApp Lite escolhido, para o
@@ -13,6 +14,8 @@ const { badRequest, forbidden, nowIso } = require('../util');
 const TZ = 'America/Sao_Paulo';
 const DEFAULT_NEW_LEAD = '🚨 *NOVO LEAD NO CRM!*\n\n*Nome:* {{nome_lead}}\n*Origem:* {{origem}}\n*Campanha:* {{campanha}}';
 const DEFAULT_R1 = '📅 *NOVA R1 AGENDADA!*\n\n*Lead:* {{nome_lead}}\n*Data:* {{data_reuniao}}\n*Horário:* {{horario_reuniao}}\n🔗 *Link da Call:* {{link_reuniao}}';
+const DEFAULT_ADVANCE = '✅ *CLIENTE DEU ACEITE NA PROPOSTA!*\n\n*Proposta:* {{proposta}}\n*Cliente:* {{nome_lead}}\n*Valor:* {{valor}}\n*Categoria:* {{categoria}}\n\nO cliente clicou em Avançar e está preenchendo a ficha da pré-venda.';
+const DEFAULT_QUESTION = '❓ *DÚVIDA NA PROPOSTA*\n\n*Proposta:* {{proposta}}\n*Cliente:* {{nome_lead}}\n*Dúvida:* {{duvida}}\n\nResponda o cliente o quanto antes.';
 // rev 2: o responsável recebe o aviso mesmo quando ele próprio cadastrou o lead ou agendou a reunião, e a R2 também avisa
 const REV = 2;
 const DEFAULTS = {
@@ -22,11 +25,19 @@ const DEFAULTS = {
   skip_self: false,
   new_lead: { enabled: true, template: DEFAULT_NEW_LEAD },
   r1: { enabled: true, r2: true, template: DEFAULT_R1 },
+  proposal: { enabled: true, template: DEFAULT_ADVANCE, question: true, question_template: DEFAULT_QUESTION },
 };
-const KINDS = { novo_lead: 'Novo lead', r1_agendada: 'R1 agendada', novo_lead_teste: 'Teste · novo lead', r1_agendada_teste: 'Teste · R1 agendada' };
+const KINDS = {
+  novo_lead: 'Novo lead', r1_agendada: 'R1 agendada', proposta_avancar: 'Proposta aceita no link', proposta_duvida: 'Dúvida na proposta',
+  novo_lead_teste: 'Teste · novo lead', r1_agendada_teste: 'Teste · R1 agendada', proposta_avancar_teste: 'Teste · proposta aceita', proposta_duvida_teste: 'Teste · dúvida na proposta',
+};
+const PROPOSAL_VARS = [['nome_lead', 'nome do cliente'], ['proposta', 'código da proposta'], ['valor', 'valor (crédito)'], ['categoria', 'categoria'], ['administradora', 'administradora'],
+  ['parcela', 'parcela inicial'], ['telefone_lead', 'telefone do cliente'], ['responsavel', 'responsável'], ['link_lead', 'link do lead no CRM']];
 const VARS = {
   novo_lead: [['nome_lead', 'nome do lead'], ['origem', 'origem'], ['campanha', 'campanha'], ['origem_campanha', 'origem · campanha'], ['telefone_lead', 'telefone do lead'], ['responsavel', 'responsável'], ['link_lead', 'link do lead no CRM']],
   r1_agendada: [['nome_lead', 'nome do lead'], ['data_reuniao', 'data'], ['horario_reuniao', 'horário'], ['link_reuniao', 'link da call'], ['tipo_reuniao', 'R1 ou R2'], ['telefone_lead', 'telefone do lead'], ['responsavel', 'responsável'], ['link_lead', 'link do lead no CRM']],
+  proposta_avancar: PROPOSAL_VARS,
+  proposta_duvida: [...PROPOSAL_VARS.slice(0, 2), ['duvida', 'dúvida do cliente'], ...PROPOSAL_VARS.slice(2)],
 };
 const STATUS_LABEL = {
   pendente: 'Na fila', enviando: 'Enviando', enviada: 'Enviada', simulada: 'Enviada (modo de teste)', falhou: 'Falhou', sem_numero: 'Responsável sem WhatsApp no perfil',
@@ -50,6 +61,7 @@ function config(db) {
     rev: REV,
     new_lead: { ...DEFAULTS.new_lead, ...(s.new_lead || {}) },
     r1: { ...DEFAULTS.r1, ...(s.r1 || {}) },
+    proposal: { ...DEFAULTS.proposal, ...(s.proposal || {}) },
   };
 }
 
@@ -105,6 +117,25 @@ function leadVars(db, contactId) {
   };
 }
 
+/** Variáveis da proposta: código, valor, categoria, administradora e parcela, além das do lead. */
+function proposalVars(db, proposalId, extra = {}) {
+  const p = db.prepare('SELECT p.*, a.name AS adm_name FROM proposals p LEFT JOIN administrators a ON a.id = p.administrator_id WHERE p.id = ?').get(Number(proposalId));
+  if (!p) return null;
+  const money = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  const area = p.area || 'consorcio';
+  const cat = p.category ? optionLabel(db, 'categoria_credito', p.category) || p.category : null;
+  const areaLabel = { consorcio: 'Consórcio', planejamento: 'Planejamento financeiro', seguros: 'Seguros', investimentos: 'Investimentos' }[area] || area;
+  return {
+    ...leadVars(db, p.contact_id),
+    proposta: String(p.code).replace(/-v\d+$/, ''),
+    valor: money(p.credit_value),
+    categoria: area === 'consorcio' ? `Consórcio${cat ? ` · ${cat}` : ''}${p.consortium_kind === 'contemplada' ? ' (carta contemplada)' : ''}` : areaLabel,
+    administradora: p.adm_name || '—',
+    parcela: money(p.initial_installment),
+    duvida: String(extra.duvida || '').slice(0, 600),
+  };
+}
+
 function meetingVars(db, taskId) {
   const t = db.prepare('SELECT t.*, u.name AS assigned_name FROM tasks t LEFT JOIN users u ON u.id = t.assigned_to WHERE t.id = ?').get(Number(taskId));
   if (!t) return null;
@@ -125,24 +156,31 @@ function meetingVars(db, taskId) {
  * Coloca o aviso na fila (chamado dentro do evento, sem rede). Não avisa quando o próprio responsável fez a ação
  * (opção), não repete o mesmo aviso para a mesma pessoa e registra quando falta o WhatsApp do responsável.
  */
-function enqueue(db, kind, { contactId = null, taskId = null, userId, byUserId = null } = {}) {
+function enqueue(db, kind, { contactId = null, taskId = null, proposalId = null, userId, byUserId = null, extra = {} } = {}) {
   try {
     const cfg = config(db);
     if (!cfg.enabled || !userId) return null;
     if (kind === 'novo_lead' && !cfg.new_lead.enabled) return null;
     if (kind === 'r1_agendada' && !cfg.r1.enabled) return null;
+    if (kind === 'proposta_avancar' && !cfg.proposal.enabled) return null;
+    if (kind === 'proposta_duvida' && !cfg.proposal.question) return null;
     let vars;
-    if (kind === 'r1_agendada') {
+    if (kind === 'proposta_avancar' || kind === 'proposta_duvida') vars = proposalVars(db, proposalId, extra);
+    else if (kind === 'r1_agendada') {
       const t = db.prepare('SELECT meeting_kind FROM tasks WHERE id = ?').get(Number(taskId));
       if (!t || ((t.meeting_kind || 'r1') === 'r2' && !cfg.r1.r2)) return null;
       vars = meetingVars(db, taskId);
     } else vars = leadVars(db, contactId);
     if (!vars) return null;
+    const template = { r1_agendada: cfg.r1.template, proposta_avancar: cfg.proposal.template, proposta_duvida: cfg.proposal.question_template }[kind] || cfg.new_lead.template;
+    const body = fill(template, vars).trim();
+    // Não repete o mesmo aviso: R1 pela reunião, novo lead pelo lead, proposta pelo texto (cada dúvida é um aviso)
     const dup = kind === 'r1_agendada'
       ? db.prepare('SELECT 1 FROM wa_automation_log WHERE kind = ? AND task_id = ? AND user_id = ?').get(kind, Number(taskId), Number(userId))
-      : db.prepare('SELECT 1 FROM wa_automation_log WHERE kind = ? AND contact_id = ? AND user_id = ?').get(kind, Number(contactId), Number(userId));
+      : kind === 'novo_lead'
+        ? db.prepare('SELECT 1 FROM wa_automation_log WHERE kind = ? AND contact_id = ? AND user_id = ?').get(kind, Number(contactId), Number(userId))
+        : db.prepare('SELECT 1 FROM wa_automation_log WHERE kind = ? AND contact_id = ? AND user_id = ? AND body = ?').get(kind, Number(contactId), Number(userId), body);
     if (dup) return null;
-    const body = fill(kind === 'r1_agendada' ? cfg.r1.template : cfg.new_lead.template, vars).trim();
     const phone = userNumber(db, userId);
     // Opção "não avisar quando o próprio responsável fez a ação": fica registrado, para ninguém achar que falhou
     const self = cfg.skip_self && byUserId && Number(byUserId) === Number(userId);
@@ -210,14 +248,14 @@ function view(db, user) {
     .map((r) => ({ ...r, kind_label: KINDS[r.kind] || r.kind, status_label: STATUS_LABEL[r.status] || r.status }));
   return {
     config: cfg, can_edit: user.role === 'admin', instances, sender: inst ? { id: inst.id, name: inst.name, phone: inst.phone, connected: inst.status === 'conectado' } : null,
-    recipients: team, users_without_number: missing, recent, vars: VARS, defaults: { new_lead: DEFAULT_NEW_LEAD, r1: DEFAULT_R1 },
+    recipients: team, users_without_number: missing, recent, vars: VARS, defaults: { new_lead: DEFAULT_NEW_LEAD, r1: DEFAULT_R1, proposal: DEFAULT_ADVANCE, question: DEFAULT_QUESTION },
   };
 }
 
 function save(db, user, data = {}) {
   if (user.role !== 'admin') throw forbidden('Só o administrador configura os avisos por WhatsApp.');
   const c = config(db);
-  const next = { ...c, new_lead: { ...c.new_lead }, r1: { ...c.r1 } };
+  const next = { ...c, new_lead: { ...c.new_lead }, r1: { ...c.r1 }, proposal: { ...c.proposal } };
   if (data.enabled !== undefined) next.enabled = !!data.enabled;
   if (data.skip_self !== undefined) next.skip_self = !!data.skip_self;
   if (data.instance_id !== undefined) {
@@ -240,15 +278,21 @@ function save(db, user, data = {}) {
     if (data.r1.r2 !== undefined) next.r1.r2 = !!data.r1.r2;
     if (data.r1.template !== undefined) next.r1.template = tpl(data.r1.template, 'R1 agendada');
   }
+  if (data.proposal) {
+    if (data.proposal.enabled !== undefined) next.proposal.enabled = !!data.proposal.enabled;
+    if (data.proposal.template !== undefined) next.proposal.template = tpl(data.proposal.template, 'proposta aceita');
+    if (data.proposal.question !== undefined) next.proposal.question = !!data.proposal.question;
+    if (data.proposal.question_template !== undefined) next.proposal.question_template = tpl(data.proposal.question_template, 'dúvida na proposta');
+  }
   setSetting(db, 'wa_automations', next);
-  audit(db, user, 'integration', null, 'avisos_whatsapp', { enabled: next.enabled, novo_lead: next.new_lead.enabled, r1: next.r1.enabled });
+  audit(db, user, 'integration', null, 'avisos_whatsapp', { enabled: next.enabled, novo_lead: next.new_lead.enabled, r1: next.r1.enabled, proposta: next.proposal.enabled, duvida: next.proposal.question });
   return view(db, user);
 }
 
 /** Envia agora para o WhatsApp de quem está testando um exemplo do aviso (com dados de exemplo). */
 async function sendTest(db, user, data = {}) {
   if (user.role !== 'admin') throw forbidden('Só o administrador testa os avisos por WhatsApp.');
-  const kind = data.kind === 'r1_agendada' ? 'r1_agendada' : 'novo_lead';
+  const kind = ['r1_agendada', 'proposta_avancar', 'proposta_duvida'].includes(data.kind) ? data.kind : 'novo_lead';
   const cfg = config(db);
   const phone = userNumber(db, user.id);
   if (!phone) throw badRequest('Cadastre o seu WhatsApp em Meu perfil para receber o teste.');
@@ -257,8 +301,11 @@ async function sendTest(db, user, data = {}) {
   const sample = {
     nome_lead: 'Maria Exemplo', origem: 'Landing page', campanha: 'Consórcio Imóvel', origem_campanha: 'Landing page · Consórcio Imóvel', telefone_lead: '(51) 99999-0000',
     responsavel: user.name, link_lead: crmLink(db, 0), data_reuniao: 'Segunda-feira, 01/12', horario_reuniao: '10:00 às 10:45', link_reuniao: 'https://meet.google.com/abc-defg-hij', tipo_reuniao: 'R1',
+    proposta: 'PR-000123', valor: 'R$ 200.000,00', categoria: 'Consórcio · Imóvel', administradora: 'Porto Seguro', parcela: 'R$ 1.016,67',
+    duvida: 'A parcela pode ser reduzida até a contemplação?',
   };
-  const template = data.template !== undefined ? String(data.template) : kind === 'r1_agendada' ? cfg.r1.template : cfg.new_lead.template;
+  const template = data.template !== undefined ? String(data.template)
+    : { r1_agendada: cfg.r1.template, proposta_avancar: cfg.proposal.template, proposta_duvida: cfg.proposal.question_template }[kind] || cfg.new_lead.template;
   const body = fill(template, sample).trim();
   const r = await require('./walite').sendSystemText(db, inst.id, phone, body);
   db.prepare('INSERT INTO wa_automation_log (kind, user_id, phone, body, status, wamid, attempts, created_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
@@ -266,4 +313,4 @@ async function sendTest(db, user, data = {}) {
   return { ok: true, simulated: !!r.simulated, to: phone, body };
 }
 
-module.exports = { config, enqueue, flush, isOwnNotice, view, save, sendTest, fill, waNumber, DEFAULT_NEW_LEAD, DEFAULT_R1 };
+module.exports = { config, enqueue, flush, isOwnNotice, view, save, sendTest, fill, waNumber, DEFAULT_NEW_LEAD, DEFAULT_R1, DEFAULT_ADVANCE, DEFAULT_QUESTION };

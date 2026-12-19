@@ -1037,7 +1037,7 @@ export async function proposalDetail(id, onChange) {
         try {
           await post(`/api/propostas/${p.id}/status`, { status: s, accepted_channel: form.accepted_channel?.value, accepted_at: form.accepted_at?.value, refusal_reason: form.refusal_reason?.value, refusal_notes: form.refusal_notes?.value, retake_at: form.retake_at?.value || undefined, sent_channel: form.sent_channel?.value });
           if (s === 'aprovada') toast('Aceite registrado. A pré-venda foi aberta (veja em Pré-venda).');
-          else if (s === 'apresentada') toast('Proposta enviada: a régua de follow-up (Dia 0 a Dia 21) foi criada na agenda.');
+          else if (s === 'apresentada') toast('Proposta enviada: a régua de follow-up (Dia 0 a Dia 14) foi criada na agenda.');
           else toast('Status atualizado.');
           close(true);
           onChange?.();

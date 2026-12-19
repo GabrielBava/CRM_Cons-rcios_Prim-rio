@@ -797,6 +797,7 @@ const DEFAULT_OPTIONS = {
     ['telefone', 'Telefone'],
     ['presencial', 'Presencial'],
     ['assinatura_digital', 'Assinatura digital'],
+    ['link_proposta', 'Link da proposta (botão Avançar)'],
   ],
   motivo_recusa_proposta: MOTIVOS_RECUSA,
   // Motivos de insatisfação na pesquisa de satisfação (NPS) do pós-venda
@@ -973,7 +974,7 @@ const DEFAULT_STAGES = [
   ['Qualificação', 'aberta', 'qualificado', 5, 'Conversa realizada. Objetivo: entender objetivo, valor, capacidade e prazo, e agendar a R1.'],
   ['R1', 'aberta', 'r1', 7, 'Primeira reunião (R1): diagnóstico, apresentação da Vero e da estratégia. Cliente que não compareceu fica marcado como NS (no-show) e é remarcado.'],
   ['R2', 'aberta', 'r2', 7, 'Segunda reunião (R2): apresentação da proposta e da estratégia montada a partir da R1, com o decisor.'],
-  ['Negociação', 'aberta', 'negociacao', 10, 'Proposta apresentada. Seguir a régua de follow-up (Dia 0 a Dia 21), ajustar a proposta e conduzir até o aceite.'],
+  ['Negociação', 'aberta', 'negociacao', 10, 'Proposta apresentada. Seguir a régua de follow-up (Dia 0 a Dia 14), ajustar a proposta e conduzir até o aceite.'],
   ['Venda', 'ganho', 'venda', null, 'Venda confirmada com o pagamento da primeira parcela. Entra automaticamente pela tela de Vendas.'],
   ['Nutrição futura', 'nutricao', 'nutricao', null, 'Arquivado: sem momento agora. Registrar o motivo e a data para retomar o contato.'],
   ['Perdido', 'perdido', 'perdido', null, 'Arquivado: negócio encerrado. O motivo da perda (MP) alimenta os relatórios.'],
@@ -1366,6 +1367,18 @@ function seedDefaults(db) {
     if (t) db.prepare("UPDATE trainings SET title = ?, description = ?, content = ?, quiz = ?, updated_at = ? WHERE track = 'consorcios' AND title = '7. Follow-up de propostas: esteira D0 a D+10'").run(t.title, t.description, t.content, JSON.stringify(t.quiz || []), now);
     db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v14_regua', 'true')").run();
   }
+  // v16: régua de follow-up de 14 dias (Dia 0, 2, 5, 7 e 14) e aceite pelo botão "Avançar" no link da proposta
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migr_v16_proposta'").get()) {
+    if (!db.prepare("SELECT 1 FROM options WHERE list = 'canal_aceite' AND value = 'link_proposta'").get()) {
+      const pos = db.prepare("SELECT COALESCE(MAX(position), -1) AS p FROM options WHERE list = 'canal_aceite'").get().p + 1;
+      db.prepare("INSERT INTO options (list, value, label, position, flags) VALUES ('canal_aceite', 'link_proposta', 'Link da proposta (botão Avançar)', ?, '{}')").run(pos);
+    }
+    const { TRAININGS } = require('./services/onboarding-content');
+    const t = TRAININGS.find((x) => x.title.startsWith('7. Follow-up de propostas'));
+    if (t) db.prepare("UPDATE trainings SET title = ?, description = ?, content = ?, quiz = ?, updated_at = ? WHERE track = 'consorcios' AND title = '7. Follow-up de propostas: régua Dia 0 a Dia 21'").run(t.title, t.description, t.content, JSON.stringify(t.quiz || []), now);
+    db.prepare("UPDATE pipeline_stages SET playbook = REPLACE(playbook, 'Dia 0 a Dia 21', 'Dia 0 a Dia 14') WHERE key = 'negociacao' AND playbook LIKE '%Dia 0 a Dia 21%'").run();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v16_proposta', 'true')").run();
+  }
   // Central de documentos: pastas padrão (o administrador cria subpastas dentro delas)
   if (db.prepare('SELECT COUNT(*) AS n FROM doc_folders').get().n === 0) {
     const ins = db.prepare('INSERT INTO doc_folders (name, description, position, system, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)');
@@ -1529,6 +1542,9 @@ const ADDED_COLUMNS = {
     ['pricing', 'TEXT'], ['plan_model', 'TEXT'],
     // Propostas de todas as áreas: consórcio (simulador) e seguros, planejamento financeiro e investimentos (registro direto)
     ['area', "TEXT NOT NULL DEFAULT 'consorcio'"], ['description', 'TEXT'],
+    // Resumo do simulador (a página on-line mostra o mesmo conteúdo do PDF), dúvidas do cliente no link e PDFs gerados
+    ['sim_snapshot', 'TEXT'], ['link_questions', 'INTEGER NOT NULL DEFAULT 0'], ['link_last_question_at', 'TEXT'], ['link_last_question', 'TEXT'],
+    ['pdf_count', 'INTEGER NOT NULL DEFAULT 0'], ['pdf_last_at', 'TEXT'], ['pdf_last_by', 'INTEGER REFERENCES users(id)'],
   ],
   pre_sales: [
     ['payment_method', 'TEXT'], ['payment_sent_at', 'TEXT'], ['payment_date', 'TEXT'], ['payment_attachment_id', 'INTEGER'],

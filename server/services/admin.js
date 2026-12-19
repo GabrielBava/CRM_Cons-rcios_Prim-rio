@@ -329,6 +329,12 @@ function saveSettings(db, user, data) {
     if (u && !/^https?:\/\/[^\s]+$/i.test(u)) throw badRequest('Endereço do simulador de propostas inválido (use http:// ou https://).');
     setSetting(db, 'proposal_simulator_url', u);
   }
+  // Endereço público da página da proposta (ex.: https://veroconsorciosbr.com.br/proposta, no site da Vero)
+  if (data.proposal_public_url !== undefined) {
+    const u = String(data.proposal_public_url || '').trim().replace(/\/+$/, '');
+    if (u && !/^https:\/\/[^\s/]+(\/[^\s?#]*)?$/i.test(u)) throw badRequest('Endereço público da proposta inválido: use https:// e o caminho da pasta (ex.: https://veroconsorciosbr.com.br/proposta).');
+    setSetting(db, 'proposal_public_url', u);
+  }
   if (data.doc_checklist !== undefined) {
     const dc = data.doc_checklist;
     if (!dc || typeof dc !== 'object' || !Array.isArray(dc.PF) || !Array.isArray(dc.PJ)) throw badRequest('Checklist de documentos inválido.');
@@ -392,6 +398,7 @@ function meta(db, user) {
       company_name: getSetting(db, 'company_name') || '',
       nps_link_days: getSetting(db, 'nps_link_days'),
       proposal_simulator_url: getSetting(db, 'proposal_simulator_url') || '',
+      proposal_public_url: getSetting(db, 'proposal_public_url') || '',
       presale_alert_hours: getSetting(db, 'presale_alert_hours') || 24,
       funnel_sequential: getSetting(db, 'funnel_sequential') !== false,
       logout_url: getSetting(db, 'logout_url') || '',

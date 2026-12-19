@@ -163,29 +163,32 @@ Em **Meu cadastro › Google Agenda**, conecte a sua agenda (uma única vez). As
     ],
   },
   {
-    title: '7. Follow-up de propostas: régua Dia 0 a Dia 21',
+    title: '7. Follow-up de propostas: régua Dia 0 a Dia 14',
     category: 'processo_comercial',
     duration_min: 15,
-    description: 'Régua de follow-up depois do envio da proposta, link rastreável e modelos de mensagem.',
+    description: 'Régua de follow-up depois do envio da proposta (ciclo de 14 dias), link rastreável, dúvidas e aceite do cliente.',
     content: `## Régua de follow-up
 
-Ao marcar a proposta como **apresentada** (ou ao enviar pelo botão do WhatsApp na guia Propostas), o CRM cria as tarefas da régua na sua agenda: **Dia 0, Dia 2, Dia 5, Dia 9, Dia 14 e Dia 21** (dias corridos; sábado e domingo passam para segunda). Cada tarefa traz o roteiro do contato e um modelo de mensagem.
+Ao marcar a proposta como **apresentada** (ou ao enviar pelo botão do WhatsApp na guia Propostas), o CRM cria as tarefas da régua na sua agenda: **Dia 0, Dia 2, Dia 5, Dia 7 e Dia 14** (dias corridos; sábado e domingo passam para segunda). O ciclo da proposta de consórcio fecha em 14 dias. Cada tarefa traz o roteiro do contato e um modelo de mensagem.
 
-- **Dia 0 · envio:** envie o link da proposta e confirme se o cliente conseguiu abrir.
-- **Dia 2 · dúvidas:** retome o objetivo do cliente e esclareça parcela, prazo e contemplação.
-- **Dia 5 · valor:** compare com a alternativa dele (financiamento, aluguel, aplicação).
-- **Dia 9 · fechamento:** proponha o próximo passo concreto (cadastro para adesão).
-- **Dia 14 · ajuste:** entenda o que trava e ofereça outro crédito, prazo ou parcela.
-- **Dia 21 · decisão:** "{nome}, o projeto continua de pé? Se preferir, ajusto a proposta ou retomamos mais para frente."
+- **Dia 0 · envio:** envie o link da proposta e explique como ela foi montada.
+- **Dia 2 · dúvidas e objeções:** pergunte o que ficou de dúvida e ofereça uma reunião rápida para revisar a proposta.
+- **Dia 5 · relacionamento:** contato leve, sem pressão, retomando o objetivo do cliente.
+- **Dia 7 · ajuste e interesse:** confirme se a proposta faz sentido e ofereça um ajuste (crédito, prazo, parcela ou lance).
+- **Dia 14 · encerramento:** "{nome}, você tem interesse em seguir agora? Se não for o momento, encerro a proposta por aqui e fico à disposição."
 
 ## Link da proposta
 
-O link on-line mostra a proposta no celular do cliente. Na guia Propostas você vê se ele ainda não abriu (**Aguardando**), quando abriu (**Lido**, com data e hora), quanto tempo ficou e quantas vezes acessou. Se ele clicar em **Quero avançar**, você recebe um aviso e uma tarefa de contato imediato: ligue na hora.
+O link on-line mostra a proposta no celular do cliente, no mesmo modelo do PDF. Na guia Propostas você vê se ele ainda não abriu (**Aguardando**), quando abriu (**Lido**, com data e hora), quanto tempo ficou e quantas vezes acessou.
+
+No fim da página o cliente tem dois botões:
+- **Tirar dúvidas (amarelo):** ele escreve a dúvida e você recebe na hora, no CRM e no seu WhatsApp, com uma tarefa de retorno.
+- **Avançar (verde):** é o aceite. O CRM marca a proposta como aceita, abre a pré-venda e leva o cliente direto para a ficha cadastral, que ele mesmo preenche. Você recebe o aviso no WhatsApp.
 
 Proposta aceita encerra a régua e abre a pré-venda; recusada pede o motivo (e, se quiser, a data para retomar).`,
     quiz: [
       { question: 'Quando a régua de follow-up começa?', options: ['Quando a proposta é marcada como enviada ao cliente', 'Quando o lead entra no funil'], correct: 0 },
-      { question: 'O que fazer quando o cliente clica em "Quero avançar" no link?', options: ['Esperar o próximo passo da régua', 'Ligar na hora: o CRM cria uma tarefa de contato imediato'], correct: 1 },
+      { question: 'O que acontece quando o cliente clica em "Avançar" no link?', options: ['Nada: o especialista precisa registrar o aceite', 'A proposta é aceita, a pré-venda abre e o cliente vai direto para a ficha cadastral'], correct: 1 },
     ],
   },
 ];

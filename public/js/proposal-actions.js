@@ -4,8 +4,17 @@ import { get, post } from './api.js';
 import { html, render, $, on, modal, toast, toastError, fmtDateTime, can, badge, empty } from './ui.js';
 import { icon } from './icons.js';
 
-const base = (publicUrl) => (publicUrl ? `${String(publicUrl).replace(/\/$/, '')}/` : location.href.split('#')[0]);
-export const linkUrl = (info, team = false) => (info?.token ? `${base(info.public_url)}#/proposta/${info.token}${team ? '?equipe=1' : ''}` : null);
+/** Endereço do CRM (pasta onde a aplicação está aberta). */
+const crmBase = () => location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+/**
+ * Link da proposta: para o cliente, o endereço público (o site da Vero, quando configurado em Configurações › Geral, ou
+ * /proposta no CRM); a visualização da equipe e o PDF abrem sempre no CRM.
+ */
+export const linkUrl = (info, team = false) => {
+  if (!info?.token) return null;
+  if (team || !info.public_base) return `${crmBase()}proposta/${info.token}${team ? '?equipe=1' : ''}`;
+  return `${String(info.public_base).replace(/\/+$/, '')}/${info.token}`;
+};
 
 /** Tempo de leitura em formato curto: 45 s, 3 min 20 s, 1 h 05 min. */
 export function readTime(s) {
@@ -42,7 +51,12 @@ const copy = async (text, msg) => {
   toast(msg || 'Copiado.');
 };
 
-const SECTION_LABEL = { resumo: 'Resumo', valores: 'Valores', condicoes: 'Condições', estrategia: 'Estratégia', entrega: 'Entregas', como_funciona: 'Como funciona', investimento: 'Investimento', consultor: 'Consultor', avancar: 'Avançar' };
+const SECTION_LABEL = {
+  resumo: 'Resumo', valores: 'Valores', condicoes: 'Condições', estrategia: 'Estratégia', entrega: 'Entregas', como_funciona: 'Como funciona', investimento: 'Investimento',
+  consultor: 'Consultor', avancar: 'Avançar', caracteristicas: 'Características', formas: 'Formas de contemplação', alavancagem: 'Alavancagem', aquisicao: 'Aquisição',
+  extras: 'Outros quadros', importante: 'Importante', acao: 'Dúvidas e Avançar',
+};
+const PDF_ACTION = { pdf_gerado: 'Gerado', pdf_baixado: 'Baixado' };
 
 /** Link da proposta: endereço para o cliente, "Ver como o cliente", acessos registrados e troca do link. */
 export async function proposalLinkDialog(p, onChange) {
@@ -53,7 +67,7 @@ export async function proposalLinkDialog(p, onChange) {
   } catch (e) {
     return toastError(e);
   }
-  const body = (i) => html`<p class="hint">Versão on-line da proposta para o cliente abrir no celular. O CRM registra cada abertura (data e hora), o tempo na proposta, até onde ele leu e o clique em "Quero avançar".</p>
+  const body = (i) => html`<p class="hint">Versão on-line da proposta para o cliente abrir no celular, no mesmo modelo do PDF. O CRM registra cada abertura (data e hora), o tempo na proposta, até onde ele leu, as dúvidas enviadas e o clique em "Avançar" (aceite, que leva o cliente à ficha cadastral).</p>
     ${i.token ? html`<div class="link-row"><input readonly value="${linkUrl(i)}" aria-label="Link da proposta" data-nofocus>
       <button type="button" class="btn primary" data-copy-link>${icon('copiar', 16)} Copiar link</button>
       <a class="btn" href="${linkUrl(i, true)}" target="_blank" rel="noopener">${icon('olho', 16)} Ver como o cliente</a></div>` : html`<div class="alert warn">O link ainda não foi gerado para esta proposta.</div>`}
@@ -64,10 +78,15 @@ export async function proposalLinkDialog(p, onChange) {
       <div class="kpi"><div class="kpi-label">Leitura</div><div class="kpi-value">${i.max_scroll != null ? `${i.max_scroll}%` : '—'}</div><div class="kpi-sub">até onde rolou a página</div></div>
     </div>
     ${i.advanced_note ? html`<div class="alert ok">Mensagem do cliente ao avançar: “${i.advanced_note}”</div>` : ''}
+    ${i.questions_list?.length ? html`<h3 class="sub-h">Dúvidas do cliente (${i.questions_list.length})</h3><ul class="prop-questions">${i.questions_list.map((q) => html`<li><small class="muted">${fmtDateTime(q.at)}</small><p>“${q.text}”</p></li>`)}</ul>` : ''}
     <h3 class="sub-h">Acessos do cliente</h3>
     ${i.views_list.length ? html`<div class="table-wrap"><table class="data"><thead><tr><th>Abertura</th><th>Tempo</th><th>Leitura</th><th>O que viu</th><th>Aparelho</th></tr></thead><tbody>
       ${i.views_list.map((v) => html`<tr><td>${fmtDateTime(v.started_at)}</td><td>${readTime(v.seconds)}</td><td>${v.max_scroll}%</td><td class="small">${v.sections.map((x) => SECTION_LABEL[x] || x).join(', ') || '—'}</td><td>${v.device === 'mobile' ? 'Celular' : v.device === 'desktop' ? 'Computador' : '—'}</td></tr>`)}
     </tbody></table></div>` : empty('O cliente ainda não abriu o link.')}
+    <h3 class="sub-h">PDF da proposta</h3>
+    ${i.pdf_list?.length ? html`<div class="table-wrap"><table class="data"><thead><tr><th>Quando</th><th>Ação</th><th>Quem</th><th>Por onde</th></tr></thead><tbody>
+      ${i.pdf_list.map((x) => html`<tr><td>${fmtDateTime(x.at)}</td><td>${PDF_ACTION[x.action] || x.action}</td><td>${x.user_name || 'Simulador'}</td><td class="small">${x.origin || '—'}</td></tr>`)}
+    </tbody></table></div>` : empty('Nenhum PDF gerado ou baixado ainda.')}
     ${can.write() && i.token ? html`<p class="small"><button type="button" class="btn ghost small" data-renew>Gerar novo link</button> <span class="muted">o link atual deixa de abrir (use se foi enviado para a pessoa errada).</span></p>` : ''}`;
   await modal({
     title: `Link da proposta ${String(p.code).replace(/-v\d+$/, '')}`,
@@ -91,15 +110,19 @@ export async function proposalLinkDialog(p, onChange) {
   onChange?.();
 }
 
-/** PDF: o PDF gerado no simulador (quando existe) ou a versão on-line pronta para imprimir/salvar em PDF. */
+/**
+ * PDF: o PDF gerado no simulador (quando existe) ou a versão on-line pronta para imprimir/salvar em PDF. Os dois ficam no
+ * histórico da proposta (o download do anexo é registrado pelo servidor; a versão para imprimir, aqui).
+ */
 export async function proposalPdf(p) {
-  if (p.pdf_attachment_id && !window.CRM_PREVIEW) return window.open(`/api/anexos/${p.pdf_attachment_id}`, '_blank', 'noopener');
+  if (p.pdf_attachment_id && !window.CRM_PREVIEW) return window.open(`${crmBase()}api/anexos/${p.pdf_attachment_id}`, '_blank', 'noopener');
   const w = window.open('about:blank', '_blank');
   try {
     if (can.write()) await post(`/api/propostas/${p.id}/link`, {});
     const info = await get(`/api/propostas/${p.id}/link`);
     if (!info.token) throw new Error('Gere o link da proposta para montar o PDF.');
-    const url = `${linkUrl(info)}?equipe=1&imprimir=1`;
+    await post(`/api/propostas/${p.id}/pdf`, { kind: 'impressao' }).catch(() => {});
+    const url = `${linkUrl(info, true)}&imprimir=1`;
     if (w) w.location.href = url;
     else window.open(url, '_blank');
   } catch (e) {
@@ -130,7 +153,7 @@ export async function proposalWhatsapp(p, onChange) {
       <div class="field"><label>Passo da régua</label><select name="step">${t.steps.map((x) => html`<option value="${x.step}" ${x.step === t.current ? 'selected' : ''}>${x.title}</option>`)}</select></div>
       <div class="field"><label>Para</label><input value="${phone ? `+${phone}` : 'Cliente sem WhatsApp/telefone no cadastro'}" readonly data-nofocus></div>
       <div class="field full"><label>Mensagem</label><textarea name="text" rows="6">${textOf(t.current)}</textarea><small class="muted">Edite à vontade antes de enviar. O link abre a proposta on-line e registra a leitura.</small></div>
-      ${draft && can.write() ? html`<label class="check full"><input type="checkbox" name="mark_sent" value="1" ${t.current === 'D0' ? 'checked' : ''}> Marcar como enviada ao cliente e iniciar a régua de follow-up (Dia 0 a Dia 21)</label>` : ''}
+      ${draft && can.write() ? html`<label class="check full"><input type="checkbox" name="mark_sent" value="1" ${t.current === 'D0' ? 'checked' : ''}> Marcar como enviada ao cliente e iniciar a régua de follow-up (Dia 0 a Dia 14)</label>` : ''}
     </div>
     <p class="small"><button type="button" class="btn ghost small" data-copy-msg>${icon('copiar', 14)} Copiar mensagem</button></p>`,
     submitLabel: phone ? 'Abrir no WhatsApp' : 'Copiar e fechar',

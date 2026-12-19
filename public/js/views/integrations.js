@@ -368,7 +368,7 @@ const PRICE = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claud
 const DAYS = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], [6, 'Sáb'], [0, 'Dom']];
 const ACTION = { qualificou: 'Triagem concluída', agendou_r1: 'R1 agendada', transferiu: 'Transferida ao especialista', sem_fit: 'Sem fit', erro: 'Erro', novo_lead: 'Novo lead' };
 
-/** Avisos por WhatsApp para o responsável: novo lead e R1 agendada, com modelos editáveis. */
+/** Avisos por WhatsApp para o responsável: novo lead, R1 agendada e o cliente no link da proposta, com modelos editáveis. */
 async function noticesDialog(onClose) {
   let d;
   try {
@@ -384,7 +384,7 @@ async function noticesDialog(onClose) {
     render(sh.box, html`<header class="int-head"><span class="integ-logo brand-wa">${icon('sino', 26)}</span><div><h2>Avisos por WhatsApp</h2>
         <small>${c.enabled ? html`<span class="dot-ok"></span> Ligado${d.sender ? ` · envia pelo número ${d.sender.name}` : ''}` : 'Desligado'}</small></div><button type="button" class="icon" data-x aria-label="Fechar">×</button></header>
       <div class="int-body">
-        <p class="small muted">O responsável recebe no WhatsApp dele um aviso quando chega um <strong>novo lead</strong> para ele (cadastro, landing page, roleta ou agente de IA) e quando uma <strong>R1 é agendada</strong>. O aviso sai pelo número do WhatsApp Lite escolhido e vai para o WhatsApp cadastrado em Meu perfil.</p>
+        <p class="small muted">O responsável recebe no WhatsApp dele um aviso quando chega um <strong>novo lead</strong> para ele (cadastro, landing page, roleta ou agente de IA), quando uma <strong>R1 é agendada</strong> e quando o cliente, no link da proposta, <strong>dá o aceite</strong> (botão Avançar) ou <strong>manda uma dúvida</strong>. O aviso sai pelo número do WhatsApp Lite escolhido e vai para o WhatsApp cadastrado em Meu perfil.</p>
         ${!d.instances.length ? html`<div class="alert">Conecte primeiro um número no <strong>WhatsApp Lite</strong> (QR Code): é por ele que os avisos saem.</div>` : d.sender && !d.sender.connected ? html`<div class="alert">O número ${d.sender.name} está desconectado: os avisos ficam na fila até ele voltar (ou escolha outro número).</div>` : ''}
         ${d.users_without_number.length ? html`<div class="alert small">Sem WhatsApp no perfil (não recebem os avisos): <strong>${d.users_without_number.map((u) => u.name).join(', ')}</strong>. Cada um cadastra em Meu perfil › WhatsApp comercial.</div>` : ''}
         ${d.recipients.some((u) => u.same_as_sender) ? html`<div class="alert small">${d.recipients.filter((u) => u.same_as_sender).map((u) => u.name).join(', ')}: o WhatsApp do perfil é o mesmo número que envia os avisos. O aviso chega na conversa "Você" (consigo mesmo), e o WhatsApp não mostra notificação. Para receber como mensagem normal, use outro número para enviar os avisos ou cadastre outro WhatsApp no perfil.</div>` : ''}
@@ -399,7 +399,13 @@ async function noticesDialog(onClose) {
             <textarea name="r1_template" rows="7" maxlength="1000" ${ro}>${c.r1.template}</textarea>${vars('r1_agendada', 'r1_template')}
             <label class="check"><input type="checkbox" name="r1_r2" ${c.r1.r2 ? 'checked' : ''} ${ro}> Avisar também quando a R2 for agendada (o modelo serve para as duas; use {{tipo_reuniao}} para mostrar R1 ou R2)</label>
             ${d.can_edit ? html`<div class="notice-acts"><button type="button" class="btn small" data-test="r1_agendada">Enviar teste para mim</button><button type="button" class="btn small ghost" data-reset="r1_template">Voltar ao modelo padrão</button></div>` : ''}</fieldset>
-          <p class="hint full">Use *texto* para negrito no WhatsApp. As variáveis entre {{chaves}} são trocadas pelos dados do lead e da reunião.</p>
+          <fieldset class="full notice-box"><legend><label class="check"><input type="checkbox" name="prop_enabled" ${c.proposal.enabled ? 'checked' : ''} ${ro}> Proposta aceita no link (o cliente clicou em Avançar)</label></legend>
+            <textarea name="prop_template" rows="7" maxlength="1000" ${ro}>${c.proposal.template}</textarea>${vars('proposta_avancar', 'prop_template')}
+            ${d.can_edit ? html`<div class="notice-acts"><button type="button" class="btn small" data-test="proposta_avancar">Enviar teste para mim</button><button type="button" class="btn small ghost" data-reset="prop_template">Voltar ao modelo padrão</button></div>` : ''}</fieldset>
+          <fieldset class="full notice-box"><legend><label class="check"><input type="checkbox" name="q_enabled" ${c.proposal.question ? 'checked' : ''} ${ro}> Dúvida do cliente na proposta (botão Tirar dúvidas)</label></legend>
+            <textarea name="q_template" rows="6" maxlength="1000" ${ro}>${c.proposal.question_template}</textarea>${vars('proposta_duvida', 'q_template')}
+            ${d.can_edit ? html`<div class="notice-acts"><button type="button" class="btn small" data-test="proposta_duvida">Enviar teste para mim</button><button type="button" class="btn small ghost" data-reset="q_template">Voltar ao modelo padrão</button></div>` : ''}</fieldset>
+          <p class="hint full">Use *texto* para negrito no WhatsApp. As variáveis entre {{chaves}} são trocadas pelos dados do lead, da reunião e da proposta.</p>
           ${d.can_edit ? html`<div class="full"><button type="submit" class="btn primary">Salvar</button></div>` : html`<p class="hint full">Só o administrador altera estas configurações.</p>`}
         </form>
         <h3 class="agent-h">Quem recebe</h3>
@@ -421,14 +427,15 @@ async function noticesDialog(onClose) {
     }
     const rs = e.target.closest('[data-reset]');
     if (rs) {
-      form()[rs.dataset.reset].value = rs.dataset.reset === 'r1_template' ? d.defaults.r1 : d.defaults.new_lead;
+      form()[rs.dataset.reset].value = { r1_template: d.defaults.r1, prop_template: d.defaults.proposal, q_template: d.defaults.question }[rs.dataset.reset] || d.defaults.new_lead;
       return;
     }
     const t = e.target.closest('[data-test]');
     if (!t) return;
     t.disabled = true;
     try {
-      const r = await post('/api/whatsapp/avisos/teste', { kind: t.dataset.test, template: form()[t.dataset.test === 'r1_agendada' ? 'r1_template' : 'new_template'].value });
+      const target = { r1_agendada: 'r1_template', proposta_avancar: 'prop_template', proposta_duvida: 'q_template' }[t.dataset.test] || 'new_template';
+      const r = await post('/api/whatsapp/avisos/teste', { kind: t.dataset.test, template: form()[target].value });
       toast(r.simulated ? 'Teste registrado (WhatsApp Lite em modo de teste: nada foi enviado de verdade).' : 'Teste enviado para o seu WhatsApp.');
       d = await get('/api/whatsapp/avisos');
       draw();
@@ -446,6 +453,7 @@ async function noticesDialog(onClose) {
         enabled: f.enabled.checked, skip_self: f.skip_self.checked, instance_id: f.instance_id.value ? Number(f.instance_id.value) : null,
         new_lead: { enabled: f.new_enabled.checked, template: f.new_template.value },
         r1: { enabled: f.r1_enabled.checked, r2: f.r1_r2.checked, template: f.r1_template.value },
+        proposal: { enabled: f.prop_enabled.checked, template: f.prop_template.value, question: f.q_enabled.checked, question_template: f.q_template.value },
       });
       toast(d.config.enabled ? 'Avisos por WhatsApp ligados.' : 'Avisos por WhatsApp desligados.');
       draw();
