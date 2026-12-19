@@ -4319,3 +4319,168 @@ test('Devolver para a IA: o agente do CRM lê o histórico e responde na hora a 
     await call('admin', 'PUT', '/api/whatsapp/lite/config', { sandbox: false });
   }
 });
+
+test('Tela Consórcios: plano em blocos, filtros e ordenação, listas de seleção, administradora (assembleia e documentos) e simulador com todos os dados do plano', async () => {
+  // Listas de seleção: só as opções pedidas; as antigas ficam inativas (continuam válidas nos registros antigos)
+  const meta = (await call('admin', 'GET', '/api/meta')).data;
+  const act = (l) => meta.options[l].filter((o) => o.active).map((o) => o.label);
+  assert.deepEqual(act('estrategia'), ['Aquisição', 'Alavancagem patrimonial', 'Alavancagem financeira', 'Investimento']);
+  assert.deepEqual(act('tipo_contemplacao'), ['Sorteio', 'Lance embutido', 'Lance fixo', 'Lance livre', 'Lance fidelidade', 'Lance retido/troca']);
+  assert.deepEqual(act('modalidade_pagamento'), ['Integral', 'Redutor 50%', 'Redutor 25%']);
+  assert.deepEqual(act('categoria_credito'), ['Imóvel', 'Veículo', 'Serviços']);
+  assert.ok(meta.options.estrategia.some((o) => o.value === 'planejamento' && !o.active));
+  assert.ok(meta.options.indice_reajuste.some((o) => o.value === 'pre_fixado' && o.active));
+  const integral = meta.options.modalidade_pagamento.find((o) => o.value === 'parcela_integral');
+  assert.equal((await call('admin', 'POST', '/api/opcoes', { id: integral.id, list: 'modalidade_pagamento', label: 'Integral', active: false })).status, 400, 'Integral não pode ser desativada');
+
+  // Administradora: assembleia e limite de subida
+  const adm = await call('admin', 'POST', '/api/administradoras', { name: 'Porto Teste', assembly_day: 20, deadline_day: 15 });
+  assert.equal(adm.status, 200, JSON.stringify(adm.data));
+  assert.equal((await call('admin', 'POST', '/api/administradoras', { id: adm.data.id, assembly_day: 32 })).status, 400);
+  assert.equal((await call('c1', 'GET', '/api/administradoras')).data.find((a) => a.id === adm.data.id).assembly_day, 20);
+  // Documentos da administradora: só o administrador
+  const doc = await call('admin', 'POST', `/api/administradoras/${adm.data.id}/arquivos`, { filename: 'contrato.pdf', content_base64: PDF, doc_type: 'contrato', title: 'Contrato 2026' });
+  assert.equal(doc.status, 200, JSON.stringify(doc.data));
+  assert.equal((await call('admin', 'POST', `/api/administradoras/${adm.data.id}/arquivos`, { filename: 'virus.exe', content_base64: PDF })).status, 400);
+  assert.equal((await call('admin', 'POST', `/api/administradoras/${adm.data.id}/arquivos`, { filename: 'email.eml', content_base64: PDF, doc_type: 'remuneracao' })).status, 200);
+  assert.equal((await call('c1', 'GET', `/api/administradoras/${adm.data.id}/arquivos`)).status, 403);
+  let docs = (await call('admin', 'GET', `/api/administradoras/${adm.data.id}/arquivos`)).data;
+  assert.equal(docs.length, 2);
+  assert.ok(docs.some((d) => d.doc_type_label === 'Contrato' && d.title === 'Contrato 2026'));
+  assert.equal((await call('admin', 'GET', '/api/administradoras')).data.find((a) => a.id === adm.data.id).files, 2);
+  const dl = await call('admin', 'GET', `/api/administradoras/arquivos/${doc.data.id}`);
+  assert.equal(dl.status, 200);
+  assert.match(String(dl.data), /%PDF/);
+  assert.equal((await call('c1', 'GET', `/api/administradoras/arquivos/${doc.data.id}`)).status, 403);
+  assert.equal((await call('admin', 'POST', `/api/administradoras/arquivos/${doc.data.id}/remover`)).status, 200);
+  docs = (await call('admin', 'GET', `/api/administradoras/${adm.data.id}/arquivos`)).data;
+  assert.equal(docs.length, 1);
+
+  // Plano em blocos: grupo, tipo de pessoa, comitê, novo/andamento, reajuste (modelo e %), modalidades, lances e fidelidade
+  const cond = { administrator_id: adm.data.id, category: 'imovel', admin_fee_pct: 17, reserve_fund_pct: 1, term_months: 200, credit_min: 100000, credit_max: 300000, credit_step: 10000 };
+  const p1 = await call('admin', 'POST', '/api/planos', {
+    ...cond, name: 'Porto Imóvel 200', plan_code: 'PS1', group_code: '1234', person_type: 'PF', committee: true, group_status: 'novo',
+    insurance_pct: 0.038, adhesion: true, adhesion_pct: 1, adhesion_months: 3, readjustment_index: 'pre_fixado', readjustment_rate: 4,
+    installment_modes: ['parcela_integral', 'redutor_50'], reducer_other_pct: 30, reducer_base: 'credito', bid_base: 'credito_taxas',
+    embedded_bid: true, embedded_bid_pct: 25, fixed_bid: true, fixed_bid_pct: 40, fidelity_bid: true, fidelity_pct: 30, fidelity_month: 6, deadline_day: 10,
+    notes: 'Grupo com assembleia antecipada.',
+  });
+  assert.equal(p1.status, 200, JSON.stringify(p1.data));
+  const bad = async (b, re) => {
+    const r = await call('admin', 'POST', '/api/planos', { ...cond, name: 'Plano inválido', ...b });
+    assert.equal(r.status, 400, JSON.stringify(b));
+    assert.match(r.data.error, re);
+  };
+  await bad({ person_type: 'PX' }, /Tipo de pessoa/);
+  await bad({ group_status: 'velho' }, /novo/);
+  await bad({ readjustment_index: 'pre_fixado' }, /pré-fixado/i);
+  await bad({ readjustment_index: 'inexistente' }, /Índice/);
+  await bad({ fidelity_bid: true, fidelity_pct: 30 }, /mês/);
+  await bad({ fidelity_bid: true, fidelity_pct: 30, fidelity_month: 300 }, /prazo/);
+  await bad({ installment_modes: ['nada'] }, /Modalidade/);
+  await bad({ reducer_other_pct: 100 }, /exceção/);
+  await bad({ bid_base: 'tudo' }, /Base do lance/);
+  await bad({ assembly_day: 0 }, /assembleia/);
+  // Índice antigo "Pré-fixado 5%" vira o modelo Pré-fixado + 5% ao ano
+  const p2 = await call('admin', 'POST', '/api/planos', { ...cond, name: 'Porto Veículo', plan_code: 'PS2', category: 'veiculo', credit_min: 50000, credit_max: 150000, credit_step: 5000, term_months: 100, readjustment_index: 'pre5', group_status: 'andamento' });
+  assert.equal(p2.status, 200, JSON.stringify(p2.data));
+  const all = (await call('c1', 'GET', `/api/planos?administrator_id=${adm.data.id}`)).data;
+  const ps1 = all.find((p) => p.id === p1.data.id);
+  const ps2 = all.find((p) => p.id === p2.data.id);
+  assert.equal(ps2.readjustment_index, 'pre_fixado');
+  assert.equal(ps2.readjustment_rate, 5);
+  assert.equal(ps2.index_label, 'Pré-fixado 5% a.a.');
+  assert.equal(ps2.person_type, 'ambas');
+  assert.equal(ps1.index_label, 'Pré-fixado 4% a.a.');
+  assert.equal(ps1.person_type_label, 'Pessoa física');
+  assert.equal(ps1.committee, 1);
+  assert.equal(ps1.group_status_label, 'Novo (em formação)');
+  assert.deepEqual(ps1.installment_modes, ['parcela_integral', 'redutor_50']);
+  assert.deepEqual(ps1.modes.map((m) => m.label), ['Integral', 'Redutor 50%', 'Redutor 30% (exceção)']);
+  assert.equal(ps1.assembly_day_effective, 20, 'assembleia: padrão da administradora');
+  assert.equal(ps1.deadline_day_effective, 10, 'limite de subida: o do plano');
+  assert.match(ps1.next_assembly, /^\d{4}-\d{2}-20$/);
+  // Filtros e ordenação da lista
+  const q = async (qs) => (await call('c1', 'GET', `/api/planos?administrator_id=${adm.data.id}&${qs}`)).data.map((p) => p.plan_code);
+  assert.deepEqual(await q('committee=1'), ['PS1']);
+  assert.deepEqual(await q('committee=0'), ['PS2']);
+  assert.deepEqual(await q('group_status=andamento'), ['PS2']);
+  assert.deepEqual(await q('category=imovel'), ['PS1']);
+  assert.deepEqual(await q('credit_from=200000&credit_to=250000'), ['PS1']);
+  assert.deepEqual(await q('credit_to=60000'), ['PS2']);
+  assert.deepEqual(await q('person_type=PJ'), ['PS2']);
+  assert.deepEqual(await q('q=1234'), ['PS1']);
+  assert.deepEqual(await q('sort=credito_min&dir=asc'), ['PS2', 'PS1']);
+  assert.deepEqual(await q('sort=prazo&dir=desc'), ['PS1', 'PS2']);
+  assert.deepEqual(await q('sort=novo'), ['PS1', 'PS2']);
+  assert.deepEqual(await q('sort=codigo&dir=desc'), ['PS2', 'PS1']);
+
+  // Simulador: todos os dados do plano + estratégias do CRM
+  const sp = (await call('c1', 'GET', '/api/simulador/planos')).data;
+  assert.deepEqual(sp.estrategias.map((e) => e.valor), ['aquisicao', 'alavancagem', 'alavancagem_financeira', 'investimento']);
+  const s1 = sp.planos.find((p) => p.id === String(p1.data.id));
+  assert.equal(s1.indice, 'pre');
+  assert.equal(s1.indiceTaxa, 4);
+  assert.deepEqual(s1.modalidades.map((m) => m.codigo), ['integral', 'r50', 'outro']);
+  assert.equal(s1.modalidades[2].pct, 30);
+  assert.deepEqual(s1.fidelidade, { mes: 6, pct: 30 });
+  assert.equal(s1.baseLance, 'credito_taxas');
+  assert.equal(s1.redutorBase, 'credito');
+  assert.equal(s1.seguro, 0.038);
+  assert.equal(s1.tipoPessoa, 'PF');
+  assert.equal(s1.comite, true);
+  assert.equal(s1.grupo, '1234');
+  assert.equal(s1.assembleia, 20);
+  assert.equal(s1.limiteSubida, 10);
+  assert.equal(s1.creditoMaximo, 300000);
+  assert.equal(s1.incremento, 10000);
+  assert.equal(s1.aceitaEmbutido, true);
+  assert.equal(s1.observacoes, 'Grupo com assembleia antecipada.');
+  assert.equal(sp.administradoras.find((a) => a.id === adm.data.id).assembleia, 20);
+
+  // Proposta: plano só PF recusa cliente PJ
+  const pj = await call('c1', 'POST', '/api/cadastros', { kind: 'PJ', name: 'Empresa Planos Ltda', phone1: '11 93827-7711', origin: 'indicacao', relationship: 'lead' });
+  assert.equal(pj.status, 200, JSON.stringify(pj.data));
+  const pjOpp = (await call('c1', 'GET', `/api/cadastros/${pj.data.id}`)).data.opportunities[0];
+  const refused = await call('c1', 'POST', '/api/propostas', { opportunity_id: pjOpp.id, product_id: p1.data.id, credit_value: 200000 });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /só para pessoa física/);
+  // Simulador → proposta: estratégia, redutor da lista (50%) ou de exceção (30%) e reajuste do plano
+  const pf = await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Porto', phone1: '11 93827-7722', origin: 'indicacao', relationship: 'lead' });
+  const send = async (b) => {
+    const r = await fetch(`${base}/api/publico/simulador/proposta`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    return { status: r.status, data: await r.json() };
+  };
+  const start = async () => {
+    const st = await call('c1', 'POST', '/api/propostas/iniciar', { contact_id: pf.data.id });
+    assert.equal(st.status, 200, JSON.stringify(st.data));
+    return { code: st.data.code, token: new URLSearchParams(new URL(st.data.url, 'http://x').hash.slice(1)).get('crm_token') };
+  };
+  let st = await start();
+  let r = await send({ token: st.token, plano_id: String(p1.data.id), administradora: 'Porto Teste', credito: 200000, prazo: 200, parcela_inicial: 600, modalidade: 'r50', redutor_pct: 50, estrategia: 'alavancagem_financeira', indice: 'pre', indice_taxa: 4 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  let pr = appDb.prepare('SELECT * FROM proposals WHERE code = ?').get(st.code);
+  assert.equal(pr.payment_modality, 'redutor_50');
+  assert.equal(pr.reducer_pct, 50);
+  assert.equal(pr.strategy, 'alavancagem_financeira');
+  assert.equal(pr.readjustment_index, 'pre_fixado');
+  assert.equal(pr.readjustment_rate, 4);
+  assert.equal(pr.admin_fee_pct, 17);
+  // Fora da faixa do plano: recusa
+  st = await start();
+  r = await send({ token: st.token, plano_id: String(p1.data.id), credito: 205000, prazo: 200, modalidade: 'integral' });
+  assert.equal(r.status, 400);
+  r = await send({ token: st.token, plano_id: String(p1.data.id), credito: 210000, prazo: 200, modalidade: 'outro', redutor_pct: 30, estrategia: 'nao_existe' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  pr = appDb.prepare('SELECT * FROM proposals WHERE code = ?').get(st.code);
+  assert.equal(pr.payment_modality, 'parcela_reduzida');
+  assert.equal(pr.reducer_pct, 30);
+  assert.equal(pr.strategy, null, 'estratégia fora da lista é ignorada');
+  // Integral zera o redutor
+  const upd = await call('c1', 'PATCH', `/api/propostas/${pr.id}`, { payment_modality: 'parcela_integral' });
+  assert.equal(upd.status, 200, JSON.stringify(upd.data));
+  assert.equal(appDb.prepare('SELECT reducer_pct FROM proposals WHERE id = ?').get(pr.id).reducer_pct, null);
+  // "Redutor 25%" da lista preenche o % sozinho
+  assert.equal((await call('c1', 'PATCH', `/api/propostas/${pr.id}`, { payment_modality: 'redutor_25' })).status, 200);
+  assert.equal(appDb.prepare('SELECT reducer_pct FROM proposals WHERE id = ?').get(pr.id).reducer_pct, 25);
+});

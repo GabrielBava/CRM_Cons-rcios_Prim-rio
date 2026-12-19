@@ -294,7 +294,13 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
 ### I. Planos, proposta e nova versão
 
 1. Planos: cada plano tem código (ex.: HS-IMV-200) e chave Ativo/Inativo; só os ativos aparecem na proposta e no simulador.
-2. Gerar proposta: no simulador escolha a administradora e o plano (taxa e fundo seguem o plano) ou "Outros" (condições livres).
+   **+ Novo plano** abre o cadastro em blocos (Administradora, Características, Modalidade de parcelas, Lances, Crédito e
+   Observações); **Ver** mostra a ficha do plano. Teste os filtros (segmento, novo ou em andamento, comitê, faixa de crédito)
+   e a ordenação (ex.: crédito máximo, decrescente).
+2. Gerar proposta: no simulador escolha a administradora e o plano. Taxas, seguro, adesão, reajuste, modalidades, lances e
+   fidelidade vêm do plano (travados); informe o crédito e a **estratégia**. Um crédito fora do incremento mostra o motivo
+   embaixo do campo. "Outros" libera as condições.
+2a. Administradoras: **Editar** tem o dia da assembleia e o limite de subida; **Documentos** anexa contrato, termos e e-mails.
 3. Na proposta, **Criar nova versão**: o simulador abre com as condições anteriores e o botão **Atualizar proposta**; o PDF
    e os novos valores entram na mesma proposta como versão 2.
 

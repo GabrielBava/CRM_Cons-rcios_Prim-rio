@@ -16,13 +16,14 @@ export async function refreshMeta() {
 export function optionListCard(list, title, hint) {
   const items = state.meta.options[list] || [];
   const flagEff = list === 'resultado_ligacao';
+  const inactive = items.filter((o) => !o.active);
+  const item = (o) => html`<li class="${o.active ? '' : 'inactive'}"><span>${o.label} <small class="muted">${o.value}</small>${flagEff && o.flags.efetivo ? html` ${badge('efetivo', 'ok')}` : ''}${o.active ? '' : html` ${badge('inativo', 'muted')}`}</span>
+        ${can.admin() ? html`<button class="btn small ghost" data-opt-edit="${o.id}" data-list="${list}">Editar</button>` : ''}</li>`;
   return html`<section class="card" data-list="${list}">
     <div class="section-head"><h3>${title}</h3>${can.admin() ? html`<button class="btn small" data-opt-new="${list}">+ Adicionar</button>` : ''}</div>
     ${hint ? html`<p class="hint">${hint}</p>` : ''}
-    <ul class="opt-list">${items.map(
-      (o) => html`<li class="${o.active ? '' : 'inactive'}"><span>${o.label} <small class="muted">${o.value}</small>${flagEff && o.flags.efetivo ? html` ${badge('efetivo', 'ok')}` : ''}${o.active ? '' : html` ${badge('inativo', 'muted')}`}</span>
-        ${can.admin() ? html`<button class="btn small ghost" data-opt-edit="${o.id}" data-list="${list}">Editar</button>` : ''}</li>`,
-    )}</ul></section>`;
+    <ul class="opt-list">${items.filter((o) => o.active).map(item)}</ul>
+    ${inactive.length ? html`<details class="opt-inactive"><summary>Inativos (${inactive.length}): continuam nos registros antigos</summary><ul class="opt-list">${inactive.map(item)}</ul></details>` : ''}</section>`;
 }
 
 export function bindOptionList(root, reload) {

@@ -2262,3 +2262,23 @@ html.nav-collapsed { --sidebar-w: 74px; }
   .wq-acts { justify-content: flex-start; max-width: none; }
   .wq-board { max-height: none; }
 }
+
+/* ---------- Planos: cadastro e ficha em blocos (Administradora, Características, Parcelas, Lances, Crédito, Observações) ---------- */
+.plan-blocks { display: grid; gap: 12px; }
+.plan-blocks.view { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.plan-block { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: color-mix(in srgb, var(--surface) 70%, transparent); min-width: 0; }
+.plan-block > h4, .plan-block > summary h4 { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--primary-bright); font-size: var(--fs-sm); }
+.plan-block > h4::before, .plan-block > summary h4::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--primary-bright); flex: none; }
+.plan-block > summary { cursor: pointer; list-style: none; }
+.plan-block > summary::-webkit-details-marker { display: none; }
+.plan-block:not([open]) > summary h4 { margin: 0; }
+.plan-block .kv { margin: 0; }
+.plan-block .check-row { display: flex; flex-wrap: wrap; gap: 6px 4px; margin-bottom: 10px; }
+.plan-block .check-row .check.inline { margin-left: 0; margin-right: 14px; font-size: var(--fs-sm); }
+.plan-block .field.flags { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+.plan-filters label { min-width: 120px; }
+.section-title { margin: 18px 0 8px; }
+.opt-inactive { margin-top: 6px; }
+.opt-inactive > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--text-muted); }
+.plan-code { white-space: nowrap; }
+.row-btns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
