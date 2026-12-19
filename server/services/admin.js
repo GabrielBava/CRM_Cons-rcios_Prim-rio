@@ -104,10 +104,10 @@ function saveTeam(db, user, data) {
 
 const LIST_LABELS = {
   origem: 'Origens do lead',
-  categoria_credito: 'Categorias de crédito',
+  categoria_credito: 'Segmentos de crédito',
   estrategia: 'Estratégias',
   tipo_contemplacao: 'Tipos de contemplação',
-  modalidade_pagamento: 'Modalidades de pagamento',
+  modalidade_pagamento: 'Modalidades de parcela',
   urgencia: 'Urgência / horizonte de compra',
   motivo_perda: 'Motivos de perda',
   resultado_ligacao: 'Resultados de ligação',
@@ -143,7 +143,7 @@ const LIST_LABELS = {
   divisao_cotas: 'Divisão das cotas (proposta)',
 };
 // Valores usados por regras do sistema não podem ser removidos
-const PROTECTED = { resultado_ligacao: ['nao_informado', 'outro'], origem: ['importacao', 'outra'], tipo_documento: ['outro'], etapa_pos_venda: ['primeira_parcela', 'nps', 'indicacao', 'estrategia_lance', 'preferencias_contato'] };
+const PROTECTED = { modalidade_pagamento: ['parcela_integral'], resultado_ligacao: ['nao_informado', 'outro'], origem: ['importacao', 'outra'], tipo_documento: ['outro'], etapa_pos_venda: ['primeira_parcela', 'nps', 'indicacao', 'estrategia_lance', 'preferencias_contato'] };
 
 function saveOption(db, user, data) {
   requireAdmin(user);

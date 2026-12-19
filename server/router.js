@@ -97,6 +97,14 @@ function createRouter(db) {
   add('GET', '/api/administradoras', ({ user }) => catalog.listAdministrators(db, user));
   add('POST', '/api/administradoras', ({ user, body }) => ({ id: catalog.saveAdministrator(db, user, body) }));
   add('POST', '/api/administradoras/:id/senha', ({ user, params }) => catalog.revealPortalPassword(db, user, params.id));
+  // Documentos da administradora (contrato, termo, e-mail de remuneração): só o administrador
+  add('GET', '/api/administradoras/:id/arquivos', ({ user, params }) => catalog.listAdministratorFiles(db, user, params.id));
+  add('POST', '/api/administradoras/:id/arquivos', ({ user, params, body }) => ({ id: catalog.uploadAdministratorFile(db, user, params.id, body) }), { bodyLimit: 12e6 });
+  add('GET', '/api/administradoras/arquivos/:fid', ({ user, params, res }) => {
+    const f = catalog.getAdministratorFile(db, user, params.fid);
+    return sendBinary(res, f.filename, f.mime, f.content);
+  });
+  add('POST', '/api/administradoras/arquivos/:fid/remover', ({ user, params }) => (catalog.removeAdministratorFile(db, user, params.fid), { ok: true }));
   add('GET', '/api/planos', ({ query }) => catalog.listPlans(db, query));
   // Simulador servido pelo CRM: administradoras e planos ativos (sessão do usuário logado)
   add('GET', '/api/simulador/planos', () => catalog.simulatorPlans(db));

@@ -1379,6 +1379,35 @@ function seedDefaults(db) {
     db.prepare("UPDATE pipeline_stages SET playbook = REPLACE(playbook, 'Dia 0 a Dia 21', 'Dia 0 a Dia 14') WHERE key = 'negociacao' AND playbook LIKE '%Dia 0 a Dia 21%'").run();
     db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v16_proposta', 'true')").run();
   }
+  // v17 (Tela Consórcios): listas de seleção só com as opções pedidas (as demais ficam inativas e continuam válidas nos
+  // registros antigos), reajuste por modelo + % no plano e tipo de pessoa padrão "ambas"
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migr_v17_planos'").get()) {
+    const setList = (list, items) => {
+      const keep = new Set(items.map(([v]) => v));
+      items.forEach(([value, label, flags], i) => {
+        const o = db.prepare('SELECT id FROM options WHERE list = ? AND value = ?').get(list, value);
+        if (o) db.prepare('UPDATE options SET label = ?, active = 1, position = ?, flags = COALESCE(?, flags) WHERE id = ?').run(label, i, flags ?? null, o.id);
+        else db.prepare('INSERT INTO options (list, value, label, position, active, flags) VALUES (?, ?, ?, ?, 1, ?)').run(list, value, label, i, flags ?? '{}');
+      });
+      let pos = items.length;
+      for (const o of db.prepare('SELECT id, value FROM options WHERE list = ? ORDER BY position, id').all(list)) {
+        if (!keep.has(o.value)) db.prepare('UPDATE options SET active = 0, position = ? WHERE id = ?').run(pos++, o.id);
+      }
+    };
+    setList('estrategia', [['aquisicao', 'Aquisição'], ['alavancagem', 'Alavancagem patrimonial'], ['alavancagem_financeira', 'Alavancagem financeira'], ['investimento', 'Investimento']]);
+    setList('tipo_contemplacao', [['sorteio', 'Sorteio'], ['lance_embutido', 'Lance embutido'], ['lance_fixo', 'Lance fixo'], ['lance_livre', 'Lance livre'], ['lance_fidelidade', 'Lance fidelidade'], ['lance_retido', 'Lance retido/troca']]);
+    setList('modalidade_pagamento', [['parcela_integral', 'Integral', '{"pct":0}'], ['redutor_50', 'Redutor 50%', '{"pct":50}'], ['redutor_25', 'Redutor 25%', '{"pct":25}']]);
+    setList('categoria_credito', [['imovel', 'Imóvel'], ['veiculo', 'Veículo'], ['servico', 'Serviços']]);
+    // Reajuste: a lista traz os modelos; o percentual (pré-fixado ou taxa estimada) fica no plano
+    let pos = db.prepare("SELECT COALESCE(MAX(position), -1) AS p FROM options WHERE list = 'indice_reajuste'").get().p;
+    for (const [value, label] of [['inpc', 'INPC'], ['pre_fixado', 'Pré-fixado']]) {
+      if (!db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(value)) db.prepare("INSERT INTO options (list, value, label, position, flags) VALUES ('indice_reajuste', ?, ?, ?, '{}')").run(value, label, ++pos);
+    }
+    db.exec("UPDATE products SET readjustment_index = 'pre_fixado', readjustment_rate = 5 WHERE readjustment_index = 'pre5'");
+    db.exec("UPDATE products SET readjustment_index = 'pre_fixado', readjustment_rate = 6 WHERE readjustment_index = 'pre6'");
+    db.exec("UPDATE products SET person_type = 'ambas' WHERE person_type IS NULL");
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v17_planos', 'true')").run();
+  }
   // Central de documentos: pastas padrão (o administrador cria subpastas dentro delas)
   if (db.prepare('SELECT COUNT(*) AS n FROM doc_folders').get().n === 0) {
     const ins = db.prepare('INSERT INTO doc_folders (name, description, position, system, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)');
@@ -1495,6 +1524,11 @@ const ADDED_COLUMNS = {
     ['fixed_bid', 'INTEGER NOT NULL DEFAULT 0'], ['fixed_bid_pct', 'REAL'], ['adhesion', 'INTEGER NOT NULL DEFAULT 0'], ['adhesion_pct', 'REAL'],
     ['adhesion_months', 'INTEGER'], ['insurance_pct', 'REAL'], ['readjustment_index', 'TEXT'], ['readjustment_other', 'TEXT'],
     ['credit_min', 'REAL'], ['credit_max', 'REAL'], ['credit_step', 'REAL'], ['commission_schedule', 'TEXT'], ['notes', 'TEXT'],
+    // Tela Consórcios: grupo, tipo de pessoa (PF, PJ ou ambas), comitê, grupo novo ou em andamento, reajuste (modelo e %),
+    // modalidades de parcela (integral e redutores) com a base do redutor, base do lance, lance fidelidade e datas do grupo
+    ['group_code', 'TEXT'], ['person_type', 'TEXT'], ['committee', 'INTEGER NOT NULL DEFAULT 0'], ['group_status', 'TEXT'], ['readjustment_rate', 'REAL'],
+    ['installment_modes', 'TEXT'], ['reducer_other_pct', 'REAL'], ['reducer_base', 'TEXT'], ['bid_base', 'TEXT'],
+    ['fidelity_bid', 'INTEGER NOT NULL DEFAULT 0'], ['fidelity_pct', 'REAL'], ['fidelity_month', 'INTEGER'], ['assembly_day', 'INTEGER'], ['deadline_day', 'INTEGER'],
   ],
 
   client_links: [
@@ -1563,7 +1597,9 @@ const ADDED_COLUMNS = {
     ['installment_initial', 'REAL'], ['adhesion_date', 'TEXT'], ['next_readjustment_date', 'TEXT'], ['available_credit', 'REAL'],
     ['contemplation_credit', 'REAL'], ['net_to_pay', 'REAL'], ['client_choice', 'TEXT'],
   ],
-  administrators: [['portal_password_enc', 'TEXT'], ['portal_password_updated_at', 'TEXT'], ['portal_password_updated_by', 'INTEGER']],
+  administrators: [['portal_password_enc', 'TEXT'], ['portal_password_updated_at', 'TEXT'], ['portal_password_updated_by', 'INTEGER'],
+    // Dia padrão da assembleia e limite de subida (vencimento do boleto/adesão) no mês; cada plano pode ter os seus
+    ['assembly_day', 'INTEGER'], ['deadline_day', 'INTEGER']],
   // Trilha a que o treinamento pertence (ex.: "consorcios" = etapa 5 da integração do especialista)
   trainings: [['track', 'TEXT']],
 };
@@ -1737,6 +1773,24 @@ CREATE TABLE IF NOT EXISTS administrators (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Documentos da administradora (contrato, termo, e-mail de mudança de remuneração...): só o administrador vê
+CREATE TABLE IF NOT EXISTS administrator_files (
+  id INTEGER PRIMARY KEY,
+  administrator_id INTEGER NOT NULL REFERENCES administrators(id),
+  doc_type TEXT NOT NULL DEFAULT 'outro',
+  title TEXT,
+  filename TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER NOT NULL,
+  content BLOB NOT NULL,
+  notes TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  removed_at TEXT,
+  removed_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_administrator_files ON administrator_files(administrator_id);
 
 -- Pré-vendas: do aceite da proposta até o boleto (vira venda aguardando pagamento)
 CREATE TABLE IF NOT EXISTS pre_sales (

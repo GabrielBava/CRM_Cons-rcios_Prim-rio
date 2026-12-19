@@ -803,7 +803,7 @@ export function proposalPlanGaps(p) {
   if (!p.readjustment_index) gaps.push('índice de reajuste');
   if (p.has_adhesion == null) gaps.push('adesão (sim ou não)');
   if (p.has_adhesion === 1 && (p.adhesion_pct == null || !p.adhesion_months)) gaps.push('percentual e diluição da adesão');
-  if (p.payment_modality === 'parcela_reduzida' && p.reducer_pct == null) gaps.push('% do fator redutor');
+  if (p.payment_modality && p.payment_modality !== 'parcela_integral' && p.reducer_pct == null) gaps.push('% do fator redutor');
   if (!p.bid_deduction) gaps.push('abatimento do lance (parcela ou prazo)');
   if (!p.contemplation_month) gaps.push('projeção de contemplação (mês)');
   if (!p.quota_split_strategy) gaps.push('divisão das cotas');
@@ -874,8 +874,8 @@ function proposalFields(p = {}, simulations = []) {
     <h4 class="full qual-form-title">Características do plano<small>Os mesmos campos do simulador de propostas.</small></h4>
     ${field({ name: 'term_months', label: 'Prazo (meses)', type: 'number', value: p.term_months })}
     ${field({ name: 'initial_installment', label: 'Parcela inicial estimada (R$)', type: 'money', value: p.initial_installment })}
-    ${field({ name: 'payment_modality', label: 'Modalidade de pagamento', type: 'select', options: opts('modalidade_pagamento'), value: p.payment_modality })}
-    ${field({ name: 'reducer_pct', label: 'Fator redutor (% de redução)', type: 'number', value: p.reducer_pct, step: '0.01', help: 'Só para parcela reduzida.' })}
+    ${field({ name: 'payment_modality', label: 'Modalidade de parcela', type: 'select', options: opts('modalidade_pagamento'), value: p.payment_modality })}
+    ${field({ name: 'reducer_pct', label: 'Fator redutor (% de redução)', type: 'number', value: p.reducer_pct, step: '0.01', help: 'Preenchido pela modalidade (ex.: Redutor 50%); informe só para outro percentual.' })}
     ${field({ name: 'admin_fee_pct', label: 'Taxa de administração (%)', type: 'number', value: p.admin_fee_pct, step: '0.01' })}
     ${field({ name: 'reserve_fund_pct', label: 'Fundo de reserva (%)', type: 'number', value: p.reserve_fund_pct, step: '0.01' })}
     ${field({ name: 'insurance_pct', label: 'Seguro prestamista (% a.m.)', type: 'number', value: p.insurance_pct, step: '0.0001' })}

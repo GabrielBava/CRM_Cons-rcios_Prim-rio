@@ -69,23 +69,26 @@ function seedDemo(db, password) {
     name: 'Administradora Alfa (fictícia)', website: 'alfa.exemplo.com.br', portal_url: 'portal.alfa.exemplo.com.br', portal_login: 'corretora.demo', portal_password: 'senha-ficticia-123',
     commercial_name: 'Marcos (comercial)', commercial_phone: '(11) 4000-1000', commercial_email: 'comercial@alfa.exemplo.com.br',
     manager_name: 'Juliana (gerente de conta)', manager_phone: '(11) 4000-1001', manager_email: 'juliana@alfa.exemplo.com.br',
-    payout_day: 20, payout_method: 'TED para a conta PJ mediante nota fiscal até o dia 15',
+    payout_day: 20, payout_method: 'TED para a conta PJ mediante nota fiscal até o dia 15', assembly_day: 20, deadline_day: 15,
     payout_policy: 'Repasse mensal após a quitação da parcela do cliente. Cancelamentos em até 12 meses são estornados.',
     commission_schedule: [{ month_offset: 0, pct: 0.3, release_after_days: 7 }, { month_offset: 1, pct: 0.1 }, { month_offset: 2, pct: 0.1 }, { month_offset: 3, pct: 0.1 }],
     payout_schedule: [{ month_offset: 1, pct: 1.2 }, { month_offset: 2, pct: 0.6 }, { month_offset: 3, pct: 0.6 }],
     chargeback_policy: { estornar_pagas: true, ate_dias: 365 },
   });
   const beta = catalog.saveAdministrator(db, admin, {
-    name: 'Administradora Beta (fictícia)', commercial_name: 'Paula (comercial)', commercial_phone: '(11) 4000-2000', payout_day: 10,
+    name: 'Administradora Beta (fictícia)', commercial_name: 'Paula (comercial)', commercial_phone: '(11) 4000-2000', payout_day: 10, assembly_day: 25, deadline_day: 18,
     payout_policy: 'Repasse em duas parcelas; sem estorno após 6 meses.',
     commission_schedule: [{ month_offset: 0, pct: 0.4, release_after_days: 7 }, { month_offset: 1, pct: 0.2 }],
     chargeback_policy: { estornar_pagas: true, ate_dias: 180 },
   });
   const [pImovel, pVeiculo, pServico] = db.prepare('SELECT id FROM products ORDER BY id').all().map((p) => p.id);
-  catalog.savePlan(db, admin, { id: pImovel, name: 'HS Imóvel 200', plan_code: 'HS-IMV-200', administrator_id: alfa, category: 'imovel', admin_fee_pct: 18, reserve_fund_pct: 2, insurance_pct: 0.038, term_months: 200, term_options: '180, 200, 220', embedded_bid: true, embedded_bid_pct: 30, fixed_bid: true, fixed_bid_pct: 25, adhesion: true, adhesion_pct: 1, adhesion_months: 3, readjustment_index: 'incc', credit_min: 100000, credit_max: 500000, credit_step: 10000, description: 'Imóvel residencial ou comercial.' });
-  catalog.savePlan(db, admin, { id: pVeiculo, name: 'Auto 80', plan_code: 'AUT-80', administrator_id: alfa, category: 'veiculo', admin_fee_pct: 14, reserve_fund_pct: 2, term_months: 80, embedded_bid: true, embedded_bid_pct: 25, adhesion: false, readjustment_index: 'ipca', credit_min: 40000, credit_max: 150000, credit_step: 5000 });
-  catalog.savePlan(db, admin, { id: pServico, name: 'Serviços 40', plan_code: 'BT-SRV-40', administrator_id: beta, category: 'servico', admin_fee_pct: 20, reserve_fund_pct: 3, term_months: 40, readjustment_index: 'pre6', credit_min: 15000, credit_max: 30000 });
+  catalog.savePlan(db, admin, { id: pImovel, name: 'HS Imóvel 200', plan_code: 'HS-IMV-200', administrator_id: alfa, category: 'imovel', admin_fee_pct: 18, reserve_fund_pct: 2, insurance_pct: 0.038, term_months: 200, term_options: '180, 200, 220', embedded_bid: true, embedded_bid_pct: 30, fixed_bid: true, fixed_bid_pct: 25, adhesion: true, adhesion_pct: 1, adhesion_months: 3, readjustment_index: 'incc', credit_min: 100000, credit_max: 500000, credit_step: 10000, notes: 'Imóvel residencial ou comercial.',
+    group_code: '2031', group_status: 'andamento', installment_modes: ['parcela_integral', 'redutor_50', 'redutor_25'], reducer_base: 'credito_taxas', bid_base: 'credito', fidelity_bid: true, fidelity_pct: 30, fidelity_month: 6 });
+  catalog.savePlan(db, admin, { id: pVeiculo, name: 'Auto 80', plan_code: 'AUT-80', administrator_id: alfa, category: 'veiculo', admin_fee_pct: 14, reserve_fund_pct: 2, term_months: 80, embedded_bid: true, embedded_bid_pct: 25, adhesion: false, readjustment_index: 'ipca', readjustment_rate: 4.5, credit_min: 40000, credit_max: 150000, credit_step: 5000,
+    group_code: '880', group_status: 'novo', installment_modes: ['parcela_integral', 'redutor_50'] });
+  catalog.savePlan(db, admin, { id: pServico, name: 'Serviços 40', plan_code: 'BT-SRV-40', administrator_id: beta, category: 'servico', admin_fee_pct: 20, reserve_fund_pct: 3, term_months: 40, readjustment_index: 'pre_fixado', readjustment_rate: 6, credit_min: 15000, credit_max: 30000, installment_modes: ['parcela_integral'] });
   const pBeta = catalog.savePlan(db, admin, { name: 'Imóvel Beta 180', plan_code: 'BT-IMV-180', administrator_id: beta, category: 'imovel', admin_fee_pct: 17, reserve_fund_pct: 1.5, term_months: 180, fixed_bid: true, fixed_bid_pct: 30, readjustment_index: 'ipca', credit_min: 150000, credit_max: 400000, credit_step: 50000,
+    group_code: '517', group_status: 'novo', committee: true, person_type: 'PF', installment_modes: ['parcela_integral', 'redutor_25'], reducer_other_pct: 30, bid_base: 'credito_taxas',
     commission_schedule: [{ month_offset: 0, pct: 0.5, release_after_days: 7 }, { month_offset: 2, pct: 0.3 }] });
   const plans = [pImovel, pVeiculo, pImovel, pBeta];
 
@@ -151,7 +154,7 @@ function seedDemo(db, password) {
         opps.saveTriage(db, owner, opp.id, { interesse: 'sim', dor: 'sim', dor_descricao: rnd(['Paga aluguel e quer a casa própria', 'Quer trocar o carro sem financiamento', 'Quer investir em imóvel'], i), impacto: rnd(['curto', 'medio', 'imediato'], i), decisor: rnd(['sim', 'compartilhado'], i), faixa_investimento: rnd(['1000_2000', '2000_5000', '500_1000'], i), faixa_renda: rnd(['6k_10k', '10k_20k', '20k_40k'], i) });
         opps.concludeQualification(db, owner, opp.id, { fields: {
           objective_type: i % 3 ? 'aquisicao' : 'investimento', urgency: rnd(['curto', 'medio', 'longo'], i), installment_max: 1500 + i * 50, term_months: 200,
-          strategy: rnd(['aquisicao', 'planejamento', 'formacao_patrimonial'], i), product_type: 'primario', employment_type: rnd(['clt', 'pj', 'empresario'], i), has_fgts: i % 2 ? 'sim' : 'nao',
+          strategy: rnd(['aquisicao', 'alavancagem', 'investimento'], i), product_type: 'primario', employment_type: rnd(['clt', 'pj', 'empresario'], i), has_fgts: i % 2 ? 'sim' : 'nao',
           credit_purpose_type: rnd(['moradia', 'imovel_investimento', 'terreno_construcao'], i), installment_min: 1200 + i * 40, has_bid_resources: rnd(['sim', 'nao', 'nao_sabe'], i), credit_category: 'imovel',
           housing_purpose: rnd(['morar', 'investir', 'morar'], i), pays_rent: i % 3 ? 'sim' : 'nao', rent_value: i % 3 ? 2200 + i * 50 : undefined,
           has_property: i % 4 === 1 ? 'sim' : 'nao', property_type: i % 4 === 1 ? rnd(['apartamento', 'casa', 'terreno'], i) : undefined,

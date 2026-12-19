@@ -1,6 +1,17 @@
-// 14. Administradoras (administrador): identificação, contatos, portal, política de repasse e tabela de comissão.
-import { get, post } from '../api.js';
-import { html, render, $, $$, on, table, badge, field, modal, toast, toastError } from '../ui.js';
+// 14. Administradoras (administrador): identificação, contatos, portal, assembleia e limite de subida, política de repasse,
+// tabela de comissão e documentos (contrato, termos, e-mails de remuneração).
+import { get, post, download } from '../api.js';
+import { html, render, $, $$, on, table, badge, field, modal, toast, toastError, fmtDate, confirmDialog } from '../ui.js';
+import { fileToBase64 } from './record-tabs.js';
+
+const DOC_TYPES = [
+  { value: 'contrato', label: 'Contrato' },
+  { value: 'termo', label: 'Termo ou aditivo' },
+  { value: 'remuneracao', label: 'E-mail ou comunicado de remuneração' },
+  { value: 'tabela', label: 'Tabela de comissão' },
+  { value: 'outro', label: 'Outro' },
+];
+const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 const fmtP = (v) => `${Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 4 })}%`;
 
@@ -68,11 +79,12 @@ export async function show(view) {
           { label: 'Administradora', render: (a) => html`<a href="#" data-edit="${a.id}"><strong>${a.name}</strong></a>${a.active ? '' : html` ${badge('Inativa', 'muted')}`}${a.cnpj ? html`<br><small>CNPJ ${a.cnpj}</small>` : ''}` },
           { label: 'Portal', render: (a) => html`${a.portal_url ? html`<a href="${a.portal_url}" target="_blank" rel="noopener noreferrer">abrir portal</a>` : '—'}${a.portal_login ? html`<br><small>usuário: ${a.portal_login}</small>` : ''}${a.portal_password_set ? html`<br><button class="btn small ghost" data-pass="${a.id}">Ver senha</button>` : ''}` },
           { label: 'Contatos', render: (a) => html`${a.commercial_name ? html`Comercial: ${a.commercial_name}<br>` : ''}${a.manager_name ? html`Gerente de conta: ${a.manager_name}` : ''}${!a.commercial_name && !a.manager_name ? '—' : ''}` },
+          { label: 'Assembleia', render: (a) => html`${a.assembly_day ? `dia ${a.assembly_day}` : '—'}${a.deadline_day ? html`<br><small>subida até o dia ${a.deadline_day}</small>` : ''}` },
           { label: 'Repasse', render: (a) => html`${a.payout_day ? `dia ${a.payout_day}` : '—'}${a.payout_method ? html`<br><small>${a.payout_method}</small>` : ''}` },
           { label: 'Comissão', render: (a) => html`${scheduleText(a.commission_schedule)}<br><small>total ${fmtP(a.commission_total)}</small>` },
           { label: 'Planos', key: 'plans', cls: 'num' },
           { label: 'Vendas', key: 'sales', cls: 'num' },
-          { label: '', render: (a) => html`<button class="btn small" data-edit="${a.id}">Editar</button> <a class="btn small ghost" href="#/planos?administradora=${a.id}">Planos</a>` },
+          { label: '', render: (a) => html`<button class="btn small" data-edit="${a.id}">Editar</button> <button class="btn small ghost" data-docs="${a.id}">Documentos${a.files ? ` (${a.files})` : ''}</button> <a class="btn small ghost" href="#/planos?administradora=${a.id}">Planos</a>` },
         ],
         rows,
         { emptyMsg: 'Nenhuma administradora cadastrada. Cadastre a primeira para vincular planos e comissões.' },
@@ -107,6 +119,10 @@ export async function show(view) {
           ${field({ name: 'portal_login', label: 'Usuário de acesso', value: a.portal_login })}
           <div class="field"><label for="portal_password">Senha de acesso</label><div class="pass-input"><input id="portal_password" type="password" name="portal_password" autocomplete="new-password" placeholder="${a.portal_password_set ? '•••••••• (cadastrada: em branco mantém a atual)' : 'Senha do portal'}"><button type="button" class="btn small ghost" data-toggle-pass>Mostrar</button></div><small>Guardada cifrada. Visível só para o administrador.</small></div>
           ${a.portal_password_set ? field({ name: 'portal_password_clear', label: 'Remover a senha cadastrada', type: 'checkbox' }) : ''}
+        </div>
+        <h4>Assembleia e prazos</h4><div class="grid">
+          ${field({ name: 'assembly_day', label: 'Dia padrão da assembleia', type: 'number', min: 1, step: '1', value: a.assembly_day, placeholder: 'Ex.: 20', help: 'Cada plano pode ter um dia próprio.' })}
+          ${field({ name: 'deadline_day', label: 'Limite de subida (vencimento do boleto/adesão)', type: 'number', min: 1, step: '1', value: a.deadline_day, placeholder: 'Ex.: 15', help: 'Ex.: assembleia dia 21, subida até o dia 15. Base da régua de ações.' })}
         </div>
         <h4>Repasse</h4><div class="grid">
           ${field({ name: 'payout_day', label: 'Dia do repasse', type: 'number', min: 1, value: a.payout_day, help: 'Dia do mês em que a administradora paga as comissões.' })}
@@ -146,6 +162,84 @@ export async function show(view) {
         return true;
       },
     });
+  /** Documentos da administradora: contrato, termos, e-mails de mudança de remuneração… (só o administrador). */
+  const docs = async (a) => {
+    let changed = false;
+    await modal({
+      title: `Documentos — ${a.name}`,
+      wide: true,
+      body: html`<div data-doc-list><p class="muted">Carregando…</p></div>
+        <h4>Anexar documento</h4>
+        <div class="grid" data-doc-form>
+          ${field({ name: 'doc_type', label: 'Tipo', type: 'select', options: DOC_TYPES, value: 'contrato', allowEmpty: false })}
+          ${field({ name: 'title', label: 'Título (opcional)', placeholder: 'Ex.: Contrato de parceria 2026' })}
+          <div class="field full"><label>Arquivo(s)</label><input type="file" data-doc-file multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.txt,.csv,.eml,.msg,.doc,.docx,.xls,.xlsx,.odt,.ods"><small>PDF, imagem, e-mail (.eml/.msg) ou documento de escritório, até 8 MB cada.</small></div>
+          ${field({ name: 'notes', label: 'Observação', type: 'textarea', full: true, placeholder: 'Ex.: comissão passa de 0,6% para 0,7% a partir de março.' })}
+          <div class="field full"><button type="button" class="btn primary" data-doc-send>Anexar</button></div>
+        </div>`,
+      onMount(box) {
+        const list = $('[data-doc-list]', box);
+        const draw = async () => {
+          try {
+            const files = await get(`/api/administradoras/${a.id}/arquivos`);
+            render(list, files.length
+              ? table([
+                  { label: 'Documento', render: (f) => html`<strong>${f.title || f.filename}</strong><br><small>${f.doc_type_label}${f.title ? ` · ${f.filename}` : ''} · ${kb(f.size)}</small>${f.notes ? html`<br><small class="muted pre-line">${f.notes}</small>` : ''}` },
+                  { label: 'Anexado', render: (f) => html`${fmtDate(f.created_at)}<br><small>${f.uploaded_by_name || ''}</small>` },
+                  { label: '', render: (f) => html`<button type="button" class="btn small" data-doc-get="${f.id}">Baixar</button> <button type="button" class="btn small ghost" data-doc-del="${f.id}">Remover</button>` },
+                ], files)
+              : html`<p class="muted">Nenhum documento anexado. Guarde aqui o contrato, termos e e-mails de mudança de remuneração.</p>`);
+          } catch (e) {
+            render(list, html`<div class="alert danger">${e.message}</div>`);
+          }
+        };
+        draw();
+        on(box, 'click', '[data-doc-get]', async (e, b) => {
+          try {
+            await download(`/api/administradoras/arquivos/${b.dataset.docGet}`);
+          } catch (ex) {
+            toastError(ex);
+          }
+        });
+        on(box, 'click', '[data-doc-del]', async (e, b) => {
+          if (!(await confirmDialog('Remover documento', 'O documento sai da lista da administradora (fica registrado na auditoria).', { danger: true, confirmLabel: 'Remover' }))) return;
+          try {
+            await post(`/api/administradoras/arquivos/${b.dataset.docDel}/remover`);
+            changed = true;
+            draw();
+          } catch (ex) {
+            toastError(ex);
+          }
+        });
+        on(box, 'click', '[data-doc-send]', async (e, b) => {
+          const form = $('[data-doc-form]', box);
+          const input = $('[data-doc-file]', form);
+          if (!input.files.length) return toastError(new Error('Escolha o arquivo.'));
+          b.disabled = true;
+          try {
+            for (const f of input.files) {
+              await post(`/api/administradoras/${a.id}/arquivos`, {
+                filename: f.name, content_base64: await fileToBase64(f), doc_type: $('[name=doc_type]', form).value,
+                title: input.files.length === 1 ? $('[name=title]', form).value : '', notes: $('[name=notes]', form).value,
+              });
+            }
+            toast(input.files.length > 1 ? 'Documentos anexados.' : 'Documento anexado.');
+            changed = true;
+            input.value = '';
+            $('[name=title]', form).value = '';
+            $('[name=notes]', form).value = '';
+            draw();
+          } catch (ex) {
+            toastError(ex);
+          } finally {
+            b.disabled = false;
+          }
+        });
+      },
+    });
+    if (changed) load();
+  };
+  on(view, 'click', '[data-docs]', (e, b) => docs(rows.find((a) => a.id === Number(b.dataset.docs))));
   on(view, 'click', '[data-act=new]', async () => (await form()) && load());
   on(view, 'click', '[data-pass]', async (e, b) => {
     const a = rows.find((x) => x.id === Number(b.dataset.pass));

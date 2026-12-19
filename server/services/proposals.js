@@ -177,6 +177,10 @@ function normalize(db, data, contactId) {
   if (data.payment_modality !== undefined) {
     o.payment_modality = clean(data.payment_modality);
     assertOption(db, 'modalidade_pagamento', o.payment_modality, 'modalidade de pagamento');
+    // Integral zera o redutor; "Redutor 50%/25%" (ou outro % cadastrado na lista) preenche o % quando não vier informado
+    const modPct = o.payment_modality ? require('./catalog').modalityPct(db.prepare("SELECT value, label, flags FROM options WHERE list = 'modalidade_pagamento' AND value = ?").get(o.payment_modality)) : null;
+    if (modPct === 0) o.reducer_pct = null;
+    else if (modPct != null && (data.reducer_pct === undefined || data.reducer_pct === '' || data.reducer_pct === null)) o.reducer_pct = modPct;
   }
   if (data.strategy !== undefined) {
     o.strategy = clean(data.strategy);
@@ -204,12 +208,20 @@ function normalize(db, data, contactId) {
     if (o.product_id && !plan) throw badRequest('Plano inválido.');
     if (plan) {
       if (!plan.active && !data.keep_inactive_plan) throw badRequest(`O plano ${plan.plan_code || plan.name} está inativo. Escolha um plano ativo ou "Outros".`);
+      // Tipo de pessoa do plano (PF, PJ ou ambas) precisa bater com o cadastro do cliente
+      if (plan.person_type === 'PF' || plan.person_type === 'PJ') {
+        const kind = contactId ? db.prepare('SELECT kind FROM contacts WHERE id = ?').get(contactId)?.kind : null;
+        if (kind && kind !== plan.person_type) throw badRequest(`O plano ${plan.plan_code || plan.name} é só para ${plan.person_type === 'PF' ? 'pessoa física' : 'pessoa jurídica'}. Escolha outro plano ou "Outros".`);
+      }
       if (o.administrator_id && plan.administrator_id && o.administrator_id !== plan.administrator_id) throw badRequest('O plano escolhido não é desta administradora.');
       if (plan.administrator_id) o.administrator_id = plan.administrator_id;
       if (!o.category && plan.category) o.category = plan.category;
       // Condições do plano cadastrado valem para a proposta (nada fora do escopo do plano)
       for (const f of ['admin_fee_pct', 'reserve_fund_pct']) if (plan[f] != null) o[f] = plan[f];
-      if (plan.readjustment_index && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(plan.readjustment_index)) o.readjustment_index = plan.readjustment_index;
+      if (plan.readjustment_index && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(plan.readjustment_index)) {
+        o.readjustment_index = plan.readjustment_index;
+        if (plan.readjustment_rate != null && (o.readjustment_rate == null || plan.readjustment_index === 'pre_fixado')) o.readjustment_rate = plan.readjustment_rate;
+      }
       const credit = o.credit_value !== undefined ? o.credit_value : toNumber(data.credit_value);
       const err = require('./catalog').creditError(plan, credit);
       if (err) throw badRequest(err);
@@ -583,7 +595,10 @@ function startProposal(db, user, data) {
  * os valores do plano e o PDF. A proposta em rascunho recebe as condições, o PDF fica anexado ao cliente e o
  * especialista é avisado. Autenticação: o token de uso único criado em "Gerar proposta" (72 horas).
  */
-const SIM_MODALITY = { integral: 'parcela_integral' };
+const SIM_MODALITY_PCT = { integral: 0, r50: 50, r25: 25 };
+// Índice do simulador → modelo da lista "Índices de reajuste" (o % vai para readjustment_rate)
+const SIM_INDEX = { incc: 'incc', ipca: 'ipca', inpc: 'inpc', pre: 'pre_fixado', pre5: 'pre_fixado', pre6: 'pre_fixado', outro: 'outro' };
+const SIM_INDEX_RATE = { pre5: 5, pre6: 6 };
 function receiveFromSimulator(db, data) {
   const token = clean(data.token);
   if (!token) throw new HttpError(401, 'Token da proposta ausente.');
@@ -603,11 +618,20 @@ function receiveFromSimulator(db, data) {
     has_adhesion: data.adesao === true ? 1 : data.adesao === false ? 0 : undefined,
     adhesion_pct: data.adesao ? pct(data.adesao_pct) : undefined,
     adhesion_months: data.adesao && data.adesao_meses ? Math.round(toNumber(data.adesao_meses)) : undefined,
-    payment_modality: data.modalidade ? SIM_MODALITY[data.modalidade] || 'parcela_reduzida' : undefined,
+    payment_modality: data.modalidade ? require('./catalog').modalityFor(db, SIM_MODALITY_PCT[data.modalidade] ?? data.redutor_pct) : undefined,
     reducer_pct: pct(data.redutor_pct),
     bid_deduction: ['parcela', 'prazo'].includes(data.abatimento) ? data.abatimento : undefined,
   };
   for (const k of Object.keys(fields)) if (fields[k] === undefined || Number.isNaN(fields[k])) delete fields[k];
+  // Estratégia escolhida no simulador (lista "Estratégias" do CRM) e reajuste usado na simulação
+  const strategy = clean(data.estrategia);
+  if (strategy && db.prepare("SELECT 1 FROM options WHERE list = 'estrategia' AND value = ?").get(strategy)) fields.strategy = strategy;
+  const simIdx = String(data.indice || '').toLowerCase();
+  if (SIM_INDEX[simIdx] && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(SIM_INDEX[simIdx])) {
+    fields.readjustment_index = SIM_INDEX[simIdx];
+    const rate = SIM_INDEX_RATE[simIdx] ?? pct(data.indice_taxa);
+    if (rate != null && !Number.isNaN(rate)) fields.readjustment_rate = rate;
+  }
   if (data.categoria && ['imovel', 'veiculo', 'servico'].includes(data.categoria)) fields.category = data.categoria;
   const snap = cleanSnapshot(data.snapshot);
   // Plano escolhido no simulador: o cadastrado no CRM (id) ou "Outros" da administradora
@@ -869,7 +893,7 @@ function snapshotFields(db, snap) {
   if (ins != null && fold(ins).startsWith('sim') && pctOf(ins) != null) f.insurance_pct = pctOf(ins);
   const red = get('fator redutor', 'redutor');
   if (red != null && fold(red).startsWith('nao')) f.payment_modality = 'parcela_integral';
-  else if (red != null && pctOf(red) != null) Object.assign(f, { reducer_pct: pctOf(red), payment_modality: 'parcela_reduzida' });
+  else if (red != null && pctOf(red) != null) Object.assign(f, { reducer_pct: pctOf(red), payment_modality: require('./catalog').modalityFor(db, pctOf(red)) });
   const cat = fold(get('tipo do plano', 'categoria', 'produto'));
   if (/imove/.test(cat)) f.category = 'imovel';
   else if (/veicul|automove|carro|moto/.test(cat)) f.category = 'veiculo';
