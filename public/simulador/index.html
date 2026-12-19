@@ -644,25 +644,24 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .previa .pdf-pagina { flex: none; border: 1px solid var(--glass-border); box-shadow: var(--shadow-lg); }
 
 /* =========================================================================
-   Proposta em PDF: 3 páginas A4, sempre no tema escuro da marca
+   Proposta em PDF: 3 páginas A4, sempre no tom branco do modelo original da proposta
    ========================================================================= */
 .proposta { display: none; }
 /* Área fora da tela usada para gerar o arquivo: tudo em escala 2,5× (texto pequeno sai sem falhas no html2canvas) */
 .pdf-render { --k: 2.5; position: fixed; left: -100000px; top: 0; width: calc(210mm * var(--k)); pointer-events: none; }
 .pdf-pagina {
-  /* tokens do tema escuro fixados na página, independentemente do tema da tela */
-  --bg-card: #1B263B; --bg-card-2: #22304A; --card-top: #1F2B42; --bg-active: rgba(119,141,169,.16);
-  --border: rgba(119,141,169,.16); --border-soft: rgba(119,141,169,.10); --glass-border: rgba(224,225,221,.08);
-  --pill-bg: rgba(224,225,221,.04); --text: #E0E1DD; --text-muted: #778DA9; --text-faint: #415A77;
-  --icon-soft: #A9B8CB; --primary: #778DA9; --primary-bright: #A9B8CB; --primary-dark: #415A77;
-  --success: #8CC5A2; --danger: #E38A8A; --warning: #E3BE76;
-  --btn-primario: #E0E1DD; --btn-primario-texto: #0D1B2A;
+  /* tokens do tom branco (modelo original) fixados na página, independentemente do tema da tela */
+  --bg-card: #FFFFFF; --bg-card-2: #F3F5F8; --card-top: #FFFFFF; --bg-active: #F1F4F8;
+  --border: #DCE3EA; --border-soft: #EBEFF4; --glass-border: #DCE3EA;
+  --pill-bg: #F3F5F8; --text: #0D1B2A; --text-muted: #5E6F84; --text-faint: #94A3B5;
+  --icon-soft: #1B263B; --primary: #46607F; --primary-bright: #46607F; --primary-dark: #415A77;
+  --success: #1E8A4C; --danger: #C2413A; --warning: #B7791F;
+  --btn-primario: #0D1B2A; --btn-primario-texto: #FFFFFF;
   position: relative; width: calc(210mm * var(--k)); height: calc(297mm * var(--k)); overflow: hidden; margin: 0;
   padding: calc(14mm * var(--k)) calc(13mm * var(--k)) calc(18mm * var(--k)); font-family: var(--font); font-size: calc(11px * var(--k)); line-height: 1.4; color: var(--text);
   background:
-    radial-gradient(ellipse 70% 42% at 62% 0%, rgba(65, 90, 119, .55) 0%, transparent 72%),
-    radial-gradient(ellipse 52% 30% at 0% 100%, rgba(119, 141, 169, .20) 0%, transparent 70%),
-    #0D1B2A;
+    radial-gradient(ellipse 62% 36% at 100% 0%, #EEF1F5 0%, transparent 72%),
+    #FFFFFF;
   page-break-after: always; break-after: page;
 }
 .pdf-pagina:last-child { page-break-after: auto; break-after: auto; }
@@ -675,18 +674,20 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-logo { position: absolute; top: 0; right: 0; width: calc(150px * var(--k)); height: auto; }
 .pdf-rodape span:last-child { text-align: right; }
 .pdf-logo-rodape { height: calc(13px * var(--k)); width: auto; align-self: center; }
-.pdf-topo .eyebrow { margin: 0; font-size: calc(11px * var(--k)); }
-.pdf-topo h1 { margin: calc(2px * var(--k)) 0 0; font-size: calc(36px * var(--k)); letter-spacing: -0.025em; line-height: 1.08; }
+.pdf-topo .eyebrow { margin: 0; font-size: calc(10.5px * var(--k)); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--primary-dark); }
+.pdf-topo h1 { margin: calc(2px * var(--k)) 0 0; font-family: var(--font); font-size: calc(36px * var(--k)); font-weight: 300; letter-spacing: -0.02em; line-height: 1.08; text-transform: uppercase; }
+.pdf-pagina .acento { font-weight: 700; color: var(--primary); }
 .pdf-topo.menor h1 { font-size: calc(30px * var(--k)); }
 .pdf-cliente { margin: calc(6px * var(--k)) 0 0; font-family: var(--font-display); font-weight: 600; font-size: calc(18px * var(--k)); letter-spacing: -0.01em; }
 .pdf-ident { margin: calc(3px * var(--k)) 0 0; font-size: calc(11px * var(--k)); font-weight: 300; color: var(--text-muted); }
-.pdf-h2 { margin: 0 0 calc(10px * var(--k)); font-size: calc(17px * var(--k)); font-weight: 500; letter-spacing: -0.02em; }
+.pdf-h2 { margin: 0 0 calc(10px * var(--k)); padding-bottom: calc(7px * var(--k)); border-bottom: calc(1px * var(--k)) solid var(--border); font-family: var(--font); font-size: calc(16px * var(--k)); font-weight: 300; letter-spacing: -0.01em; text-transform: uppercase; }
 .pdf-kpis { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr; gap: calc(8px * var(--k)); }
 .pdf-kpi { display: flex; flex-direction: column; gap: calc(5px * var(--k)); padding: calc(12px * var(--k)) calc(14px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--bg-card-2); }
 .pdf-kpi span { font-size: calc(10px * var(--k)); color: var(--text-muted); }
 .pdf-kpi b { font-family: var(--font-display); font-weight: 600; font-size: calc(19px * var(--k)); letter-spacing: -0.02em; white-space: nowrap; }
 .pdf-kpi b small { font-family: var(--font); font-size: calc(9px * var(--k)); font-weight: 400; color: var(--text-muted); }
-.pdf-kpi.destaque { border-color: var(--glass-border); background: linear-gradient(160deg, rgba(119, 141, 169, .22), #22304A 70%); }
+.pdf-kpi.destaque { border-color: transparent; color: #FFFFFF; background: linear-gradient(155deg, #3A4F6B 0%, #1B263B 55%, #0D1B2A 100%); }
+.pdf-kpi.destaque span, .pdf-kpi.destaque b small { color: #C9D3DF; }
 .pdf-kpi.destaque b { font-size: calc(22px * var(--k)); }
 .pdf-bloco { padding: calc(14px * var(--k)) calc(15px * var(--k)); border-radius: calc(14px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: linear-gradient(160deg, var(--card-top) 0%, var(--bg-card) 55%); }
 .pdf-carac { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(18px * var(--k)); margin: 0; }
@@ -697,7 +698,7 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-grade.c1 { grid-template-columns: 1fr; }
 .pdf-grade.c2 { grid-template-columns: 1fr 1fr; }
 .pdf-grade.c3 { grid-template-columns: 1fr 1fr 1fr; }
-.pdf-cartao { min-width: 0; padding: calc(11px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--bg-card-2); }
+.pdf-cartao { min-width: 0; padding: calc(11px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid #CFD8E3; background: #FFFFFF; }
 .pdf-cartao header { display: flex; align-items: center; gap: calc(8px * var(--k)); margin-bottom: calc(6px * var(--k)); }
 .pdf-cartao h3 { font-size: calc(13.5px * var(--k)); font-weight: 600; letter-spacing: -0.01em; }
 .pdf-cartao h3 .pdf-sub { display: block; margin-top: calc(2px * var(--k)); font-family: var(--font); font-size: calc(9.5px * var(--k)); font-weight: 300; color: var(--text-muted); letter-spacing: 0; }
@@ -726,15 +727,6 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-cet b { font-family: var(--font-display); font-weight: 600; font-size: calc(21px * var(--k)); letter-spacing: -0.02em; }
 .pdf-cet b small { font-family: var(--font); font-size: calc(9px * var(--k)); font-weight: 400; color: var(--text-muted); }
 .pdf-cet em { font-style: normal; font-size: calc(8.5px * var(--k)); color: var(--text-muted); }
-.pdf-cta {
-  display: flex; align-items: center; justify-content: space-between; gap: calc(16px * var(--k)); padding: calc(22px * var(--k)) calc(24px * var(--k));
-  border-radius: calc(18px * var(--k)); border: calc(1px * var(--k)) solid var(--glass-border);
-  background: linear-gradient(135deg, rgba(65, 90, 119, .55), #1B263B 70%);
-}
-.pdf-cta h3 { margin: 0 0 calc(3px * var(--k)); font-size: calc(20px * var(--k)); font-weight: 500; }
-.pdf-cta p { margin: 0; font-size: calc(11.5px * var(--k)); font-weight: 300; color: var(--text-muted); }
-.pdf-botao { flex: none; display: inline-block; padding: calc(14px * var(--k)) calc(24px * var(--k)); border-radius: calc(999px * var(--k)); background: var(--btn-primario); color: var(--btn-primario-texto); font-size: calc(13px * var(--k)); font-weight: 500; text-decoration: none; white-space: nowrap; }
-.pdf-botao.inativo { opacity: .45; }
 .pdf-disclaimer { margin-top: auto; padding: calc(10px * var(--k)) calc(13px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--pill-bg); font-size: calc(8.8px * var(--k)); font-weight: 300; line-height: 1.4; color: var(--text-muted); }
 .pdf-disclaimer b { font-size: calc(9.5px * var(--k)); font-weight: 600; color: var(--text); }
 .pdf-disclaimer p { margin: calc(3px * var(--k)) 0 0; }
@@ -767,7 +759,7 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 
 @media print {
   @page { size: A4; margin: 0; }
-  html, body { height: auto; padding: 0; background: #0D1B2A; }
+  html, body { height: auto; padding: 0; background: #FFFFFF; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .app, .sobreposicao, .aviso-toast, .botao-menu { display: none !important; }
   .proposta { display: block; }
@@ -1006,6 +998,7 @@ input.travado { opacity: .72; cursor: not-allowed; }
 <!-- Proposta para impressão / PDF (preenchida ao gerar) -->
 <div id="proposta" class="proposta"></div>
 <script>window.MODO_ARTIFACT = false; // versão servida pelo CRM: PDF baixado direto e proposta enviada ao CRM</script>
+<script src="js/proposta-resumo.js"></script>
 <script>
 /*
  * Configurações do simulador (editar aqui).
@@ -2521,6 +2514,7 @@ window.LOGO_VERO = {
   // Área de resultados
   // ---------------------------------------------------------------------------
 
+  const AVISO_PROPOSTA = 'Esta proposta é uma simulação e pode ter pequenos ajustes de valores na transmissão à administradora. Conforme a legislação vigente, é expressamente proibida qualquer garantia ou promessa de data para contemplação: o mês de contemplação é uma projeção. Na modalidade de lance fixo, o critério de desempate é a aproximação do número da cota sorteada pela Loteria Federal. A adesão está sujeita à disponibilidade de cotas no grupo no momento da contratação. O cliente pode cancelar a adesão em até 7 (sete) dias da data de adesão ou até a primeira assembleia. Valores de venda e CET são estimativas baseadas nas premissas informadas e no índice de reajuste estimado.';
   const AVISO = 'Esta simulação depende dos dados do grupo, do contrato, das regras da administradora e das premissas inseridas. Os valores são estimativas e não constituem valores contratuais. Não há garantia de contemplação, venda, lucro, valorização ou rentabilidade.';
 
   const OLHO = {
@@ -2747,7 +2741,7 @@ window.LOGO_VERO = {
 
   function pdfPagina(n, total, s, corpo) {
     return '<section class="pdf-pagina"><div class="pdf-corpo">' + corpo + '</div>' +
-      '<footer class="pdf-rodape"><span>' + esc(s.plano.lead) + '</span>' + (LOGO.escuro ? '<img class="pdf-logo-rodape" src="' + LOGO.escuro + '" alt="Vero Consórcios">' : '') + '<span>' + n + ' / ' + total + '</span></footer></section>';
+      '<footer class="pdf-rodape"><span>' + esc(s.plano.lead) + '</span>' + ((LOGO.claro || LOGO.escuro) ? '<img class="pdf-logo-rodape" src="' + (LOGO.claro || LOGO.escuro) + '" alt="Vero Consórcios">' : '') + '<span>' + n + ' / ' + total + '</span></footer></section>';
   }
 
   function pdfCartaoForma(n, mod, nome, sub) {
@@ -2769,7 +2763,10 @@ window.LOGO_VERO = {
   }
 
   function montarProposta(s, r) {
-    const data = new Date().toLocaleDateString('pt-BR');
+    const agora = new Date();
+    const data = agora.toLocaleDateString('pt-BR');
+    const hora = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const logoPdf = LOGO.claro || LOGO.escuro;
     const p = s.plano;
     const R = r.resumo;
     const t = C.taxaIndice(p);
@@ -2780,7 +2777,7 @@ window.LOGO_VERO = {
     // Página 1: dados da proposta, características e formas de contemplação
     const kpi = (rot, val, formato, cls, suf) => '<div class="pdf-kpi' + (cls ? ' ' + cls : '') + '"><span>' + rot + '</span><b>' + fmt(val, formato) + (suf && val && val.v != null ? '<small> ' + suf + '</small>' : '') + '</b></div>';
     const ident = [C.CATEGORIAS[p.categoria].nome, p.administradora].filter(Boolean).map(esc).join(' · ');
-    let p1 = '<header class="pdf-topo">' + (LOGO.escuro ? '<img class="pdf-logo" src="' + LOGO.escuro + '" alt="Vero Consórcios">' : '') + '<p class="eyebrow">Emitida em ' + data + '</p><h1>Proposta de <span class="acento">Consórcio</span></h1>' +
+    let p1 = '<header class="pdf-topo">' + (logoPdf ? '<img class="pdf-logo" src="' + logoPdf + '" alt="Vero Consórcios">' : '') + '<p class="eyebrow">Emitido em ' + data + ' às ' + hora + '</p><h1>Proposta de <span class="acento">Consórcio</span></h1>' +
       '<p class="pdf-cliente">' + esc(p.lead) + '</p><p class="pdf-ident">' + ident + '</p></header>';
     p1 += '<div class="pdf-kpis">' + kpi('Crédito', R.credito, 'brl', 'destaque') + kpi('Parcela inicial', R.parcelaInicial, 'brl', 'destaque') + kpi('Total de taxas', R.taxaAno, 'pct', '', 'a.a.') + kpi('Prazo', R.prazo, 'meses') + '</div>';
     const carac = [
@@ -2835,15 +2832,11 @@ window.LOGO_VERO = {
         '<div class="pdf-grade c' + fid.length + '">' + fid.map((x) => pdfCartaoForma(x.nucleo, 'fidelidade', x.nome,
         'A partir da ' + (C.isNum(x.parcela) ? x.parcela + 'ª' : '—') + ' parcela · ' + (C.isNum(x.pct) ? C.fmtNum(x.pct, Number.isInteger(x.pct) ? 0 : 2) + '%' : '—') + ' de embutido')).join('') + '</div></div>';
     }
-    const wa = numeroWhatsapp((window.CONFIG_SIMULADOR || {}).whatsappEspecialista);
-    const msg = encodeURIComponent('Olá! Recebi a proposta de consórcio' + (p.lead ? ' de ' + p.lead : '') + ' e gostaria de conversar.');
-    p3 += '<div class="pdf-cta"><div><h3>Vamos dar o próximo passo?</h3><p>Fale com o especialista para tirar dúvidas e seguir com a proposta.</p></div>' +
-      (wa ? '<a class="pdf-botao" href="https://wa.me/' + wa + '?text=' + msg + '">Falar no WhatsApp</a>' : '<span class="pdf-botao inativo">Falar no WhatsApp</span>') + '</div>';
-    p3 += '<div class="pdf-disclaimer"><b>Importante</b><p>' + esc(AVISO) + ' Mês de contemplação projetado, sem garantia de ocorrência. Valores de venda e CET são estimativas baseadas nas premissas informadas e no índice de reajuste estimado.</p>' +
-      '<p>O cancelamento em até 7 dias da data de pagamento e até a primeira assembleia (o que ocorrer primeiro) garante o reembolso integral. As simulações variam de acordo com as vagas dos grupos cotados. O indexador e os reajustes das parcelas podem variar de acordo com as projeções futuras; as projeções foram feitas com base nos valores atuais.</p></div>';
+    // Aviso "Importante" do modelo original da proposta (o link on-line traz os botões de dúvidas e de avançar)
+    p3 += '<div class="pdf-disclaimer"><b>Importante</b><p>' + esc(AVISO_PROPOSTA) + '</p></div>';
 
     const html = [p1, p2, p3].map((c, i) => pdfPagina(i + 1, total, s, c)).join('');
-    return { html, data, semWhatsapp: !wa };
+    return { html, data, semWhatsapp: false };
   }
 
   function imprimir(lead, data) {
@@ -2897,6 +2890,11 @@ window.LOGO_VERO = {
     });
   }
 
+  /** Resumo da proposta (o mesmo conteúdo do PDF, só texto): a página on-line da proposta mostra igual ao PDF. */
+  function resumoProposta() {
+    try { return window.VeroResumoProposta ? window.VeroResumoProposta.extrair(document.querySelector('.previa') || document) : null; } catch (e) { return null; }
+  }
+
   /** Envia os valores do plano e o PDF à proposta aberta pelo CRM (só quando o simulador veio de "Gerar proposta"). */
   async function enviarPropostaCrm(blob, nome, s, r) {
     if (!crmToken || !window.fetch) return false;
@@ -2914,7 +2912,7 @@ window.LOGO_VERO = {
           taxa_adm_pct: C.isNum(Number(p.taxaAdm)) ? Number(p.taxaAdm) : null, fundo_reserva_pct: C.isNum(Number(p.fundoReserva)) ? Number(p.fundoReserva) : null,
           seguro: !!p.seguroAtivo, seguro_pct: p.seguroPct, adesao: !!p.adesaoAtiva, adesao_pct: p.adesaoPct, adesao_meses: p.adesaoMeses,
           mes_contemplacao: p.mesContemplacao, abatimento: p.abatimento, modalidade: s.parcela && s.parcela.modalidade,
-          pdf_nome: nome, pdf_base64: b64
+          pdf_nome: nome, pdf_base64: b64, snapshot: resumoProposta()
         })
       });
       if (!resp.ok) {
@@ -2999,7 +2997,7 @@ window.LOGO_VERO = {
       const k = parseFloat(getComputedStyle(area).getPropertyValue('--k')) || 1;
       for (let i = 0; i < paginas.length; i++) {
         const pg = paginas[i];
-        const canvas = await window.html2canvas(pg, { scale: 2 / k, backgroundColor: '#0D1B2A', logging: false, useCORS: true });
+        const canvas = await window.html2canvas(pg, { scale: 2 / k, backgroundColor: '#FFFFFF', logging: false, useCORS: true });
         if (i) doc.addPage();
         doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
         // Mantém os links (botão do WhatsApp) clicáveis no PDF

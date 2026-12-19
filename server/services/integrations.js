@@ -321,7 +321,7 @@ function panel(db, user, req) {
     })() : []),
     ...(lead ? (() => {
       const av = safe(() => require('./waautomation').config(db)) || {};
-      return [{ key: 'wa_avisos', group: 'mensageria', name: 'Avisos por WhatsApp', sub: 'Novo lead e R1 agendada para o responsável', icon: 'sino', scope: 'geral',
+      return [{ key: 'wa_avisos', group: 'mensageria', name: 'Avisos por WhatsApp', sub: 'Novo lead, R1 agendada, aceite e dúvida na proposta para o responsável', icon: 'sino', scope: 'geral',
         status: av.enabled ? 'ativo' : 'disponivel', label: av.enabled ? 'Ligado' : 'Desligado', action: av.enabled ? 'Gerenciar' : 'Configurar' }];
     })() : []),
     { key: 'instagram', group: 'mensageria', name: 'Instagram', sub: 'Direct · Meta', icon: 'instagram', scope: 'usuario', ...soon },

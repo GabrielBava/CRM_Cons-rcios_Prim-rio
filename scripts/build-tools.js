@@ -7,7 +7,8 @@
  *   node scripts/build-tools.js --atualizar-ponte   (só reaplica a ponte com o CRM no diagnóstico já gerado, formato antigo)
  *
  * Versões que já vêm na marca Vero (Diagnóstico Vero v1 com a ponte própria e Simulador Consórcio Vero v1) são copiadas:
- * o diagnóstico ganha só a trava (abre pelo lead) e o simulador, a ponte que preenche nome e contato do cliente (?crm=<id>).
+ * o diagnóstico ganha só a trava (abre pelo lead) e o simulador, a ponte que preenche nome e contato do cliente (?crm=<id>)
+ * e manda o PDF gerado (com o resumo da proposta) para Propostas no CRM.
  *
  * Saída (servida pelo CRM):
  *   public/ferramentas/diagnostico-financeiro.html  — marca Vero Planejamento + ponte com o CRM (?crm=<id>)
@@ -582,6 +583,59 @@ const SIM_BRIDGE = `(function () {
       fill();
     })
     .catch(function (e) { badge('Cliente do CRM não carregado (' + e.message + '). Entre no CRM e abra o simulador pelo cliente.', 'erro'); });
+
+  // PDF gerado no simulador: entra em Propostas no CRM, com o resumo da proposta (o link on-line fica igual ao PDF)
+  var leitor = document.createElement('script');
+  leitor.src = '/simulador/js/proposta-resumo.js';
+  document.head.appendChild(leitor);
+  var enviadoEm = 0;
+  var acao = null;
+  function aviso(texto, link, erro) {
+    badge(texto, erro ? 'erro' : '');
+    if (!link || !document.body) return;
+    if (!acao || !document.body.contains(acao)) {
+      acao = document.createElement('a');
+      acao.id = 'vero-crm-proposta';
+      acao.target = '_blank';
+      acao.rel = 'noopener';
+      acao.style.cssText = 'position:fixed;left:12px;bottom:48px;z-index:2147483646;padding:8px 14px;border-radius:999px;font:600 12px/1.3 Poppins,system-ui,sans-serif;color:#0D1B2A;background:#E0E1DD;text-decoration:none;box-shadow:0 6px 18px rgba(0,0,0,.25)';
+      document.body.appendChild(acao);
+    }
+    acao.href = link;
+    acao.textContent = 'Abrir em Propostas no CRM';
+  }
+  function nomePdf() {
+    var n = String((cli && cli.nome) || 'cliente').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    return 'Proposta_' + n + '_' + new Date().toLocaleDateString('pt-BR').replace(/\\//g, '-') + '.pdf';
+  }
+  function enviarPdf(blob) {
+    aviso('Enviando a proposta para o CRM…');
+    var resumo = null;
+    try { resumo = window.VeroResumoProposta ? window.VeroResumoProposta.extrair() : null; } catch (e) { resumo = null; }
+    var fr = new FileReader();
+    fr.onload = function () {
+      fetch('/api/simulador/cliente/' + id + '/proposta', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crm' },
+        body: JSON.stringify({ pdf_base64: String(fr.result).split(',')[1], pdf_nome: nomePdf(), snapshot: resumo })
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || ('Erro ' + r.status)); return j; }); })
+        .then(function (j) { aviso('Proposta ' + j.code + (j.created ? ' criada' : ' atualizada') + ' em Propostas no CRM, com o PDF anexado.', '/#/propostas?id=' + j.id); })
+        .catch(function (e) { aviso('O PDF não entrou em Propostas no CRM: ' + e.message, null, true); });
+    };
+    fr.onerror = function () { aviso('Não foi possível ler o PDF gerado para enviar ao CRM.', null, true); };
+    fr.readAsDataURL(blob);
+  }
+  // O simulador entrega o PDF por um endereço temporário do arquivo (blob): é aí que o CRM recebe a cópia
+  var criarUrl = URL.createObjectURL;
+  URL.createObjectURL = function (obj) {
+    try {
+      if (obj && typeof Blob !== 'undefined' && obj instanceof Blob && /pdf/i.test(obj.type || '') && Date.now() - enviadoEm > 5000) {
+        enviadoEm = Date.now();
+        enviarPdf(obj);
+      }
+    } catch (e) { /* o download do PDF segue normalmente */ }
+    return criarUrl.apply(URL, arguments);
+  };
 })();`;
 
 function copySimulator(src) {

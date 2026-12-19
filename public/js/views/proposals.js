@@ -1,6 +1,6 @@
 // Propostas: todas as propostas (consórcio e carta contemplada, planejamento financeiro, seguros e investimentos) em
-// Kanban pela régua de follow-up (Dia 0, 2, 5, 9, 14 e 21) ou em Lista, com o link on-line rastreável para o cliente
-// (Aguardando / Lido / Avançar, tempo na proposta e acessos), PDF e modelo de mensagem do WhatsApp.
+// Kanban pela régua de follow-up (Dia 0, 2, 5, 7 e 14) ou em Lista, com o link on-line rastreável para o cliente
+// (Aguardando / Lido / Avançar, tempo na proposta, acessos e dúvidas enviadas), PDF e modelo de mensagem do WhatsApp.
 import { get, post, patch, download } from '../api.js';
 import { html, render, $, on, state, selectOptions, opts, userItems, badge, fmtMoney, fmtDate, fmtDateTime, relTime, optLabel, K, can, modal, field, toast, toastError, empty } from '../ui.js';
 import { icon } from '../icons.js';
@@ -19,7 +19,7 @@ const savedView = () => {
 };
 let saved = { status: 'andamento' };
 
-const STEPS = [['D0', 'Dia 0'], ['D2', 'Dia 2'], ['D5', 'Dia 5'], ['D9', 'Dia 9'], ['D14', 'Dia 14'], ['D21', 'Dia 21']];
+const STEPS = [['D0', 'Dia 0'], ['D2', 'Dia 2'], ['D5', 'Dia 5'], ['D7', 'Dia 7'], ['D14', 'Dia 14']];
 const COLS = [['gerada', 'Gerada', 'ainda não enviada'], ...STEPS.map(([k, l]) => [k, l, null])];
 const AREA_LABEL = { consorcio: 'Consórcio', seguros: 'Seguros', planejamento: 'Planejamento', investimentos: 'Investimentos' };
 const ACTIVE = ['rascunho', 'apresentada', 'em_analise'];
@@ -36,9 +36,9 @@ const dateTime = (v) => {
   return html`${d}${t ? html`<br><small class="muted">${t}</small>` : ''}`;
 };
 
-/** Régua: Dia 0 a Dia 21 (feito, atrasado, a fazer, cancelado). */
+/** Régua: Dia 0 a Dia 14 (feito, atrasado, a fazer, cancelado). */
 const REGUA_LABEL = { feito: 'feito', atrasado: 'atrasado', pendente: 'a fazer', cancelado: 'encerrado' };
-const regua = (p) => html`<span class="regua">${(p.regua || []).map((r) => html`<span class="rg rg-${r.status || 'none'} ${p.next_step === r.step ? 'rg-next' : ''}" title="${STEPS.find(([k]) => k === r.step)[1]}${r.status ? ` · ${REGUA_LABEL[r.status]}` : ''}${r.due_at ? ` · ${fmtDateTime(r.due_at)}` : ''}">${r.step.slice(1)}</span>`)}</span>`;
+const regua = (p) => html`<span class="regua">${(p.regua || []).map((r) => html`<span class="rg rg-${r.status || 'none'} ${p.next_step === r.step ? 'rg-next' : ''}" title="${STEPS.find(([k]) => k === r.step)?.[1] || r.step}${r.status ? ` · ${REGUA_LABEL[r.status]}` : ''}${r.due_at ? ` · ${fmtDateTime(r.due_at)}` : ''}">${r.step.slice(1)}</span>`)}</span>`;
 
 export async function show(view, { params }) {
   let mode = params.ver === 'lista' ? 'lista' : params.ver === 'kanban' ? 'kanban' : savedView();
@@ -51,7 +51,7 @@ export async function show(view, { params }) {
       <label class="pb-search">${icon('buscar', 16)}<input type="search" name="q" placeholder="Buscar cliente ou ID da proposta" value="${saved.q || ''}" aria-label="Buscar"></label>
       <select name="area" aria-label="Área">${selectOptions(Object.entries(AREA_LABEL).map(([value, label]) => ({ value, label })), saved.area, { placeholder: 'Todas as áreas' })}</select>
       <select name="status" aria-label="Situação">${selectOptions([{ value: 'andamento', label: 'Em andamento' }, { value: 'aprovada', label: 'Aceitas' }, { value: 'recusada', label: 'Recusadas' }, { value: 'expirada', label: 'Expiradas' }], saved.status, { placeholder: 'Todas as situações' })}</select>
-      <select name="link" aria-label="Link do cliente">${selectOptions([{ value: 'aguardando', label: 'Link: aguardando' }, { value: 'lido', label: 'Link: lido' }, { value: 'avancar', label: 'Link: avançar' }, { value: 'sem_link', label: 'Link não gerado' }], saved.link, { placeholder: 'Link do cliente' })}</select>
+      <select name="link" aria-label="Link do cliente">${selectOptions([{ value: 'aguardando', label: 'Link: aguardando' }, { value: 'lido', label: 'Link: lido' }, { value: 'avancar', label: 'Link: avançar' }, { value: 'duvida', label: 'Com dúvida do cliente' }, { value: 'sem_link', label: 'Link não gerado' }], saved.link, { placeholder: 'Link do cliente' })}</select>
       ${manager ? html`<select name="owner_id" aria-label="Usuário">${selectOptions(userItems(), saved.owner_id, { placeholder: 'Todos os usuários' })}</select>` : ''}
       <span class="seg view-toggle" role="group" aria-label="Visualização">
         <button type="button" data-mode="kanban" class="${mode === 'kanban' ? 'active' : ''}">${icon('kanban', 16)} Kanban</button>
@@ -72,7 +72,8 @@ export async function show(view, { params }) {
       return toastError(e);
     }
     rows = data.rows;
-    if (f.link) rows = rows.filter((p) => p.link_status === f.link);
+    if (f.link === 'duvida') rows = rows.filter((p) => p.link_questions);
+    else if (f.link) rows = rows.filter((p) => p.link_status === f.link);
     const s = data.summary;
     render($('#kpis', view), html`<div class="kpis small prop-kpis">
       <div class="kpi"><div class="kpi-label">Em andamento</div><div class="kpi-value">${s.em_andamento}</div><div class="kpi-sub">${fmtMoney(s.valor_andamento)}</div></div>
@@ -80,6 +81,7 @@ export async function show(view, { params }) {
       <div class="kpi"><div class="kpi-label">Link aguardando</div><div class="kpi-value">${s.links_aguardando}</div><div class="kpi-sub">enviado e ainda não aberto</div></div>
       <div class="kpi"><div class="kpi-label">Link lido</div><div class="kpi-value">${s.links_lidos}</div><div class="kpi-sub">cliente abriu a proposta</div></div>
       <div class="kpi ${s.querem_avancar ? 'ok-kpi' : ''}"><div class="kpi-label">Querem avançar</div><div class="kpi-value">${s.querem_avancar}</div><div class="kpi-sub">clicaram em "Avançar"</div></div>
+      <div class="kpi ${s.com_duvida ? 'warn-kpi' : ''}"><div class="kpi-label">Com dúvida</div><div class="kpi-value">${s.com_duvida || 0}</div><div class="kpi-sub">pelo botão "Tirar dúvidas"</div></div>
       <div class="kpi"><div class="kpi-label">Taxa de aceite</div><div class="kpi-value">${s.taxa_aceite != null ? `${s.taxa_aceite}%` : '—'}</div><div class="kpi-sub">aceitas ÷ decididas</div></div>
     </div>`);
     draw();
@@ -137,6 +139,7 @@ function card(p) {
     <div class="prop-card-area">${areaCell(p)}</div>
     <div class="prop-card-value">${fmtMoney(p.credit_value)}${p.initial_installment && (p.area || 'consorcio') === 'consorcio' ? html`<small> · parcela ${fmtMoney(p.initial_installment)}</small>` : ''}</div>
     <div class="prop-card-link">${linkBadge(p)}${p.link_views ? html`<small class="muted">${p.link_views} acesso(s) · ${readTime(p.link_seconds)}</small>` : ''}</div>
+    ${questionBadge(p)}
     ${ACTIVE.includes(p.status) && p.status !== 'rascunho' ? regua(p) : ''}
     ${nf ? html`<div class="small ${nf.overdue ? 'overdue' : ''}">▸ ${nf.title.replace(/ \(PR-[\d-v]+\)$/, '')} (${relTime(nf.due_at)})</div>` : ''}
     ${p.alerts.length ? html`<div class="small warn-text">${p.alerts.join(' · ')}</div>` : ''}
@@ -145,6 +148,9 @@ function card(p) {
       ${p.status === 'rascunho' && can.write() ? html`<button class="btn small" data-p-wa="${p.id}">Enviar ao cliente</button>` : ''}</div>
   </article>`;
 }
+
+/** Dúvida enviada pelo cliente no link da proposta (botão "Tirar dúvidas"). */
+const questionBadge = (p) => (p.link_questions ? html`<div class="small prop-question" title="${p.link_last_question || ''}">${badge(`${p.link_questions} dúvida(s) do cliente`, 'warn')}${p.link_last_question_at ? html` <small class="muted">${relTime(p.link_last_question_at)}</small>` : ''}</div>` : '');
 
 const RECENT = 60 * 86400000;
 const recent = (d) => d && Date.now() - Date.parse(d) < RECENT;
@@ -195,7 +201,7 @@ function list(rows) {
       <td data-label="Usuário">${p.owner_name || '—'}</td>
       <td data-label="Gerada em" class="nowrap">${dateTime(p.generated_at || p.created_at)}</td>
       <td data-label="Régua follow">${p.status === 'rascunho' ? html`<span class="muted small">não enviada</span>` : regua(p)}</td>
-      <td data-label="Link do cliente">${linkBadge(p)}</td>
+      <td data-label="Link do cliente">${linkBadge(p)}${questionBadge(p)}</td>
       <td data-label="Tempo na proposta" class="num nowrap">${readTime(p.link_seconds)}</td>
       <td data-label="Acessos" class="num">${p.link_views || 0}</td>
       <td data-label="Opções">${optionButtons(p)}</td>

@@ -211,9 +211,10 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
    indicadores, o gráfico de ganhos/perdidos, o calendário de 5 dias, o pipeline horizontal (leads, R$ e TMA) e os insights.
 2. **Painel do lead › Recomendações:** preencha nome e telefone numa linha e clique em **+**: o cadastro abre com "Indicado
    por". Salve: o kanban abre com a etiqueta **Indicação** no cartão; volte ao lead de origem e veja a linha verde.
-3. **Propostas:** alterne **Kanban** (colunas Dia 0 a Dia 21) e **Lista**. Em uma proposta, clique no ícone de link, copie o
-   endereço e abra numa janela anônima (ou no celular): ao voltar, o status muda para **Lido**, com tempo e acessos. Clique em
-   **Quero avançar** na página do cliente e veja o aviso e a tarefa no CRM.
+3. **Propostas:** alterne **Kanban** (colunas Dia 0 a Dia 14) e **Lista**. Em uma proposta, abra **Opções › Link da proposta**,
+   copie o endereço e abra numa janela anônima (ou no celular): a página segue o modelo do PDF e, ao voltar, o status muda para
+   **Lido**, com tempo e acessos. Na página, escreva uma dúvida e toque em **Tirar dúvidas** (aparece no CRM, com tarefa); depois
+   toque em **Avançar**: a proposta fica aceita e a página leva à ficha cadastral da pré-venda.
 4. **Gerar PDF** abre a versão para imprimir/salvar em PDF; **WhatsApp** abre o modelo da mensagem do passo da régua.
 5. **Nova proposta › Consórcio › Carta contemplada:** informe crédito, entrada e parcelas restantes.
 6. **Gestão do time › BI** (líder ou administrador): troque período, colaborador e área; abra "Como cada indicador é

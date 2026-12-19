@@ -1163,22 +1163,22 @@ test('venda: comissão em parcelas com carência, cancelamento com motivo concre
   assert.equal((await call('c1', 'GET', '/api/cancelamentos')).data.length >= 1, true);
 });
 
-test('proposta enviada inicia a régua de follow-up (Dia 0, 2, 5, 9, 14 e 21); resposta negativa cria tarefa de revisão; aceite para a régua', async () => {
+test('proposta enviada inicia a régua de follow-up (Dia 0, 2, 5, 7 e 14); resposta negativa cria tarefa de revisão; aceite para a régua', async () => {
   const c = await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Esteira', phone1: '11 94444-3003' });
   const opp = (await call('c1', 'GET', `/api/cadastros/${c.data.id}`)).data.opportunities[0];
   const p = await call('c1', 'POST', '/api/propostas', { opportunity_id: opp.id, credit_value: 150000 });
   assert.equal(p.status, 200, JSON.stringify(p.data));
   assert.equal((await call('c1', 'POST', `/api/propostas/${p.data.id}/status`, { status: 'apresentada', sent_channel: 'whatsapp' })).status, 200);
   let tasks = (await call('c1', 'GET', `/api/tarefas?contact_id=${c.data.id}&status=pendente`)).data.rows.filter((t) => t.type === 'follow_up_proposta');
-  assert.deepEqual(tasks.map((t) => t.cadence_step).sort(), ['D0', 'D14', 'D2', 'D21', 'D5', 'D9']);
-  assert.ok(tasks.some((t) => t.cadence_step === 'D21' && t.priority === 'alta'));
+  assert.deepEqual(tasks.map((t) => t.cadence_step).sort(), ['D0', 'D14', 'D2', 'D5', 'D7']);
+  assert.ok(tasks.some((t) => t.cadence_step === 'D14' && t.priority === 'alta' && /Encerramento/.test(t.title)), 'o Dia 14 encerra o ciclo');
   // Dias corridos: nenhum passo cai no fim de semana (horário de Brasília)
   for (const t of tasks) assert.ok(![0, 6].includes(new Date(Date.parse(t.due_at) - 3 * 3600000).getUTCDay()), `${t.cadence_step} em dia útil`);
   const pan = (await call('c1', 'GET', '/api/propostas-panorama')).data;
   const row = pan.rows.find((r) => r.id === p.data.id);
   assert.ok(row.probability >= 5 && row.probability <= 95);
   assert.ok(row.next_followup);
-  assert.equal(row.regua.length, 6);
+  assert.equal(row.regua.length, 5);
   assert.equal(row.cadence_stage, row.next_step, 'a coluna do Kanban é o próximo passo da régua');
   assert.equal((await call('c1', 'POST', `/api/propostas/${p.data.id}/resposta`, { response: 'negativa' })).status, 200);
   tasks = (await call('c1', 'GET', `/api/tarefas?contact_id=${c.data.id}&status=pendente`)).data.rows;
@@ -2837,18 +2837,9 @@ test('proposta on-line: link rastreável (aguardando, lido, tempo, acessos, avan
   assert.equal(det.views_list[0].device, 'mobile');
   const notes = (await call('c1', 'GET', '/api/notificacoes')).data;
   assert.ok((notes.items || notes.rows || notes).some((n) => /abriu a proposta/.test(n.title)), 'aviso de leitura');
-  // Avançar: tarefa de contato imediato, retorno positivo e aviso
-  const adv = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crm' }, body: JSON.stringify({ token: link.token, note: 'Pode me ligar à tarde' }) });
-  assert.equal(adv.status, 200);
-  det = (await call('c1', 'GET', `/api/propostas/${p.data.id}/link`)).data;
-  assert.equal(det.status, 'avancar');
-  assert.equal(det.advanced_note, 'Pode me ligar à tarde');
-  const tasks = (await call('c1', 'GET', `/api/tarefas?contact_id=${c.data.id}&status=pendente`)).data.rows;
-  assert.ok(tasks.some((t) => /quer avançar/.test(t.title) && t.priority === 'alta'));
-  assert.equal((await call('c1', 'GET', `/api/propostas/${p.data.id}`)).data.last_response, 'positiva');
   // Modelos do WhatsApp por passo da régua (com o primeiro nome e o consultor)
   const wa = (await call('c1', 'GET', `/api/propostas/${p.data.id}/whatsapp`)).data;
-  assert.deepEqual(wa.steps.map((x) => x.step), ['D0', 'D2', 'D5', 'D9', 'D14', 'D21']);
+  assert.deepEqual(wa.steps.map((x) => x.step), ['D0', 'D2', 'D5', 'D7', 'D14']);
   assert.match(wa.steps[0].text, /^Olá, Cliente!/);
   assert.match(wa.steps[0].text, /\{link\}/);
   assert.equal(wa.phone, '11938175561');
@@ -2857,6 +2848,186 @@ test('proposta on-line: link rastreável (aguardando, lido, tempo, acessos, avan
   assert.notEqual(renew.token, link.token);
   assert.equal((await pub({ token: link.token })).status, 404);
   assert.equal((await pub({ token: renew.token, equipe: '1' })).status, 200);
+  // Avançar (com o link novo): é o aceite. A proposta é aceita pelo link, a pré-venda abre e o cliente vai para a ficha
+  const adv = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ token: renew.token, note: 'Pode me ligar à tarde' }) });
+  const advData = await adv.json();
+  assert.equal(adv.status, 200, JSON.stringify(advData));
+  assert.equal(advData.accepted, true);
+  assert.match(advData.ficha, /\/#\/ficha\/[A-Za-z0-9_-]{20,}$/, 'endereço da ficha cadastral da pré-venda');
+  det = (await call('c1', 'GET', `/api/propostas/${p.data.id}/link`)).data;
+  assert.equal(det.status, 'avancar');
+  assert.equal(det.advanced_note, 'Pode me ligar à tarde');
+  const acc = (await call('c1', 'GET', `/api/propostas/${p.data.id}`)).data;
+  assert.equal(acc.status, 'aprovada');
+  assert.equal(acc.accepted_channel, 'link_proposta');
+  assert.equal(acc.last_response, 'positiva');
+  assert.ok((await call('c1', 'GET', '/api/pre-vendas')).data.rows.some((r) => r.proposal_id === p.data.id), 'aceite abre a pré-venda');
+  const notes2 = (await call('c1', 'GET', '/api/notificacoes')).data;
+  assert.ok((notes2.items || notes2.rows || notes2).some((n) => /deu o aceite/.test(n.title)), 'aviso do aceite no CRM');
+  // Abrir de novo: a página traz a ficha para continuar; avançar outra vez só devolve o mesmo endereço
+  const again = await pub({ token: renew.token });
+  assert.equal(again.data.accepted, true);
+  assert.equal(again.data.ficha, advData.ficha);
+  const adv2 = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', body: JSON.stringify({ token: renew.token }) }).then((r) => r.json());
+  assert.equal(adv2.already, true);
+  assert.equal(adv2.ficha, advData.ficha);
+});
+
+test('proposta no modelo do PDF: PDF do Simulador Vero em Propostas, página on-line, site da Vero (CORS), dúvidas, PDF no histórico e aceite pelo Avançar', async () => {
+  await call('admin', 'PUT', '/api/whatsapp/lite/config', { url: '', clear_key: true, sandbox: true });
+  const inst = await call('admin', 'POST', '/api/whatsapp/lite/instancias', { name: 'Avisos Proposta', only_known: false });
+  await call('admin', 'POST', `/api/whatsapp/lite/instancias/${inst.data.id}/simular-conexao`, { phone: '5151977771111' });
+  const c1 = await userId('c1@t.com');
+  appDb.prepare('UPDATE users SET whatsapp = ? WHERE id = ?').run('(51) 98888-0001', c1);
+  appDb.prepare('UPDATE users SET whatsapp = ? WHERE id = ?').run('(51) 98888-0009', await userId('admin@t.com'));
+  try {
+    await call('admin', 'PUT', '/api/whatsapp/avisos', { enabled: true, instance_id: inst.data.id });
+    const c = await call('c1', 'POST', '/api/cadastros', { name: 'Fabio Proposta Modelo', phone1: '11 93827-6611', origin: 'site', relationship: 'lead' });
+    assert.equal(c.status, 200, JSON.stringify(c.data));
+
+    // Simulador Vero (Ferramentas): a ponte do CRM manda o PDF e o resumo da proposta, que entra em Propostas
+    const pdf = Buffer.from('%PDF-1.3\n% proposta de teste\n').toString('base64');
+    const snapshot = {
+      issued: 'Emitido em 13/12/2026 às 17:09', title: 'Proposta de Consórcio', client: 'Fabio Proposta Modelo', ident: 'Imóvel · Porto Seguro',
+      kpis: [{ label: 'Crédito', value: 'R$ 200.000,00', tone: 'dark' }, { label: 'Parcela inicial', value: 'R$ 1.016,67', tone: 'dark' }, { label: 'Total de taxas', value: '1,10%', sub: 'a.a.' }, { label: 'Prazo', value: '240 meses' }],
+      blocks: [
+        { kind: 'pairs', title: 'Características do Plano', items: [['Tipo do plano', 'Imóvel'], ['Tipo de pessoa', 'Física'], ['Administradora', 'Porto Seguro'], ['Taxa administrativa', '20,00%'], ['Fundo de reserva', '2,00%'], ['Fator redutor', 'Não'], ['Seguro prestamista', 'Não'], ['Adesão', 'Não'], ['Abatimento do lance', 'Parcela'], ['Projeção de contemplação', '12']] },
+        { kind: 'cards', title: 'Formas de Contemplação', cards: [{ title: 'Sorteio', rows: [['Crédito contratado', 'R$ 200.000,00', 'strong'], ['Crédito disponível', 'R$ 200.000,00', 'hl']] }] },
+        { kind: 'table', group: 'Cenários de venda|Panorama de Alavancagem', title: 'Alavancagem via Sorteio', head: ['Mês', 'Crédito', 'Lucro (R$)'], rows: [['1', 'R$ 200.000,00', 'R$ 38.983,33'], ['48', 'R$ 231.525,00', '-R$ 6.278,52']], tones: [['', '', 'pos'], ['', '', 'neg']] },
+        { kind: 'html', title: '<script>alert(1)</script>' },
+      ],
+    };
+    assert.equal((await call('leitor', 'POST', `/api/simulador/cliente/${c.data.id}/proposta`, { pdf_base64: pdf })).status, 403, 'somente leitura não registra');
+    assert.equal((await call('c1', 'POST', `/api/simulador/cliente/${c.data.id}/proposta`, {})).status, 400, 'sem PDF');
+    const t1 = await call('c1', 'POST', `/api/simulador/cliente/${c.data.id}/proposta`, { pdf_base64: pdf, pdf_nome: 'Proposta_Fabio.pdf', snapshot });
+    assert.equal(t1.status, 200, JSON.stringify(t1.data));
+    assert.equal(t1.data.created, true);
+    assert.equal(t1.data.snapshot, true);
+    let pr = (await call('c1', 'GET', `/api/propostas/${t1.data.id}`)).data;
+    assert.equal(pr.status, 'rascunho');
+    assert.equal(pr.credit_value, 200000);
+    assert.equal(pr.initial_installment, 1016.67);
+    assert.equal(pr.term_months, 240);
+    assert.equal(pr.admin_fee_pct, 20);
+    assert.equal(pr.reserve_fund_pct, 2);
+    assert.equal(pr.contemplation_month, 12);
+    assert.equal(pr.bid_deduction, 'parcela');
+    assert.equal(pr.category, 'imovel');
+    assert.equal(pr.has_adhesion, 0);
+    assert.equal(pr.payment_modality, 'parcela_integral');
+    assert.ok(pr.pdf_attachment_id, 'PDF anexado à proposta');
+    assert.equal(pr.pdf_count, 1);
+    assert.ok(pr.history.some((h) => h.action === 'pdf_gerado'), 'PDF gerado no histórico da proposta');
+    const snap = JSON.parse(pr.sim_snapshot);
+    assert.equal(snap.client, undefined, 'o nome do cliente não fica no resumo');
+    assert.equal(snap.blocks.length, 3, 'bloco desconhecido descartado');
+    assert.deepEqual(snap.blocks[2].tones[1], ['', '', 'neg']);
+    // Gerar de novo (ainda não enviada ao cliente): atualiza a mesma proposta
+    const t2 = await call('c1', 'POST', `/api/simulador/cliente/${c.data.id}/proposta`, { pdf_base64: pdf, snapshot: { ...snapshot, kpis: [{ label: 'Crédito', value: 'R$ 250.000,00' }] } });
+    assert.equal(t2.data.id, t1.data.id);
+    assert.equal(t2.data.created, false);
+    pr = (await call('c1', 'GET', `/api/propostas/${t1.data.id}`)).data;
+    assert.equal(pr.credit_value, 250000);
+    assert.equal(pr.pdf_count, 2);
+    assert.ok((await call('c1', 'GET', '/api/propostas-panorama')).data.rows.some((r) => r.id === t1.data.id), 'a proposta aparece em Propostas');
+
+    // Página on-line: o mesmo conteúdo do PDF (resumo), só com o primeiro nome
+    const link = (await call('c1', 'POST', `/api/propostas/${t1.data.id}/link`, {})).data;
+    assert.match(link.path, /^\/proposta\/[A-Za-z0-9_-]+$/);
+    const page = await fetch(`${base}/api/publico/proposta?token=${link.token}`).then((r) => r.json());
+    assert.equal(page.client_first_name, 'Fabio');
+    assert.equal(page.person_type, 'Física');
+    assert.equal(page.snapshot.kpis[0].value, 'R$ 250.000,00');
+    assert.ok(page.issued_at);
+    assert.ok(!JSON.stringify(page).includes('Fabio Proposta Modelo'), 'sem o nome completo na página');
+    const htmlPage = await fetch(`${base}/proposta/${link.token}`);
+    assert.equal(htmlPage.status, 200, 'página servida em /proposta/<código>');
+    assert.match(await htmlPage.text(), /\/proposta\/proposta\.js/);
+
+    // Site da Vero: o domínio configurado (com e sem www) chama as rotas da proposta; outros domínios, não
+    assert.equal((await call('admin', 'PATCH', '/api/configuracoes', { proposal_public_url: 'http://site.com/proposta' })).status, 400, 'https obrigatório');
+    assert.equal((await call('admin', 'PATCH', '/api/configuracoes', { proposal_public_url: 'https://veroconsorcios.exemplo.com.br/proposta/' })).status, 200);
+    const pre = await fetch(`${base}/api/publico/proposta/duvida`, { method: 'OPTIONS', headers: { Origin: 'https://www.veroconsorcios.exemplo.com.br' } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), 'https://www.veroconsorcios.exemplo.com.br');
+    const fromSite = await fetch(`${base}/api/publico/proposta?token=${link.token}&equipe=1`, { headers: { Origin: 'https://veroconsorcios.exemplo.com.br' } });
+    assert.equal(fromSite.headers.get('access-control-allow-origin'), 'https://veroconsorcios.exemplo.com.br');
+    const other = await fetch(`${base}/api/publico/proposta?token=${link.token}&equipe=1`, { headers: { Origin: 'https://outro.exemplo.com' } });
+    assert.equal(other.headers.get('access-control-allow-origin'), null);
+    assert.equal((await call('c1', 'GET', `/api/propostas/${t1.data.id}/link`)).data.public_base, 'https://veroconsorcios.exemplo.com.br/proposta', 'o link do cliente usa o site');
+    // Arquivo da página para o site: só a liderança, um arquivo único já apontando para o CRM
+    assert.equal((await call('c1', 'GET', '/api/propostas-pagina/arquivo')).status, 403);
+    const file = await call('admin', 'GET', '/api/propostas-pagina/arquivo');
+    assert.equal(file.status, 200);
+    assert.match(file.data, /window\.VERO_PROPOSTA = \{"api":"http/);
+    assert.ok(!file.data.includes('src="/proposta/proposta.js"'), 'script embutido');
+    assert.match(file.data, /data:image\/webp;base64,/);
+
+    // Tirar dúvidas: histórico, tarefa de retorno, aviso no CRM e no WhatsApp do especialista
+    const ask = (q, origin) => fetch(`${base}/api/publico/proposta/duvida`, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8', ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify({ token: link.token, question: q }) });
+    assert.equal((await ask('  ')).status, 400);
+    const q1 = await ask('A parcela pode ser menor até a contemplação?', 'https://veroconsorcios.exemplo.com.br');
+    assert.equal(q1.status, 200);
+    assert.equal(q1.headers.get('access-control-allow-origin'), 'https://veroconsorcios.exemplo.com.br');
+    pr = (await call('c1', 'GET', `/api/propostas/${t1.data.id}`)).data;
+    assert.equal(pr.link_questions, 1);
+    assert.equal(pr.last_response, 'duvidas');
+    const tasks = (await call('c1', 'GET', `/api/tarefas?contact_id=${c.data.id}&status=pendente`)).data.rows;
+    assert.ok(tasks.some((t) => /Responder a dúvida/.test(t.title) && /parcela pode ser menor/.test(t.notes || '') && t.priority === 'alta'));
+    const notes = (await call('c1', 'GET', '/api/notificacoes')).data;
+    assert.ok((notes.items || notes.rows || notes).some((n) => /mandou uma dúvida/.test(n.title)));
+    const det = (await call('c1', 'GET', `/api/propostas/${t1.data.id}/link`)).data;
+    assert.equal(det.questions_list[0].text, 'A parcela pode ser menor até a contemplação?');
+    assert.equal(det.pdf_list.length, 2);
+    const waQ = appDb.prepare("SELECT * FROM wa_automation_log WHERE kind = 'proposta_duvida' AND contact_id = ? ORDER BY id DESC").get(c.data.id);
+    assert.ok(waQ, 'aviso da dúvida no WhatsApp');
+    assert.match(waQ.body, /DÚVIDA NA PROPOSTA/);
+    assert.match(waQ.body, /parcela pode ser menor/);
+    assert.equal(waQ.status, 'simulada', waQ.error || '');
+    for (let i = 0; i < 4; i++) await ask(`Outra dúvida ${i}`);
+    assert.equal((await ask('Mais uma')).status, 429, 'até 5 dúvidas por hora');
+
+    // "Gerar PDF" no CRM (versão on-line para imprimir) e download do PDF anexado: os dois ficam no histórico
+    assert.equal((await call('c1', 'POST', `/api/propostas/${t1.data.id}/pdf`, { kind: 'impressao' })).status, 200);
+    assert.equal((await call('c1', 'GET', `/api/anexos/${pr.pdf_attachment_id}`)).status, 200);
+    pr = (await call('c1', 'GET', `/api/propostas/${t1.data.id}`)).data;
+    assert.equal(pr.pdf_count, 4);
+    assert.ok(pr.history.some((h) => h.action === 'pdf_baixado'));
+    const acts = appDb.prepare("SELECT notes FROM activities WHERE contact_id = ? AND notes LIKE 'PDF da proposta%'").all(c.data.id);
+    assert.ok(acts.some((a) => /baixado por Cons 1/.test(a.notes)) && acts.some((a) => /gerado por Cons 1/.test(a.notes)), 'PDF no histórico do lead');
+
+    // Avançar: aceite, pré-venda com a ficha e aviso no WhatsApp com proposta, cliente, valor e categoria
+    const adv = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', body: JSON.stringify({ token: link.token }) }).then((r) => r.json());
+    assert.equal(adv.accepted, true, JSON.stringify(adv));
+    assert.ok(adv.ficha);
+    const waA = appDb.prepare("SELECT * FROM wa_automation_log WHERE kind = 'proposta_avancar' AND contact_id = ?").get(c.data.id);
+    assert.ok(waA, 'aviso do aceite no WhatsApp');
+    assert.match(waA.body, /CLIENTE DEU ACEITE/);
+    assert.ok(waA.body.includes(String(pr.code).replace(/-v\d+$/, '')));
+    assert.match(waA.body, /250\.000,00/);
+    assert.match(waA.body, /Consórcio · Imóvel/);
+    assert.doesNotMatch(waA.body, /\{\{/);
+    // Teste do aviso para o próprio WhatsApp
+    const tst = await call('admin', 'POST', '/api/whatsapp/avisos/teste', { kind: 'proposta_avancar' });
+    assert.equal(tst.status, 200, JSON.stringify(tst.data));
+    assert.match(tst.data.body, /PR-000123/);
+
+    // Sem celular no cadastro o aceite automático não fecha: fica a tarefa para o especialista
+    const sc = await call('c1', 'POST', '/api/cadastros', { name: 'Sem Celular Proposta', email: 'semcel.proposta@x.com', origin: 'site', relationship: 'lead' });
+    const so = (await call('c1', 'GET', `/api/cadastros/${sc.data.id}`)).data.opportunities[0];
+    const sp = await call('c1', 'POST', '/api/propostas', { opportunity_id: so.id, credit_value: 90000 });
+    const sl = (await call('c1', 'POST', `/api/propostas/${sp.data.id}/link`, {})).data;
+    const sadv = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', body: JSON.stringify({ token: sl.token }) }).then((r) => r.json());
+    assert.equal(sadv.accepted, false);
+    assert.equal(sadv.ficha, null);
+    assert.notEqual((await call('c1', 'GET', `/api/propostas/${sp.data.id}`)).data.status, 'aprovada');
+    assert.ok((await call('c1', 'GET', `/api/tarefas?contact_id=${sc.data.id}&status=pendente`)).data.rows.some((t) => /quer avançar/.test(t.title)));
+  } finally {
+    await call('admin', 'PATCH', '/api/configuracoes', { proposal_public_url: '' });
+    await call('admin', 'PUT', '/api/whatsapp/avisos', { enabled: false });
+    await call('admin', 'DELETE', `/api/whatsapp/lite/instancias/${inst.data.id}`);
+    await call('admin', 'PUT', '/api/whatsapp/lite/config', { sandbox: false });
+  }
 });
 
 test('carta contemplada e planejamento: proposta de consórcio contemplada e proposta do planejamento a partir do diagnóstico precificado', async () => {
