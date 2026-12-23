@@ -45,7 +45,10 @@ const CONTACT_FIELDS = [
   'rg', 'birthplace', 'nationality', 'sex', 'marital_status', 'property_regime', 'mother_name', 'income_range', 'net_worth_range',
   'spouse_name', 'spouse_doc', 'spouse_profession', 'spouse_income_range', 'opening_date', 'main_activity', 'revenue_range',
   'temperature', 'referred_by_id', 'nps_score', 'nps_comment', 'nps_at', 'active', 'inactive_reason', 'inactivated_at',
+  'rg_issuer', 'bank_name', 'bank_agency', 'bank_account', 'pay_first_method', 'pay_method', 'confirm_call_at',
 ];
+// Preferência de pagamento (1ª parcela e demais), informada pelo cliente na ficha
+const PAY_METHODS = { pix: 'Pix', boleto: 'Boleto', cartao: 'Cartão de crédito' };
 // Campos preenchidos por listas configuráveis (validados contra a lista)
 const LIST_FIELDS = {
   sex: 'sexo', marital_status: 'estado_civil', property_regime: 'regime_bens', income_range: 'faixa_renda',
@@ -121,6 +124,35 @@ function normalizeInput(db, data, kind) {
     o.spouse_doc = d || null;
   }
   set('opening_date', toDateOnly(data.opening_date));
+  // Ficha: órgão emissor do RG, dados bancários (banco, agência e conta com dígito) e preferência de pagamento
+  if (data.rg_issuer !== undefined) {
+    const v = clean(data.rg_issuer);
+    if (v && v.length > 20) throw badRequest('Órgão emissor do RG: use até 20 caracteres (ex.: SSP/SP).');
+    o.rg_issuer = v ? v.toUpperCase() : null;
+  }
+  if (data.bank_name !== undefined) {
+    const v = clean(data.bank_name);
+    if (v && v.length > 80) throw badRequest('Banco: use até 80 caracteres.');
+    o.bank_name = v;
+  }
+  if (data.bank_agency !== undefined) {
+    const v = clean(data.bank_agency)?.replace(/\s+/g, '') || null;
+    if (v && !/^\d{3,5}(-?[\dXx])?$/.test(v)) throw badRequest('Agência inválida: informe os números da agência (ex.: 1234 ou 1234-5).');
+    o.bank_agency = v;
+  }
+  if (data.bank_account !== undefined) {
+    const v = clean(data.bank_account)?.replace(/\s+/g, '') || null;
+    if (v && !/^\d{1,13}-?[\dXx]$/.test(v)) throw badRequest('Conta inválida: informe o número da conta com o dígito (ex.: 12345-6).');
+    o.bank_account = v ? v.toUpperCase() : null;
+  }
+  for (const f of ['pay_first_method', 'pay_method']) {
+    if (data[f] !== undefined) {
+      const v = clean(data[f]);
+      if (v && !PAY_METHODS[v]) throw badRequest('Forma de pagamento: Pix, boleto ou cartão de crédito.');
+      o[f] = v;
+    }
+  }
+  if (data.confirm_call_at !== undefined) set('confirm_call_at', toIso(data.confirm_call_at));
   if (data.active !== undefined) {
     o.active = data.active === false || data.active === 0 || data.active === '0' || data.active === 'false' ? 0 : 1;
     if (o.active === 0) o.inactive_reason = clean(data.inactive_reason) ?? null;
@@ -851,6 +883,7 @@ function anonymizeContact(db, user, id, reason) {
         phone2 = NULL, phone2_norm = NULL, whatsapp = NULL, whatsapp_norm = NULL, email = NULL, email_norm = NULL, city = NULL,
         birth_date = NULL, profession = NULL, website = NULL, initial_notes = NULL, pref_phone = NULL, contact_restriction = NULL,
         rg = NULL, birthplace = NULL, mother_name = NULL, spouse_name = NULL, spouse_doc = NULL, spouse_profession = NULL, nps_comment = NULL,
+        rg_issuer = NULL, bank_name = NULL, bank_agency = NULL, bank_account = NULL, referral_token = NULL, referral_token_hash = NULL,
         custom = '{}', optouts = '["todos"]', anonymized_at = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
     ).run(`Titular anonimizado (${c.code})`, now, now, user.id, c.id);
     db.prepare(
@@ -944,6 +977,7 @@ function contactAudit(db, user, id) {
 }
 
 module.exports = {
+  PAY_METHODS,
   createContact,
   updateContact,
   listContacts,

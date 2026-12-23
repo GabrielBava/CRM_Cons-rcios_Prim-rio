@@ -324,11 +324,22 @@ function saleChecklist(db, contact) {
 
 /* ------------------------- Link para o cliente atualizar os dados ------------------------- */
 
+// Ficha do cliente: telefone e WhatsApp (sem "telefone 2"), órgão emissor do RG, dados bancários, preferência de
+// pagamento (1ª parcela e demais) e a data/horário da ligação de confirmação
+const FICHA_EXTRA = ['bank_name', 'bank_agency', 'bank_account', 'pay_first_method', 'pay_method', 'confirm_call_at'];
 const EXTERNAL_FIELDS = {
-  PF: ['name', 'doc', 'rg', 'phone1', 'phone2', 'whatsapp', 'email', 'birthplace', 'nationality', 'sex', 'marital_status', 'property_regime',
-    'birth_date', 'mother_name', 'profession', 'income_range', 'spouse_name', 'spouse_doc', 'spouse_profession', 'spouse_income_range'],
-  PJ: ['legal_name', 'trade_name', 'doc', 'state_registration', 'phone1', 'phone2', 'whatsapp', 'email', 'opening_date', 'main_activity', 'revenue_range', 'website'],
+  PF: ['name', 'doc', 'rg', 'rg_issuer', 'phone1', 'whatsapp', 'email', 'birthplace', 'nationality', 'sex', 'marital_status', 'property_regime',
+    'birth_date', 'mother_name', 'profession', 'income_range', 'spouse_name', 'spouse_doc', 'spouse_profession', 'spouse_income_range', ...FICHA_EXTRA],
+  PJ: ['legal_name', 'trade_name', 'doc', 'state_registration', 'phone1', 'whatsapp', 'email', 'opening_date', 'main_activity', 'revenue_range', 'website', ...FICHA_EXTRA],
 };
+// Exigidos para concluir a ficha (além dos campos da conferência da venda)
+const FICHA_REQUIRED = {
+  PF: [['rg_issuer', 'Órgão emissor do RG']],
+  PJ: [],
+  both: [['bank', 'Dados bancários (banco, agência e conta com dígito)'], ['pay_first_method', 'Forma de pagamento da 1ª parcela'], ['pay_method', 'Forma de pagamento das demais parcelas'], ['confirm_call_at', 'Data e horário da ligação de confirmação']],
+};
+const PAY_LABELS = { pix: 'Pix', boleto: 'Boleto', cartao: 'Cartão de crédito' };
+const CONSENTS = { lgpd: 'Tratamento dos dados pessoais conforme a LGPD (Lei 13.709/2018)', veracidade: 'As informações e os documentos enviados são verdadeiros e de minha responsabilidade' };
 const PUBLIC_LISTS = ['sexo', 'estado_civil', 'regime_bens', 'faixa_renda', 'faixa_faturamento', 'tipo_documento', 'tipo_endereco', 'relacao_socio'];
 
 /*
@@ -447,7 +458,40 @@ function requiredFields(db, contact) {
   const on = (f) => cfg[f]?.sale_required !== false && cfg[f]?.visible !== false;
   const list = SALE_FIELDS[contact.kind].map(([f]) => f).filter(on);
   const spouse = contact.kind === 'PF' ? ['property_regime', 'spouse_name', 'spouse_doc'].filter((f) => on(f === 'property_regime' ? f : 'spouse')) : [];
-  return { fields: list, spouse, address: on('address') ? ['cep', 'street', 'number', 'district', 'city', 'state'] : [] };
+  const extra = [...FICHA_REQUIRED[contact.kind], ...FICHA_REQUIRED.both].map(([f]) => f).flatMap((f) => (f === 'bank' ? ['bank_name', 'bank_agency', 'bank_account'] : [f]));
+  return { fields: list, spouse, address: on('address') ? ['cep', 'street', 'number', 'district', 'city', 'state'] : [], extra };
+}
+
+/** O que ainda falta na ficha além da conferência da venda (banco, pagamento, ligação de confirmação…). */
+function fichaMissing(contact) {
+  return [...FICHA_REQUIRED[contact.kind], ...FICHA_REQUIRED.both]
+    .filter(([f]) => (f === 'bank' ? !(contact.bank_name && contact.bank_agency && contact.bank_account) : !contact[f]))
+    .map(([key, label]) => ({ key, label, group: 'Ficha' }));
+}
+
+/** Resumo da proposta aceita (estratégia, tipo de pessoa, segmento, crédito, prazo, redutor e seguro) no topo da ficha. */
+function fichaProposal(db, link, contact) {
+  const ps = db.prepare('SELECT proposal_id FROM pre_sales WHERE client_link_id = ? AND proposal_id IS NOT NULL ORDER BY id DESC LIMIT 1').get(link.id);
+  let p = ps ? db.prepare('SELECT * FROM proposals WHERE id = ?').get(ps.proposal_id) : null;
+  if (!p) p = db.prepare("SELECT * FROM proposals WHERE contact_id = ? AND status = 'aprovada' ORDER BY COALESCE(accepted_at, updated_at) DESC LIMIT 1").get(contact.id);
+  if (!p) return null;
+  const lbl = (list, v) => (v ? optionLabel(db, list, v) || v : null);
+  const plan = p.product_id ? db.prepare('SELECT name, plan_code FROM products WHERE id = ?').get(p.product_id) : null;
+  const adm = p.administrator_id ? db.prepare('SELECT name FROM administrators WHERE id = ?').get(p.administrator_id) : null;
+  const modPct = p.payment_modality ? require('./catalog').modalityPct(db.prepare("SELECT value, label, flags FROM options WHERE list = 'modalidade_pagamento' AND value = ?").get(p.payment_modality)) : null;
+  const reducer = p.payment_modality === 'parcela_integral' || modPct === 0 ? 'Integral' : p.reducer_pct != null ? `Redutor ${Number(p.reducer_pct).toLocaleString('pt-BR')}%` : lbl('modalidade_pagamento', p.payment_modality);
+  return {
+    code: p.code,
+    strategy: lbl('estrategia', p.strategy),
+    person_type: contact.kind === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física',
+    segment: lbl('categoria_credito', p.category),
+    credit_value: p.credit_value,
+    term_months: p.term_months,
+    reducer,
+    insurance: p.insurance_pct != null && p.insurance_pct > 0 ? `Sim (${Number(p.insurance_pct).toLocaleString('pt-BR', { maximumFractionDigits: 4 })}% a.m.)` : 'Não',
+    administrator: adm?.name || null,
+    plan: plan ? [plan.plan_code, plan.name].filter(Boolean).join(' · ') : null,
+  };
 }
 
 function publicForm(db, token, key) {
@@ -490,7 +534,82 @@ function publicForm(db, token, key) {
     completed: !!db.prepare("SELECT 1 FROM pre_sales WHERE client_link_id = ? AND completed_at IS NOT NULL").get(link.id),
     expires_at: link.expires_at,
     required: requiredFields(db, contact),
+    proposal: fichaProposal(db, link, contact),
+    pay_methods: Object.entries(PAY_LABELS).map(([value, label]) => ({ value, label })),
+    consents: Object.entries(CONSENTS).map(([key, label]) => ({ key, label })),
+    consented_at: link.consent_at || null,
+    // Rascunho salvo automaticamente: o que o cliente digitou e ainda não salvou (inclusive campos com erro)
+    draft: link.draft ? safeJson(link.draft) : null,
+    draft_at: link.draft_at || null,
+    support: supportInfo(db, contact),
   };
+}
+
+const safeJson = (v) => {
+  try {
+    return JSON.parse(v);
+  } catch {
+    return null;
+  }
+};
+
+/** Quem atende o cliente que pede suporte pela ficha (especialista e WhatsApp). */
+function supportInfo(db, contact) {
+  const u = contact.owner_id ? db.prepare('SELECT name, whatsapp, phone FROM users WHERE id = ?').get(contact.owner_id) : null;
+  const digitsOnly = String(u?.whatsapp || u?.phone || '').replace(/\D/g, '');
+  return { name: u?.name || null, whatsapp: digitsOnly.length >= 10 ? (digitsOnly.length <= 11 ? `55${digitsOnly}` : digitsOnly) : null, company: getSetting(db, 'company_name') || '' };
+}
+
+/** Rascunho automático da ficha (a cada poucos segundos): guardado sem validação, para nada do que foi digitado se perder. */
+function publicDraft(db, token, body = {}) {
+  const { link } = resolveVerified(db, token, body.key);
+  const draft = body.draft && typeof body.draft === 'object' ? JSON.stringify({ values: body.draft.values || {}, address: body.draft.address || {} }) : null;
+  if (draft && draft.length > 60000) throw badRequest('Rascunho muito grande.');
+  const at = nowIso();
+  db.prepare('UPDATE client_links SET draft = ?, draft_at = ? WHERE id = ?').run(draft, draft ? at : null, link.id);
+  return { ok: true, draft_at: draft ? at : null };
+}
+
+/** Horário da ligação de confirmação: no futuro, em até 60 dias, de segunda a sábado entre 8h e 20h (Brasília). */
+function checkConfirmCall(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) throw badRequest('Data e horário da ligação de confirmação inválidos.');
+  if (t < Date.now() + 30 * 60000) throw badRequest('Escolha um horário para a ligação de confirmação com pelo menos 30 minutos de antecedência.');
+  if (t > Date.now() + 60 * 86400000) throw badRequest('Escolha uma data para a ligação de confirmação nos próximos 60 dias.');
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  const hour = Number(parts.hour);
+  if (parts.weekday === 'Sun' || hour < 8 || hour >= 20) throw badRequest('A ligação de confirmação acontece de segunda a sábado, das 8h às 20h.');
+}
+
+/** Agenda (ou reagenda) a ligação de confirmação como tarefa do especialista no horário escolhido pelo cliente. */
+function scheduleConfirmCall(db, contact, iso) {
+  const title = 'Ligação de confirmação dos dados (ficha do cliente)';
+  const when = new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+  const open = db.prepare("SELECT id FROM tasks WHERE contact_id = ? AND status = 'pendente' AND title = ?").get(contact.id, title);
+  const now = nowIso();
+  if (open) db.prepare('UPDATE tasks SET due_at = ?, notes = ?, updated_at = ? WHERE id = ?').run(iso, `Horário escolhido pelo cliente na ficha: ${when}.`, now, open.id);
+  else require('./sales').addTask(db, { contact_id: contact.id, type: 'ligacao', priority: 'alta', assigned_to: contact.owner_id, title, notes: `Horário escolhido pelo cliente na ficha: ${when}. Confirme os dados antes de subir a proposta.`, due_at: iso });
+  insertActivity(db, { contact_id: contact.id, type: 'cadastro', notes: `O cliente agendou a ligação de confirmação dos dados para ${when}.`, source: 'cliente' });
+  require('./notifications').notify(db, contact.owner_id, { kind: 'agenda', title: `${contact.name} agendou a ligação de confirmação`, body: when, link: `#/leads/${contact.id}`, dedupe: true });
+}
+
+/** Pedido de suporte pelo botão fixo da ficha: vira tarefa e aviso para o especialista (até 10 por link, 1 a cada 2 minutos). */
+function publicSupport(db, token, body = {}) {
+  const { link, contact } = resolveClientLink(db, token);
+  const msg = clean(body.message);
+  if (!msg || msg.length < 3) throw badRequest('Escreva sua dúvida para o time da Vero.');
+  if (msg.length > 1000) throw badRequest('Escreva até 1.000 caracteres.');
+  if ((link.support_count || 0) >= 10) throw new HttpError(429, 'Você já enviou vários pedidos de suporte. Aguarde o contato do seu especialista.');
+  if (link.support_last_at && Date.now() - Date.parse(link.support_last_at) < 2 * 60000) throw new HttpError(429, 'Recebemos seu pedido há pouco. Aguarde alguns minutos para enviar outro.');
+  const now = nowIso();
+  return tx(db, () => {
+    db.prepare('UPDATE client_links SET support_count = support_count + 1, support_last_at = ? WHERE id = ?').run(now, link.id);
+    require('./sales').addTask(db, { contact_id: contact.id, type: 'retorno', priority: 'alta', assigned_to: contact.owner_id, title: 'Cliente pediu suporte na ficha cadastral', notes: msg, due_at: new Date(Date.now() + 2 * 3600000).toISOString() });
+    insertActivity(db, { contact_id: contact.id, type: 'cadastro', notes: `O cliente pediu suporte na ficha cadastral: ${msg}`, source: 'cliente' });
+    require('./notifications').notify(db, contact.owner_id, { kind: 'cadastro', level: 'warn', title: `${contact.name} pediu suporte na ficha`, body: msg.slice(0, 140), link: `#/leads/${contact.id}` });
+    audit(db, null, 'client_link', link.id, 'suporte_solicitado', {}, contact.id);
+    return { ok: true, support: supportInfo(db, contact) };
+  });
 }
 
 function notifyOwner(db, contact, text) {
@@ -509,6 +628,17 @@ function publicSubmit(db, token, body) {
   const data = {};
   for (const f of EXTERNAL_FIELDS[contact.kind]) if (body.values && body.values[f] !== undefined) data[f] = body.values[f];
   if (contact.kind === 'PJ' && data.legal_name) data.name = contact.name; // o nome de exibição continua o mesmo
+  // Ligação de confirmação: o navegador envia o horário com fuso (ISO); só um horário novo passa pela regra de agenda
+  if (data.confirm_call_at !== undefined) {
+    if (data.confirm_call_at === '' || data.confirm_call_at == null) data.confirm_call_at = null;
+    else {
+      const t = Date.parse(data.confirm_call_at);
+      if (!Number.isFinite(t)) throw badRequest('Data e horário da ligação de confirmação inválidos.');
+      const iso = new Date(t).toISOString();
+      if (iso !== contact.confirm_call_at) checkConfirmCall(iso);
+      data.confirm_call_at = iso;
+    }
+  }
   return tx(db, () => {
     let changed = false;
     try {
@@ -526,7 +656,9 @@ function publicSubmit(db, token, body) {
         changed = true;
       }
     }
-    db.prepare('UPDATE client_links SET submissions = submissions + 1, last_used_at = ? WHERE id = ?').run(nowIso(), link.id);
+    db.prepare('UPDATE client_links SET submissions = submissions + 1, last_used_at = ?, draft = NULL, draft_at = NULL WHERE id = ?').run(nowIso(), link.id);
+    const after = db.prepare('SELECT confirm_call_at FROM contacts WHERE id = ?').get(contact.id);
+    if (after.confirm_call_at && after.confirm_call_at !== contact.confirm_call_at) scheduleConfirmCall(db, { ...contact }, after.confirm_call_at);
     if (changed) {
       insertActivity(db, { contact_id: contact.id, type: 'cadastro', notes: 'O cliente atualizou os próprios dados pelo link.', source: 'cliente' });
       notifyOwner(db, contact, 'Conferir dados atualizados pelo cliente');
@@ -551,14 +683,20 @@ function publicUpload(db, token, body) {
  * O cliente conclui o cadastro: dados obrigatórios preenchidos e documentos enviados (a validação dos documentos
  * continua com a equipe). Atualiza a pré-venda para "Concluído pelo cliente".
  */
-function publicComplete(db, token, key) {
+function publicComplete(db, token, key, consents = {}) {
   const { link, contact } = resolveVerified(db, token, key);
   const check = saleChecklist(db, contact);
-  const missing = check.items.filter((i) => (i.group === 'Documentos' ? !['recebido', 'aprovado'].includes(i.status) : !i.ok));
+  const missing = [...check.items.filter((i) => (i.group === 'Documentos' ? !['recebido', 'aprovado'].includes(i.status) : !i.ok)), ...fichaMissing(contact)];
+  const notAgreed = Object.keys(CONSENTS).filter((k) => consents?.[k] !== true && consents?.[k] !== 'true');
+  if (notAgreed.length) missing.push({ key: 'consents', label: 'Aceite da LGPD e da veracidade dos dados', group: 'Conclusão' });
   if (missing.length) throw badRequest(`Ainda falta: ${missing.map((m) => m.label).join('; ')}.`, { missing: missing.map((m) => ({ key: m.key, label: m.label, group: m.group })) });
   return tx(db, () => {
-    db.prepare('UPDATE client_links SET submissions = submissions + 1, last_used_at = ? WHERE id = ?').run(nowIso(), link.id);
-    insertActivity(db, { contact_id: contact.id, type: 'cadastro', notes: 'O cliente concluiu o cadastro pelo link e enviou os documentos para conferência.', source: 'cliente' });
+    const now = nowIso();
+    // Aceite registrado com data e hora (LGPD e veracidade das informações), para proteger o cadastro no futuro
+    db.prepare('UPDATE client_links SET submissions = submissions + 1, last_used_at = ?, consent_at = ?, consents = ? WHERE id = ?')
+      .run(now, now, JSON.stringify(Object.fromEntries(Object.entries(CONSENTS).map(([k, label]) => [k, { label, at: now }]))), link.id);
+    audit(db, null, 'client_link', link.id, 'aceite_lgpd', { aceites: Object.keys(CONSENTS), em: now }, contact.id);
+    insertActivity(db, { contact_id: contact.id, type: 'cadastro', notes: `O cliente concluiu o cadastro pelo link e enviou os documentos para conferência. Aceites registrados: ${Object.values(CONSENTS).join('; ')}.`, source: 'cliente' });
     require('./sales').onClientLink(db, link.id, 'complete');
     return { ok: true };
   });
@@ -604,13 +742,51 @@ function markPostSale(db, userId, contactId, item, notes) {
 
 /* ------------------------- Pesquisa de satisfação (NPS) por link ------------------------- */
 
-// Perguntas complementares (nota de 1 a 5). A pergunta principal é a nota NPS de 0 a 10.
-const NPS_QUESTIONS = [
-  ['atendimento', 'Como você avalia o atendimento do seu consultor?'],
-  ['clareza', 'As informações sobre o consórcio foram claras na contratação?'],
-  ['agilidade', 'Como você avalia a agilidade do processo de contratação?'],
-  ['confianca', 'Qual é o seu nível de confiança na empresa para cuidar do seu planejamento?'],
+// NPS reformulado por pilares (planilha "Pilares do NPS"): nota geral de 0 a 10 + 7 pilares de 1 a 5 com peso, meta mínima
+// e ação de governança quando o pilar fica em 3 ou menos. Score dos pilares (0–100) = média ponderada × 20.
+const NPS_PILLARS = [
+  { key: 'marca', label: 'Empresa & Marca', weight: 0.15, goal: 4.2, owner: 'Liderança / Marca', action: 'Abrir ticket de reputação e revisar a comunicação', q: 'De 1 a 5, como você avalia a confiança e a solidez transmitidas pela {empresa}?' },
+  { key: 'processo', label: 'Processo (Jornada & CRM)', weight: 0.15, goal: 4.2, owner: 'Ops / Pós-venda', action: 'Auditar o SLA de handoff e os gargalos no CRM', q: 'De 1 a 5, como você avalia a organização, os prazos e a fluidez do processo desde o fechamento?' },
+  { key: 'venda', label: 'Venda (R1 / Proposta)', weight: 0.15, goal: 4.3, owner: 'Comercial / Gestão', action: 'Revisar a gravação e a proposta com o closer', q: 'De 1 a 5, o quanto a proposta apresentada na venda correspondeu ao seu objetivo e orçamento?' },
+  { key: 'atendimento', label: 'Especialista & Atendimento', weight: 0.15, goal: 4.4, owner: 'Coordenação do pós-venda', action: 'Coaching individual e plano de retorno', q: 'De 1 a 5, como você avalia a clareza, a escuta e o tempo de resposta do especialista que te atendeu?' },
+  { key: 'clareza', label: 'Clareza & Transparência', weight: 0.15, goal: 4.5, owner: 'Pós-venda / Compliance', action: 'Reunião de alinhamento de regras (obrigatória)', q: 'De 1 a 5, quão claras foram as explicações sobre regras, taxas, reajustes e prazos do consórcio?' },
+  { key: 'onboarding', label: 'Onboarding', weight: 0.1, goal: 4.3, owner: 'Onboarding', action: 'Checklist de ativação e contato em 24 h', q: 'De 1 a 5, como foi a transição da venda para o pós-venda e a ativação inicial da sua cota?' },
+  { key: 'estrategia', label: 'Estratégia de Cota', weight: 0.15, goal: 4.2, owner: 'Especialista de cota', action: 'Reunião de reavaliação estratégica', q: 'De 1 a 5, o quanto o plano de estratégia (lances, assembleias e prazos) atende ao seu momento atual?' },
 ];
+// Perguntas abertas: "gargalo" aparece com NPS até 8 ou pilar até 3; "destaque" com NPS 9+ ou pilar 4+; "melhoria" sempre (opcional)
+const NPS_OPEN = [
+  { key: 'gargalo', when: 'baixo', label: 'Se houve algum ponto abaixo do esperado, em qual etapa ou pilar isso ocorreu e o que faltou?' },
+  { key: 'destaque', when: 'alto', label: 'O que funcionou melhor na sua experiência até aqui?' },
+  { key: 'melhoria', when: 'sempre', label: 'Se pudesse mudar uma única coisa na operação ou no atendimento hoje, o que seria?' },
+];
+// Compatibilidade: pares [chave, rótulo] dos pilares e rótulos das perguntas da versão anterior (pesquisas antigas)
+const NPS_QUESTIONS = NPS_PILLARS.map((p) => [p.key, p.label]);
+const NPS_LEGACY_LABELS = { agilidade: 'Agilidade do processo (versão anterior)', confianca: 'Confiança na empresa (versão anterior)' };
+
+/** Score dos pilares de 0 a 100: média ponderada das notas de 1 a 5 respondidas × 20. */
+function pillarScore(answers = {}) {
+  let sum = 0;
+  let w = 0;
+  for (const p of NPS_PILLARS) {
+    const v = Number(answers?.[p.key]);
+    if (Number.isInteger(v) && v >= 1 && v <= 5) {
+      sum += p.weight * v;
+      w += p.weight;
+    }
+  }
+  return w ? Math.round(((sum / w) * 20) * 10) / 10 : null;
+}
+
+/** Alerta de insatisfação: detrator (0–6) ou qualquer pilar em 3 ou menos, com a ação de governança de cada pilar. */
+function npsAlertReasons(score, answers = {}) {
+  const out = [];
+  if (score != null && score <= 6) out.push({ kind: 'detrator', text: `NPS ${score} (detrator): contato em até 24 h` });
+  for (const p of NPS_PILLARS) {
+    const v = Number(answers?.[p.key]);
+    if (Number.isInteger(v) && v <= 3) out.push({ kind: 'pilar', pillar: p.key, label: p.label, value: v, action: p.action, owner: p.owner, text: `${p.label}: ${v}/5 — ${p.action}` });
+  }
+  return out;
+}
 
 function npsStatus(r, now = nowIso()) {
   if (r.cancelled_at) return 'cancelada';
@@ -696,13 +872,27 @@ function publicNpsForm(db, token) {
     company: getSetting(db, 'company_name') || '',
     first_name: String(contact.kind === 'PJ' ? contact.trade_name || contact.name : contact.name).split(/\s+/)[0],
     consultant: owner?.name || null,
-    questions: NPS_QUESTIONS.map(([key, label]) => ({ key, label })),
+    version: 2,
+    questions: NPS_PILLARS.map((p) => ({ key: p.key, label: p.q.replace('{empresa}', getSetting(db, 'company_name') || 'Vero Consórcios'), pillar: p.label })),
+    open_questions: NPS_OPEN.map(({ key, label, when }) => ({ key, label, when })),
     reasons: db.prepare("SELECT value, label FROM options WHERE list = 'motivo_insatisfacao' AND active = 1 ORDER BY position").all(),
     expires_at: survey.expires_at,
   };
 }
 
-function publicNpsSubmit(db, token, body = {}) {
+async function publicNpsSubmit(db, token, body = {}) {
+  const res = npsSubmitTx(db, token, body);
+  if (res.alert) {
+    try {
+      await sendNpsAlert(db, res.survey_id);
+    } catch (e) {
+      console.error('Falha ao enviar o alerta de NPS por e-mail:', e.message);
+    }
+  }
+  return { ok: true };
+}
+
+function npsSubmitTx(db, token, body = {}) {
   const { survey, contact } = resolveNps(db, token);
   const status = npsStatus(survey);
   if (status === 'respondida') throw badRequest('Esta pesquisa já foi respondida. Obrigado!');
@@ -710,28 +900,43 @@ function publicNpsSubmit(db, token, body = {}) {
   const score = Number(body.score);
   if (body.score === '' || body.score == null || !Number.isInteger(score) || score < 0 || score > 10) throw badRequest('Escolha uma nota de 0 a 10.');
   const answers = {};
-  for (const [key] of NPS_QUESTIONS) {
-    const v = body.answers?.[key];
+  for (const p of NPS_PILLARS) {
+    const v = body.answers?.[p.key];
     if (v === undefined || v === null || v === '') continue;
     const n = Number(v);
-    if (!Number.isInteger(n) || n < 1 || n > 5) throw badRequest('As avaliações complementares vão de 1 a 5.');
-    answers[key] = n;
+    if (!Number.isInteger(n) || n < 1 || n > 5) throw badRequest('As notas dos pilares vão de 1 a 5.');
+    answers[p.key] = n;
+  }
+  const open = {};
+  for (const q of NPS_OPEN) {
+    const v = clean(body.open?.[q.key]);
+    if (v) open[q.key] = v.slice(0, 1500);
   }
   const comment = clean(body.comment) ? clean(body.comment).slice(0, 2000) : null;
   const reason = clean(body.reason);
   if (reason && !db.prepare("SELECT 1 FROM options WHERE list = 'motivo_insatisfacao' AND value = ?").get(reason)) throw badRequest('Motivo inválido.');
   const now = nowIso();
   const category = score >= 9 ? 'promotor' : score >= 7 ? 'neutro' : 'detrator';
+  const pScore = pillarScore(answers);
+  const reasons = npsAlertReasons(score, answers);
   return tx(db, () => {
-    db.prepare('UPDATE nps_surveys SET answered_at = ?, score = ?, answers = ?, comment = ?, dissatisfaction_reason = ?, token = NULL WHERE id = ?').run(now, score, JSON.stringify(answers), comment, score <= 8 ? reason ?? null : null, survey.id);
+    db.prepare(`UPDATE nps_surveys SET answered_at = ?, score = ?, answers = ?, comment = ?, dissatisfaction_reason = ?, token = NULL, pillar_score = ?, open_answers = ?,
+      alert = ?, alert_reasons = ?, version = 2 WHERE id = ?`)
+      .run(now, score, JSON.stringify(answers), comment, score <= 8 || reasons.length ? reason ?? null : null, pScore, Object.keys(open).length ? JSON.stringify(open) : null, reasons.length ? 1 : 0, reasons.length ? JSON.stringify(reasons) : null, survey.id);
     db.prepare('UPDATE contacts SET nps_score = ?, nps_comment = ?, nps_at = ? WHERE id = ?').run(score, comment, now, contact.id);
-    insertActivity(db, { contact_id: contact.id, type: 'pos_venda', notes: `Pesquisa de satisfação ${survey.code} respondida: nota ${score} (${category}).${comment ? ` Comentário: ${comment}` : ''}`, source: 'cliente' });
-    audit(db, null, 'nps', survey.id, 'respondida', { nota: score }, contact.id);
+    insertActivity(db, { contact_id: contact.id, type: 'pos_venda', notes: `Pesquisa de satisfação ${survey.code} respondida: nota ${score} (${category})${pScore != null ? `, score dos pilares ${pScore}` : ''}.${comment ? ` Observação: ${comment}` : ''}${open.gargalo ? ` Gargalo: ${open.gargalo}` : ''}`, source: 'cliente' });
+    audit(db, null, 'nps', survey.id, 'respondida', { nota: score, score_pilares: pScore, alerta: reasons.length > 0 }, contact.id);
     const responsible = contact.postsale_owner_id || contact.owner_id;
     if (category === 'detrator') {
       const t = nowIso();
       db.prepare("INSERT INTO tasks (contact_id, type, title, due_at, assigned_to, priority, created_at, updated_at) VALUES (?, 'pos_venda', ?, ?, ?, 'urgente', ?, ?)").run(
         contact.id, `Tratar avaliação NPS ${survey.code} (nota ${score})`, new Date(Date.now() + 86400000).toISOString(), responsible, t, t,
+      );
+    } else if (reasons.length) {
+      // Pilar insatisfeito (3 ou menos) mesmo com nota boa: o pós-venda registra a tratativa e dá retorno ao cliente
+      const t = nowIso();
+      db.prepare("INSERT INTO tasks (contact_id, type, title, notes, due_at, assigned_to, priority, created_at, updated_at) VALUES (?, 'pos_venda', ?, ?, ?, ?, 'alta', ?, ?)").run(
+        contact.id, `Tratar avaliação NPS ${survey.code} (pilar insatisfeito)`, reasons.map((r) => r.text).join('\n'), new Date(Date.now() + 2 * 86400000).toISOString(), responsible, t, t,
       );
     }
     const why = reason ? ` Motivo: ${optionLabel(db, 'motivo_insatisfacao', reason)}.` : '';
@@ -744,18 +949,76 @@ function publicNpsSubmit(db, token, body = {}) {
     });
     // Funil de pós-venda: NPS respondido; a nota decide se as indicações serão pedidas
     require('./postsale').syncTimeline(db, contact.id, null);
-    return { ok: true };
+    return { ok: true, alert: reasons.length > 0, survey_id: survey.id };
   });
+}
+
+/**
+ * Alerta de insatisfação por e-mail para a direção (administradores e e-mails configurados) e o líder da equipe do
+ * especialista: ação imediata. O especialista não recebe este e-mail (ele já tem a tarefa de tratativa no CRM).
+ */
+async function sendNpsAlert(db, surveyId) {
+  const n = db.prepare('SELECT * FROM nps_surveys WHERE id = ?').get(surveyId);
+  if (!n || !n.alert) return null;
+  const c = db.prepare('SELECT id, name, code, owner_id, postsale_owner_id FROM contacts WHERE id = ?').get(n.contact_id);
+  const ownerId = c.postsale_owner_id || c.owner_id;
+  const owner = ownerId ? db.prepare('SELECT u.id, u.name, u.email, t.leader_id FROM users u LEFT JOIN teams t ON t.id = u.team_id WHERE u.id = ?').get(ownerId) : null;
+  const leader = owner?.leader_id && owner.leader_id !== owner.id ? db.prepare('SELECT id, name, email FROM users WHERE id = ? AND active = 1').get(owner.leader_id) : null;
+  const direction = db.prepare("SELECT id, email FROM users WHERE role = 'admin' AND active = 1").all();
+  const extra = (getSetting(db, 'nps_alert_emails') || []).filter(Boolean);
+  const to = [...new Set([...direction.map((u) => u.email), ...(leader ? [leader.email] : []), ...extra].map((e) => String(e || '').trim().toLowerCase()).filter((e) => /@/.test(e) && e !== String(owner?.email || '').toLowerCase()))];
+  const reasons = JSON.parse(n.alert_reasons || '[]');
+  // Aviso no CRM para a direção e o líder (o e-mail pode não estar configurado)
+  require('./notifications').notify(db, [...direction.map((u) => u.id), leader?.id].filter((id) => id && id !== ownerId), {
+    kind: 'nps', level: 'danger', title: `Insatisfação no NPS: ${c.name}`, body: reasons.map((r) => r.text).join(' · ').slice(0, 240), link: '#/posvenda?aba=nps',
+  });
+  if (!to.length) {
+    db.prepare('UPDATE nps_surveys SET alert_email_status = ? WHERE id = ?').run('sem_destinatario', n.id);
+    return { sent: false, reason: 'sem_destinatario' };
+  }
+  const company = getSetting(db, 'company_name') || 'Vero Consórcios';
+  const open = n.open_answers ? JSON.parse(n.open_answers) : {};
+  const lines = [
+    `Cliente: ${c.name} (${c.code})`,
+    `Responsável pós-venda: ${owner?.name || '—'}`,
+    `Nota NPS: ${n.score}${n.pillar_score != null ? ` · Score dos pilares: ${n.pillar_score}` : ''}`,
+    '',
+    'Pontos de atenção:',
+    ...reasons.map((r) => `- ${r.text}`),
+    ...(open.gargalo ? ['', `O que o cliente disse que faltou: ${open.gargalo}`] : []),
+    ...(n.comment ? ['', `Observação do cliente: ${n.comment}`] : []),
+    '',
+    'Ação imediata: registre a tratativa em Pós-venda › Satisfação (NPS) no CRM.',
+  ];
+  const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#0f1b2d"><h2 style="margin:0 0 8px">Alerta de insatisfação no NPS</h2>${lines.map((l) => (l ? `<div>${escHtml(l)}</div>` : '<br>')).join('')}</div>`;
+  const subject = `[${company}] Alerta de insatisfação — ${c.name} (NPS ${n.score})`;
+  const r = await require('./mailer').sendMail(db, { to: to[0], subject, text: lines.join('\n'), html });
+  // Demais destinatários: um e-mail para cada (o SMTP envia para um destinatário por vez)
+  for (const extraTo of to.slice(1)) {
+    try {
+      await require('./mailer').sendMail(db, { to: extraTo, subject, text: lines.join('\n'), html });
+    } catch {
+      /* segue para os próximos */
+    }
+  }
+  const status = r.sent ? 'enviado' : r.reason === 'nao_configurado' ? 'sem_smtp' : 'erro';
+  db.prepare('UPDATE nps_surveys SET alert_email_at = ?, alert_email_status = ? WHERE id = ?').run(nowIso(), status, n.id);
+  audit(db, null, 'nps', n.id, 'alerta_email', { destinatarios: to.length, status }, c.id);
+  return { sent: !!r.sent, status, to };
 }
 
 /* ------------------------- Estratégia de lance por produto contratado ------------------------- */
 
-const BID_TYPES = { embutido: 'Embutido', fixo: 'Fixo', livre: 'Livre' };
+const BID_TYPES = { embutido: 'Lance embutido', fixo: 'Lance fixo', livre: 'Lance livre', fidelidade: 'Lance fidelidade', retido: 'Lance retido/troca' };
 
+/** Histórico da estratégia da cota: sequência 1, 2, 3… com quem registrou, data, hora e o recibo anexado. */
 function bidHistory(db, contractId) {
-  return db
-    .prepare('SELECT h.*, u.name AS created_by_name FROM bid_strategy_history h LEFT JOIN users u ON u.id = h.created_by WHERE h.contract_id = ? ORDER BY h.created_at DESC, h.id DESC')
+  const rows = db
+    .prepare(`SELECT h.*, u.name AS created_by_name, a.filename AS attachment_name FROM bid_strategy_history h LEFT JOIN users u ON u.id = h.created_by
+      LEFT JOIN attachments a ON a.id = h.attachment_id WHERE h.contract_id = ? ORDER BY h.created_at DESC, h.id DESC`)
     .all(contractId);
+  return rows.map((r, i) => ({ ...r, seq: rows.length - i }));
 }
 
 function listBidStrategies(db, contactId) {
@@ -765,41 +1028,62 @@ function listBidStrategies(db, contactId) {
     .map((b) => ({ ...b, history: bidHistory(db, b.contract_id) }));
 }
 
+const yes = (v) => v === true || v === 'sim' || v === '1' || v === 1 || v === 'true';
+const pctOf = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
+
+/**
+ * Registro de estratégia da cota (pós-venda): vai ofertar lance, FGTS, tipo de lance, % de lance embutido, recibo ou
+ * comprovante do lance (PDF da administradora) e observação. Cada registro entra no histórico numerado.
+ */
 function saveBidStrategy(db, user, contractId, data) {
   const k = db.prepare('SELECT * FROM contracts WHERE id = ?').get(Number(contractId));
   if (!k) throw notFound('Produto contratado não encontrado.');
   const c = loadContact(db, user, k.contact_id, { write: true });
-  const willBid = data.will_bid === true || data.will_bid === 'sim' || data.will_bid === '1' || data.will_bid === 1;
-  const row = { will_bid: willBid ? 1 : 0, bid_type: null, bid_pct: null, use_embedded: 0, use_fgts: 0, notes: clean(data.notes) ?? null };
+  const willBid = yes(data.will_bid);
+  const row = { will_bid: willBid ? 1 : 0, bid_type: null, bid_pct: null, embedded_pct: null, use_embedded: 0, use_fgts: willBid && yes(data.use_fgts) ? 1 : 0, notes: clean(data.notes) ?? null };
   if (willBid) {
     const t = clean(data.bid_type);
-    if (!BID_TYPES[t]) throw badRequest('Escolha o tipo de lance: embutido, fixo ou livre.');
+    if (!BID_TYPES[t]) throw badRequest('Escolha o tipo de lance: embutido, fixo, livre, fidelidade ou retido/troca.');
     row.bid_type = t;
-    if (t === 'livre') {
-      const pct = Number(String(data.bid_pct ?? '').replace(',', '.'));
-      if (data.bid_pct === '' || data.bid_pct == null || !Number.isFinite(pct) || pct <= 0 || pct > 100) throw badRequest('Informe o percentual do lance livre (entre 0 e 100%).');
-      row.bid_pct = pct;
-      row.use_embedded = data.use_embedded ? 1 : 0;
-      row.use_fgts = data.use_fgts ? 1 : 0;
-    }
+    const pct = pctOf(data.bid_pct);
+    if (t === 'livre' && (pct == null || !Number.isFinite(pct) || pct <= 0 || pct > 100)) throw badRequest('Informe o percentual do lance livre (entre 0 e 100%).');
+    if (pct != null && (!Number.isFinite(pct) || pct <= 0 || pct > 100)) throw badRequest('Percentual do lance inválido (entre 0 e 100%).');
+    if (['livre', 'fixo'].includes(t)) row.bid_pct = pct;
+    const emb = pctOf(data.embedded_pct);
+    if (emb != null && (!Number.isFinite(emb) || emb < 0 || emb > 100)) throw badRequest('% de lance embutido inválido (entre 0 e 100%).');
+    row.embedded_pct = emb;
+    row.use_embedded = ['embutido', 'fidelidade'].includes(t) || yes(data.use_embedded) || (emb != null && emb > 0) ? 1 : 0;
   }
+  if (row.notes && row.notes.length > 2000) throw badRequest('Observação: use até 2.000 caracteres.');
   const now = nowIso();
   return tx(db, () => {
-    const cur = db.prepare('SELECT id FROM bid_strategies WHERE contract_id = ?').get(k.id);
-    if (cur) {
-      db.prepare('UPDATE bid_strategies SET will_bid = ?, bid_type = ?, bid_pct = ?, use_embedded = ?, use_fgts = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-        .run(row.will_bid, row.bid_type, row.bid_pct, row.use_embedded, row.use_fgts, row.notes, user.id, now, cur.id);
-    } else {
-      db.prepare('INSERT INTO bid_strategies (contract_id, contact_id, will_bid, bid_type, bid_pct, use_embedded, use_fgts, notes, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(k.id, c.id, row.will_bid, row.bid_type, row.bid_pct, row.use_embedded, row.use_fgts, row.notes, user.id, now);
+    // Recibo ou comprovante do lance: arquivo novo (vai para os documentos do cliente, ligado à cota) ou um já anexado
+    let attachmentId = null;
+    if (data.receipt && data.receipt.content_base64) {
+      attachmentId = insertAttachment(db, c.id, { filename: data.receipt.filename, content_base64: data.receipt.content_base64, mime: data.receipt.mime, doc_type: 'recibo_lance', contract_id: k.id, notes: `Recibo/comprovante de lance — ${k.code}` }, { userId: user.id });
+    } else if (data.attachment_id) {
+      const a = db.prepare("SELECT id FROM attachments WHERE id = ? AND contact_id = ? AND status <> 'removido'").get(Number(data.attachment_id), c.id);
+      if (!a) throw badRequest('Anexo não encontrado neste cadastro.');
+      attachmentId = a.id;
     }
-    const desc = !willBid ? 'sem lance' : `lance ${BID_TYPES[row.bid_type].toLowerCase()}${row.bid_type === 'livre' ? ` de ${row.bid_pct}%${row.use_embedded ? ', usando embutido' : ''}${row.use_fgts ? ', usando FGTS' : ''}` : ''}`;
-    insertActivity(db, { contact_id: c.id, type: 'pos_venda', notes: `Estratégia de lance do ${k.code}: ${desc}.`, user_id: user.id });
-    audit(db, user, 'bid_strategy', k.id, cur ? 'alterada' : 'registrada', row, c.id);
-    // Histórico: cada cadastro ou alteração fica registrado com quem fez, data e hora
-    db.prepare('INSERT INTO bid_strategy_history (contract_id, contact_id, will_bid, bid_type, bid_pct, use_embedded, use_fgts, notes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(k.id, c.id, row.will_bid, row.bid_type, row.bid_pct, row.use_embedded, row.use_fgts, row.notes, user.id, now);
+    const cur = db.prepare('SELECT id, attachment_id FROM bid_strategies WHERE contract_id = ?').get(k.id);
+    if (cur) {
+      db.prepare('UPDATE bid_strategies SET will_bid = ?, bid_type = ?, bid_pct = ?, embedded_pct = ?, use_embedded = ?, use_fgts = ?, notes = ?, attachment_id = COALESCE(?, attachment_id), updated_by = ?, updated_at = ? WHERE id = ?')
+        .run(row.will_bid, row.bid_type, row.bid_pct, row.embedded_pct, row.use_embedded, row.use_fgts, row.notes, attachmentId, user.id, now, cur.id);
+    } else {
+      db.prepare('INSERT INTO bid_strategies (contract_id, contact_id, will_bid, bid_type, bid_pct, embedded_pct, use_embedded, use_fgts, notes, attachment_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(k.id, c.id, row.will_bid, row.bid_type, row.bid_pct, row.embedded_pct, row.use_embedded, row.use_fgts, row.notes, attachmentId, user.id, now);
+    }
+    const desc = !willBid
+      ? 'não vai ofertar lance (aguarda sorteio)'
+      : `${BID_TYPES[row.bid_type].toLowerCase()}${row.bid_pct != null ? ` de ${row.bid_pct}%` : ''}${row.embedded_pct != null ? `, ${row.embedded_pct}% de embutido` : row.use_embedded ? ', usando embutido' : ''}${row.use_fgts ? ', usando FGTS' : ''}`;
+    insertActivity(db, { contact_id: c.id, type: 'pos_venda', notes: `Estratégia de contemplação da cota ${k.code}${k.group_code ? ` (grupo ${k.group_code}, cota ${k.quota_code || '—'})` : ''}: ${desc}.${attachmentId ? ' Recibo anexado.' : ''}`, user_id: user.id });
+    audit(db, user, 'bid_strategy', k.id, cur ? 'alterada' : 'registrada', { ...row, anexo: attachmentId }, c.id);
+    // Histórico: cada registro fica com quem fez, data, hora e o recibo (sequência 1, 2, 3…)
+    db.prepare('INSERT INTO bid_strategy_history (contract_id, contact_id, will_bid, bid_type, bid_pct, embedded_pct, use_embedded, use_fgts, notes, attachment_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(k.id, c.id, row.will_bid, row.bid_type, row.bid_pct, row.embedded_pct, row.use_embedded, row.use_fgts, row.notes, attachmentId, user.id, now);
     markPostSale(db, user.id, c.id, 'estrategia_lance', `Registrada para ${k.code}.`);
+    return { attachment_id: attachmentId };
   });
 }
 
@@ -834,6 +1118,7 @@ module.exports = {
   lookupCep, saveAddress, deleteAddress, savePartner, uploadAttachment, listAttachments, getAttachment, reviewAttachment,
   saleChecklist, createClientLink, revokeClientLinks, activeClientLink, clientLinkHistory, publicForm, publicSubmit, publicUpload, publicCep, publicComplete, insertAttachment,
   publicVerify, resolveVerified,
-  postSaleItems, togglePostSale, markPostSale, bidHistory, BID_TYPES, NPS_QUESTIONS, npsStatus, listNps, createNps, cancelNps, publicNpsForm, publicNpsSubmit, listBidStrategies, saveBidStrategy,
-  proposalSimulatorLink, EXTERNAL_FIELDS,
+  postSaleItems, togglePostSale, markPostSale, bidHistory, BID_TYPES, NPS_QUESTIONS, NPS_PILLARS, NPS_OPEN, NPS_LEGACY_LABELS, pillarScore, npsAlertReasons, sendNpsAlert,
+  npsStatus, listNps, createNps, cancelNps, publicNpsForm, publicNpsSubmit, listBidStrategies, saveBidStrategy,
+  proposalSimulatorLink, EXTERNAL_FIELDS, publicDraft, publicSupport, fichaProposal, PAY_LABELS,
 };

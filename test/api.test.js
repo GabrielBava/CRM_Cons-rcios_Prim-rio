@@ -570,7 +570,10 @@ test('pós-venda: pesquisa NPS por link com histórico, cancelamento justificado
   let d = (await call('c1', 'GET', `/api/cadastros/${id}`)).data;
   await sellViaFlow('c1', d.opportunities[0].id, 200000, { group_code: 'G1', quota_code: '10' });
   d = (await call('c1', 'GET', `/api/cadastros/${id}`)).data;
-  assert.deepEqual(d.post_sale.map((p) => p.item), ['primeira_parcela', 'onboarding', 'acesso_cliente', 'recebimento_boletos', 'estrategia_lance', 'preferencias_contato', 'nps', 'indicacao']);
+  // Régua de onboarding (kanban): Onboarding (kit), Acessos, Estratégia, Satisfação, Indicações e Relacionamento
+  assert.deepEqual(d.post_sale.map((p) => p.item), ['onboarding', 'acesso_cliente', 'estrategia_lance', 'nps', 'indicacao', 'relacionamento']);
+  assert.deepEqual(d.post_sale.map((p) => p.label), ['Onboarding (kit)', 'Acessos', 'Estratégia', 'Satisfação', 'Indicações', 'Relacionamento']);
+  assert.equal(d.post_sale.find((p) => p.item === 'nps').days, 45, 'NPS oficial em D+45');
   const k = d.contracts[0];
   // NPS
   const n1 = await call('c1', 'POST', `/api/cadastros/${id}/nps`, { contract_id: k.id });
@@ -583,7 +586,8 @@ test('pós-venda: pesquisa NPS por link com histórico, cancelamento justificado
   const form = await call(null, 'GET', `/api/publico/nps?token=${n2.data.token}`);
   assert.equal(form.status, 200);
   assert.equal(form.data.status, 'pendente');
-  assert.ok(form.data.questions.length >= 3);
+  assert.equal(form.data.questions.length, 7, '7 pilares');
+  assert.deepEqual(form.data.open_questions.map((x) => x.key), ['gargalo', 'destaque', 'melhoria']);
   assert.equal((await call(null, 'POST', '/api/publico/nps', { token: n2.data.token, score: 11 })).status, 400);
   assert.equal((await call(null, 'POST', '/api/publico/nps', { token: n2.data.token, score: 5, answers: { atendimento: 3 }, comment: 'Demorou' })).status, 200);
   assert.equal((await call(null, 'POST', '/api/publico/nps', { token: n2.data.token, score: 9 })).status, 400, 'não responde duas vezes');
@@ -1279,11 +1283,58 @@ test('ficha do cliente: acesso e conclusão pelo link atualizam a pré-venda; co
   assert.equal(d.status, 'acessado');
   const inc = await call(null, 'POST', '/api/publico/ficha/concluir', { token, key });
   assert.equal(inc.status, 400, 'ficha incompleta');
-  assert.ok(inc.data.details.missing.some((m) => m.key === 'doc'), 'lista os campos que faltam (destacados em vermelho na ficha)');
+  const miss = inc.data.details.missing.map((m) => m.key);
+  assert.ok(miss.includes('doc'), 'lista os campos que faltam (destacados em vermelho na ficha)');
+  for (const k of ['rg_issuer', 'bank', 'pay_first_method', 'pay_method', 'confirm_call_at', 'consents']) assert.ok(miss.includes(k), `exige ${k}`);
   await completeForSale(c.data.id);
-  assert.equal((await call(null, 'POST', '/api/publico/ficha/concluir', { token, key })).status, 200);
+  const ficha = async () => (await call(null, 'GET', `/api/publico/ficha?token=${token}`, undefined, { 'X-Ficha-Key': key })).data;
+  let f = await ficha();
+  assert.ok(!('phone2' in f.values), 'ficha sem telefone 2');
+  assert.ok(['rg_issuer', 'bank_name', 'bank_agency', 'bank_account', 'pay_first_method', 'pay_method', 'confirm_call_at'].every((k) => k in f.values));
+  assert.deepEqual(f.pay_methods.map((m) => m.value), ['pix', 'boleto', 'cartao']);
+  // Rascunho automático: guardado sem validação e devolvido quando o cliente volta
+  assert.equal((await call(null, 'POST', '/api/publico/ficha/rascunho', { token, draft: { values: {} } })).status, 401, 'rascunho exige a confirmação dos 4 dígitos');
+  assert.equal((await call(null, 'POST', '/api/publico/ficha/rascunho', { token, key, draft: { values: { bank_name: 'Banco Rascunho', bank_account: '12' }, address: { cep: '01310' } } })).status, 200);
+  f = await ficha();
+  assert.equal(f.draft.values.bank_name, 'Banco Rascunho');
+  assert.ok(f.draft_at);
+  // Travas: conta sem dígito, forma de pagamento fora da lista e ligação fora do horário
+  assert.equal((await call(null, 'POST', '/api/publico/ficha', { token, key, values: { bank_account: 'abc' } })).status, 400);
+  assert.equal((await call(null, 'POST', '/api/publico/ficha', { token, key, values: { pay_method: 'cheque' } })).status, 400);
+  const at = (days, utcHour) => {
+    const t = new Date(Date.now() + days * 86400000);
+    t.setUTCHours(utcHour, 0, 0, 0);
+    while (new Date(t.getTime() - 3 * 3600000).getUTCDay() === 0) t.setUTCDate(t.getUTCDate() + 1);
+    return t.toISOString();
+  };
+  assert.equal((await call(null, 'POST', '/api/publico/ficha', { token, key, values: { confirm_call_at: at(2, 2) } })).status, 400, '23h: fora do horário');
+  assert.equal((await call(null, 'POST', '/api/publico/ficha', { token, key, values: { confirm_call_at: at(90, 17) } })).status, 400, 'mais de 60 dias');
+  const slot = at(2, 17);
+  const ok = await call(null, 'POST', '/api/publico/ficha', { token, key, values: { rg_issuer: 'ssp/sp', bank_name: 'Banco Teste', bank_agency: '1234', bank_account: '12345-6', pay_first_method: 'pix', pay_method: 'boleto', confirm_call_at: slot } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  f = await ficha();
+  assert.equal(f.values.rg_issuer, 'SSP/SP');
+  assert.equal(f.values.confirm_call_at, slot);
+  assert.equal(f.draft, null, 'salvar limpa o rascunho');
+  let cd = (await call('c1', 'GET', `/api/cadastros/${c.data.id}`)).data;
+  const callTask = cd.tasks.find((t) => t.status === 'pendente' && /Ligação de confirmação/.test(t.title));
+  assert.ok(callTask && callTask.due_at === slot, 'ligação de confirmação agendada para o especialista');
+  // Conclusão: aceites da LGPD e da veracidade são obrigatórios e ficam registrados
+  const noConsent = await call(null, 'POST', '/api/publico/ficha/concluir', { token, key });
+  assert.equal(noConsent.status, 400);
+  assert.deepEqual(noConsent.data.details.missing.map((m) => m.key), ['consents']);
+  assert.equal((await call(null, 'POST', '/api/publico/ficha/concluir', { token, key, consents: { lgpd: true, veracidade: true } })).status, 200);
+  f = await ficha();
+  assert.ok(f.consented_at, 'aceite registrado com data e hora');
   d = (await call('c1', 'GET', `/api/pre-vendas/${ps.data.id}`)).data;
   assert.equal(d.status, 'preenchido');
+  // Suporte pelo botão fixo da página: tarefa e aviso para o especialista; um pedido a cada 2 minutos
+  assert.equal((await call(null, 'POST', '/api/publico/ficha/suporte', { token, message: '' })).status, 400);
+  const sup = await call(null, 'POST', '/api/publico/ficha/suporte', { token, message: 'Não sei qual comprovante de endereço enviar.' });
+  assert.equal(sup.status, 200, JSON.stringify(sup.data));
+  assert.equal((await call(null, 'POST', '/api/publico/ficha/suporte', { token, message: 'De novo' })).status, 429);
+  cd = (await call('c1', 'GET', `/api/cadastros/${c.data.id}`)).data;
+  assert.ok(cd.tasks.some((t) => t.status === 'pendente' && t.title === 'Cliente pediu suporte na ficha cadastral'));
 });
 
 test('meu cadastro: dados do próprio usuário, foto validada e e-mail mantido pelo administrador', async () => {
@@ -1466,7 +1517,8 @@ test('pós-venda: checklist automático, responsável, NPS com motivo e tratativ
   let ov = (await call('c1', 'GET', '/api/pos-venda?status=')).data;
   let row = ov.rows.find((x) => x.id === c.data.id);
   assert.ok(row, 'cliente entra no pós-venda após o pagamento');
-  assert.ok(row.checklist.find((i) => i.item === 'preferencias_contato').done_at, 'preferências informadas na confirmação');
+  assert.equal(row.checklist[0].item, 'onboarding', 'régua começa no onboarding (kit)');
+  assert.ok(row.checklist.every((i) => i.desc), 'cada etapa tem a descrição da régua');
   assert.equal(row.postsale_name, 'Cons 1', 'padrão: especialista da venda');
   const g = await userId('gestor@t.com');
   assert.equal((await call('c1', 'POST', `/api/pos-venda/${c.data.id}/responsavel`, { user_id: g })).status, 403);
@@ -1490,6 +1542,7 @@ test('pós-venda: checklist automático, responsável, NPS com motivo e tratativ
   const h = (await call('c1', 'GET', `/api/pos-venda/lances/${k.id}/historico`)).data.history;
   assert.equal(h.length, 2);
   assert.equal(h[0].bid_type, 'livre');
+  assert.deepEqual(h.map((x) => x.seq), [2, 1], 'histórico numerado');
   assert.ok(h[0].created_by_name && h[0].created_at);
   const lb = (await call('c1', 'GET', '/api/pos-venda/lances')).data;
   assert.equal(lb.rows.find((x) => x.id === k.id).changes, 2);
@@ -1575,7 +1628,6 @@ test('pós-venda em funil: linha do tempo D+N, tarefa da próxima etapa e indica
   const a = await mk('Cliente Promotor', '11 93333-6006');
   let d = (await call('c1', 'GET', `/api/cadastros/${a}`)).data;
   const byItem = Object.fromEntries(d.post_sale.map((p) => [p.item, p]));
-  assert.equal(byItem.primeira_parcela.status, 'feito', '1ª parcela confirmada pelo comprovante');
   assert.equal(byItem.onboarding.days, 1);
   assert.equal(byItem.acesso_cliente.days, 5);
   assert.equal(byItem.indicacao.status, 'aguardando_nps');
@@ -4483,4 +4535,220 @@ test('Tela Consórcios: plano em blocos, filtros e ordenação, listas de seleç
   // "Redutor 25%" da lista preenche o % sozinho
   assert.equal((await call('c1', 'PATCH', `/api/propostas/${pr.id}`, { payment_modality: 'redutor_25' })).status, 200);
   assert.equal(appDb.prepare('SELECT reducer_pct FROM proposals WHERE id = ?').get(pr.id).reducer_pct, 25);
+});
+
+test('Tela Pós-venda: resumo da proposta na ficha, estratégia por cota com recibo, NPS por pilares com alerta e e-mail, inadimplência, indicações e topo', async () => {
+  // Ficha: resumo da proposta aceita (estratégia, tipo de pessoa, segmento, crédito, prazo, redutor e seguro)
+  const plan = await ensurePlan();
+  const pc = await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Resumo Proposta', phone1: '11 93111-2209', origin: 'site', relationship: 'lead' });
+  const popp = (await call('c1', 'GET', `/api/cadastros/${pc.data.id}`)).data.opportunities[0];
+  const prop = await call('c1', 'POST', '/api/propostas', { opportunity_id: popp.id, product_id: plan.id, credit_value: 200000, term_months: 200, payment_modality: 'redutor_50', insurance_pct: 0.038, strategy: 'alavancagem_financeira' });
+  assert.equal(prop.status, 200, JSON.stringify(prop.data));
+  const plink = (await call('c1', 'POST', `/api/propostas/${prop.data.id}/link`, {})).data;
+  const adv = await fetch(`${base}/api/publico/proposta/avancar`, { method: 'POST', body: JSON.stringify({ token: plink.token }) }).then((r) => r.json());
+  assert.equal(adv.accepted, true, JSON.stringify(adv));
+  const ftoken = adv.ficha.split('/ficha/')[1];
+  const fkey = await fichaKey(ftoken, '11 93111-2209');
+  const fs = (await call(null, 'GET', `/api/publico/ficha?token=${ftoken}`, undefined, { 'X-Ficha-Key': fkey })).data.proposal;
+  assert.equal(fs.strategy, 'Alavancagem financeira');
+  assert.equal(fs.person_type, 'Pessoa física');
+  assert.equal(fs.segment, 'Imóvel');
+  assert.equal(fs.credit_value, 200000);
+  assert.equal(fs.term_months, 200);
+  assert.equal(fs.reducer, 'Redutor 50%');
+  assert.match(fs.insurance, /^Sim/);
+
+  // Cliente vendido; o responsável pós-venda (outra pessoa) passa a enxergar as cotas dele
+  const c = await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Pilares', phone1: '11 93111-2201' });
+  await completeForSale(c.data.id);
+  const opp = (await call('c1', 'GET', `/api/cadastros/${c.data.id}`)).data.opportunities[0];
+  await sellViaFlow('c1', opp.id, 250000, { group_code: 'G77', quota_code: '321' });
+  const k = (await call('c1', 'GET', `/api/cadastros/${c.data.id}`)).data.contracts[0];
+  assert.ok(!(await call('c2', 'GET', '/api/pos-venda/lances')).data.rows.some((r) => r.id === k.id));
+  const c2id = await userId('c2@t.com');
+  assert.equal((await call('admin', 'POST', `/api/pos-venda/${c.data.id}/responsavel`, { user_id: c2id })).status, 200);
+  const bb = (await call('c2', 'GET', '/api/pos-venda/lances')).data;
+  const cota = bb.rows.find((r) => r.id === k.id);
+  assert.ok(cota, 'responsável pós-venda vê as cotas do cliente');
+  assert.equal(cota.group_code, 'G77');
+  assert.equal(cota.postsale_name, 'Cons 2');
+  assert.deepEqual(bb.types.map((t) => t.value), ['embutido', 'fixo', 'livre', 'fidelidade', 'retido']);
+
+  // Estratégia de contemplação da cota: vai ofertar, FGTS, tipo, % de embutido, recibo (PDF) e observação; histórico numerado
+  assert.equal((await call('c2', 'POST', `/api/contratos/${k.id}/estrategia-lance`, { will_bid: true, bid_type: 'xpto' })).status, 400);
+  assert.equal((await call('c2', 'POST', `/api/contratos/${k.id}/estrategia-lance`, { will_bid: true, bid_type: 'embutido', embedded_pct: 130 })).status, 400);
+  const st = await call('c2', 'POST', `/api/contratos/${k.id}/estrategia-lance`, { will_bid: true, use_fgts: true, bid_type: 'fidelidade', embedded_pct: 30, notes: 'Ofertar na assembleia de março', receipt: { filename: 'recibo-lance.pdf', content_base64: PDF } });
+  assert.equal(st.status, 200, JSON.stringify(st.data));
+  assert.ok(st.data.attachment_id);
+  assert.equal((await call('c2', 'POST', `/api/contratos/${k.id}/estrategia-lance`, { will_bid: false, notes: 'Cliente prefere aguardar o sorteio' })).status, 200);
+  const hist = (await call('c2', 'GET', `/api/pos-venda/lances/${k.id}/historico`)).data;
+  assert.equal(hist.contract.group_code, 'G77');
+  assert.equal(hist.contract.quota_code, '321');
+  assert.equal(hist.contract.credit_value, 250000);
+  assert.deepEqual(hist.history.map((h) => h.seq), [2, 1]);
+  assert.equal(hist.history[1].bid_type, 'fidelidade');
+  assert.equal(hist.history[1].embedded_pct, 30);
+  assert.equal(hist.history[1].use_fgts, 1);
+  assert.equal(hist.history[1].attachment_name, 'recibo-lance.pdf');
+  assert.equal(hist.history[0].will_bid, 0);
+  assert.ok(hist.history.every((h) => h.created_by_name === 'Cons 2' && h.created_at));
+  const docs = (await call('c2', 'GET', `/api/cadastros/${c.data.id}/anexos`)).data;
+  assert.ok(docs.some((a) => a.doc_type === 'recibo_lance' && a.contract_id === k.id), 'recibo nos documentos do cliente, ligado à cota');
+
+  // NPS por pilares: nota 9, mas "Clareza" em 2 → alerta, tarefa de tratativa e e-mail para a direção (não para o especialista)
+  const smtp = await fakeSmtp();
+  try {
+    await call('admin', 'PUT', '/api/email/config', { host: '127.0.0.1', port: smtp.port, security: 'none', user: 'noreply@veroconsorciosbr.com.br', password: 'segredo' });
+    assert.equal((await call('admin', 'PATCH', '/api/configuracoes', { nps_alert_emails: 'diretoria@vero.test, x' })).status, 400);
+    assert.equal((await call('admin', 'PATCH', '/api/configuracoes', { nps_alert_emails: 'diretoria@vero.test' })).status, 200);
+    const n = (await call('c2', 'POST', `/api/cadastros/${c.data.id}/nps`, {})).data;
+    const ans = { marca: 5, processo: 4, venda: 5, atendimento: 5, clareza: 2, onboarding: 4, estrategia: 5 };
+    assert.equal((await call(null, 'POST', '/api/publico/nps', { token: n.token, score: 9, answers: { ...ans, clareza: 7 } })).status, 400, 'pilar de 1 a 5');
+    const r = await call(null, 'POST', '/api/publico/nps', { token: n.token, score: 9, answers: ans, open: { gargalo: 'Não entendi o reajuste anual', destaque: 'Atendimento rápido', melhoria: 'Explicar melhor as taxas' }, comment: 'Obrigado' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const row = appDb.prepare('SELECT * FROM nps_surveys WHERE id = ?').get(n.id);
+    assert.equal(row.pillar_score, 86, 'média ponderada (4,3) × 20');
+    assert.equal(row.alert, 1);
+    assert.equal(row.alert_email_status, 'enviado');
+    assert.equal(JSON.parse(row.open_answers).gargalo, 'Não entendi o reajuste anual');
+    const rcpt = smtp.got.filter((l) => /^RCPT TO/.test(l)).join(' ');
+    assert.match(rcpt, /admin@t\.com/, 'direção recebe');
+    assert.match(rcpt, /diretoria@vero\.test/);
+    assert.doesNotMatch(rcpt, /c2@t\.com/, 'o especialista não recebe o e-mail');
+    const mailText = Buffer.from(smtp.got.join('\n').split('Content-Type: text/plain; charset=utf-8')[1].split('\n\n')[1].split('--vero')[0].replace(/\s/g, ''), 'base64').toString('utf8');
+    assert.match(mailText, /Clareza & Transparência: 2\/5 — Reunião de alinhamento de regras/, 'pilar e ação de governança no e-mail');
+    assert.match(mailText, /Não entendi o reajuste anual/);
+  } finally {
+    smtp.close();
+    await call('admin', 'PATCH', '/api/configuracoes', { nps_alert_emails: '' });
+  }
+  let d = (await call('c2', 'GET', `/api/cadastros/${c.data.id}`)).data;
+  assert.ok(d.tasks.some((t) => t.status === 'pendente' && /pilar insatisfeito/.test(t.title)));
+  let nb = (await call('c2', 'GET', '/api/pos-venda/nps')).data;
+  const sv = nb.rows.find((x) => x.contact_id === c.data.id);
+  assert.ok(nb.alerts.some((a) => a.kind === 'pilar' && a.survey_id === sv.id));
+  assert.equal(nb.summary.pilares.length, 7);
+  assert.equal(nb.summary.pilares.find((p) => p.key === 'clareza').below, true, 'abaixo da meta (4,5)');
+  assert.equal(nb.summary.pilares.find((p) => p.key === 'clareza').goal, 4.5);
+  const mine = nb.por_especialista.find((x) => x.name === 'Cons 2');
+  assert.ok(mine && mine.respostas >= 1 && mine.score === 86 && mine.pilares.find((p) => p.key === 'clareza').below);
+  // Tratativa com o retorno dado ao cliente
+  assert.equal((await call('c2', 'POST', `/api/pos-venda/nps/${sv.id}/tratativa`, { notes: 'Liguei e expliquei o reajuste pelo INCC com exemplos.', feedback: 'Cliente entendeu e agradeceu.' })).status, 200);
+  nb = (await call('c2', 'GET', '/api/pos-venda/nps')).data;
+  assert.ok(!nb.alerts.some((a) => a.survey_id === sv.id));
+  assert.equal(nb.rows.find((x) => x.id === sv.id).treatment_feedback, 'Cliente entendeu e agradeceu.');
+
+  // Inadimplência: cota com vencimento, valor e meio de pagamento; competência passada em atraso, próxima a vencer
+  const br = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const [yy, mm] = br.split('-').map(Number);
+  const prev = mm === 1 ? `${yy - 1}-12` : `${yy}-${String(mm - 1).padStart(2, '0')}`;
+  const next = mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, '0')}`;
+  const prev2 = mm <= 2 ? `${yy - 1}-${String(mm + 10).padStart(2, '0')}` : `${yy}-${String(mm - 2).padStart(2, '0')}`;
+  assert.equal((await call('c2', 'PATCH', `/api/contratos/${k.id}`, { due_day: 10, installment_value: 1800, payment_method: 'cheque' })).status, 400);
+  // 1ª parcela paga na venda (2 meses atrás); a do mês passado ficou em aberto
+  assert.equal((await call('c2', 'PATCH', `/api/contratos/${k.id}`, { due_day: 10, installment_value: 1800, payment_method: 'boleto', adhesion_date: `${prev2}-05`, first_due_date: `${prev2}-10` })).status, 200);
+  const board = async (qs) => (await call('c2', 'GET', `/api/pos-venda/parcelas?${qs}`)).data;
+  let pb = await board(`competence=${prev}`);
+  let pr = pb.rows.find((x) => x.id === k.id);
+  assert.equal(pr.status, 'em_atraso');
+  assert.ok(pr.days_late > 0);
+  assert.equal(pr.due_date, `${prev}-10`);
+  assert.equal(pr.installment, 1800);
+  assert.equal(pr.pay_method, 'boleto');
+  assert.equal(pr.group_code, 'G77');
+  assert.ok(pr.active_months >= 1, 'meses ativos desde a adesão');
+  assert.ok(pb.summary.em_atraso >= 1);
+  assert.ok((await board(`competence=${prev}&status=em_atraso`)).rows.some((x) => x.id === k.id));
+  assert.ok(!(await board(`competence=${prev}&pay_method=pix`)).rows.some((x) => x.id === k.id));
+  assert.ok(!(await board(`competence=${prev}&installment_min=2000`)).rows.some((x) => x.id === k.id));
+  assert.ok(!(await board(`competence=${prev}&credit_max=100000`)).rows.some((x) => x.id === k.id));
+  const nx = (await board(`competence=${next}`)).rows.find((x) => x.id === k.id);
+  assert.equal(nx.status, 'a_vencer');
+  assert.deepEqual(nx.late_before.map((x) => x.competence), [prev, br.slice(0, 7)].filter((x) => `${x}-10` < br), 'competências anteriores em aberto contam como atraso');
+  const act = (who, body) => call(who, 'POST', `/api/pos-venda/parcelas/${k.id}/acao`, { competence: prev, ...body });
+  assert.equal((await act('c2', { action: 'contato', channel: 'fax', notes: 'x' })).status, 400);
+  assert.equal((await act('c2', { action: 'contato', channel: 'whatsapp' })).status, 400, 'contato exige o que foi combinado');
+  assert.equal((await act('c2', { action: 'contato', channel: 'whatsapp', notes: 'Cliente vai pagar amanhã pelo app do banco.' })).status, 200);
+  // Baixa sem comprovante: aguarda a 2ª validação de outra pessoa do time
+  const b1 = await act('c2', { action: 'baixa', notes: 'Cliente informou o pagamento' });
+  assert.equal(b1.status, 200, JSON.stringify(b1.data));
+  assert.equal(b1.data.status, 'aguardando_validacao');
+  assert.equal((await act('c2', { action: 'validacao' })).status, 400, 'a mesma pessoa não valida a própria baixa');
+  assert.equal((await act('gestor', { action: 'validacao' })).data.status, 'pago');
+  assert.equal((await board(`competence=${prev}`)).rows.find((x) => x.id === k.id).status, 'pago');
+  // Competência atual: baixa com comprovante vale na hora
+  const b2 = await call('c2', 'POST', `/api/pos-venda/parcelas/${k.id}/acao`, { competence: br.slice(0, 7), action: 'baixa', receipt: { filename: 'comprovante-parcela.pdf', content_base64: PDF } });
+  assert.equal(b2.data.status, 'pago');
+  // Histórico: data da confirmação, quem conferiu e observação
+  const ih = (await call('c2', 'GET', `/api/pos-venda/parcelas/${k.id}/historico`)).data;
+  assert.deepEqual(ih.events.map((e) => e.kind).sort(), ['baixa', 'baixa', 'contato', 'validacao']);
+  assert.equal(ih.events.find((e) => e.kind === 'contato').channel_label, 'WhatsApp');
+  const recPrev = ih.records.find((x) => x.competence === prev);
+  assert.equal(recPrev.first_by_name, 'Cons 2');
+  assert.equal(recPrev.validated_by_name, 'Gestor');
+  assert.ok(recPrev.validated_at);
+  assert.equal(ih.records.find((x) => x.competence === br.slice(0, 7)).attachment_name, 'comprovante-parcela.pdf');
+  // Desfazer a baixa: só líder ou administrador, com motivo
+  assert.equal((await act('c2', { action: 'reabertura', notes: 'erro' })).status, 403);
+  assert.equal((await act('gestor', { action: 'reabertura' })).status, 400);
+  assert.equal((await act('gestor', { action: 'reabertura', notes: 'Baixa lançada na cota errada' })).status, 200);
+  assert.equal((await board(`competence=${prev}`)).rows.find((x) => x.id === k.id).status, 'em_atraso');
+  assert.equal((await call('leitor', 'POST', `/api/pos-venda/parcelas/${k.id}/acao`, { competence: prev, action: 'observacao', notes: 'x' })).status, 403);
+
+  // Indicações: só com a régua em dia (onboarding, estratégia e pesquisa) e satisfação acima do mínimo
+  const ref = async () => (await call('c2', 'GET', '/api/pos-venda/indicacoes')).data.rows.find((x) => x.id === c.data.id);
+  let ir = await ref();
+  assert.equal(ir.dots.pesquisa, 'verde');
+  assert.equal(ir.dots.estrategia, 'verde');
+  assert.notEqual(ir.dots.onboarding, 'verde');
+  assert.equal(ir.apto, false);
+  assert.match(ir.motivo, /onboarding/);
+  assert.equal((await call('c2', 'POST', `/api/pos-venda/indicacoes/${c.data.id}/link`, {})).status, 400);
+  assert.equal((await call('c2', 'POST', `/api/pos-venda/indicacoes/${c.data.id}/link`, { force: true, reason: 'x' })).status, 403, 'só líder/administrador libera antes');
+  for (const item of ['onboarding', 'acesso_cliente']) assert.equal((await call('c2', 'POST', `/api/cadastros/${c.data.id}/pos-venda`, { item, done: true })).status, 200);
+  ir = await ref();
+  assert.equal(ir.dots.onboarding, 'verde');
+  assert.equal(ir.apto, true);
+  assert.equal(ir.status, 'nao_iniciada');
+  const lk = await call('c2', 'POST', `/api/pos-venda/indicacoes/${c.data.id}/link`, {});
+  assert.equal(lk.status, 200, JSON.stringify(lk.data));
+  assert.match(lk.data.message, /Olá, Cliente!/);
+  assert.match(lk.data.message, /\{link\}/);
+  assert.equal(lk.data.path, `indicar/${lk.data.token}`);
+  assert.equal((await ref()).status, 'link_enviado');
+  const pf = await call(null, 'GET', `/api/publico/indicacoes?token=${lk.data.token}`);
+  assert.equal(pf.status, 200);
+  assert.equal(pf.data.first_name, 'Cliente');
+  assert.ok(pf.data.proximity.length >= 5 && pf.data.known_from.length >= 5);
+  assert.equal((await call(null, 'GET', '/api/publico/indicacoes?token=invalido')).status, 401);
+  const rowsOk = [
+    { name: 'Ana Indicada Silva', phone: '(11) 98123-4501', email: 'ana.indicada@ex.com', proximity: 'amigo', known_from: 'trabalho', prior_notice: 'sim', best_contact: 'whatsapp' },
+    { name: 'Bruno Indicado', phone: '11 98123-4502', proximity: 'familia', known_from: 'familia', prior_notice: 'nao', best_contact: 'ligacao' },
+  ];
+  assert.equal((await call(null, 'POST', '/api/publico/indicacoes', { token: lk.data.token, rows: rowsOk })).status, 400, 'consentimento obrigatório');
+  assert.equal((await call(null, 'POST', '/api/publico/indicacoes', { token: lk.data.token, consent: true, rows: [{ ...rowsOk[0], phone: '123' }] })).status, 400);
+  assert.equal((await call(null, 'POST', '/api/publico/indicacoes', { token: lk.data.token, consent: true, rows: [{ ...rowsOk[1], best_contact: 'email' }] })).status, 400, 'e-mail exige o e-mail');
+  const sent = await call(null, 'POST', '/api/publico/indicacoes', { token: lk.data.token, consent: true, rows: rowsOk });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  assert.equal(sent.data.received, 2);
+  const recs = (await call('c2', 'GET', `/api/cadastros/${c.data.id}/recomendacoes`)).data.rows;
+  assert.ok(recs.some((x) => x.name === 'Ana Indicada Silva' && x.via === 'link' && x.proximity === 'amigo' && x.prior_notice === 1));
+  ir = await ref();
+  assert.equal(ir.status, 'respondido');
+  assert.equal(ir.received, 2);
+  d = (await call('c2', 'GET', `/api/cadastros/${c.data.id}`)).data;
+  assert.ok(d.tasks.some((t) => t.status === 'pendente' && /Cadastrar as indicações de Cliente Pilares \(2\)/.test(t.title)));
+  assert.equal((await call('c2', 'POST', `/api/pos-venda/indicacoes/${c.data.id}/status`, { status: 'xpto' })).status, 400);
+  assert.equal((await call('c2', 'POST', `/api/pos-venda/indicacoes/${c.data.id}/status`, { status: 'concluida' })).status, 200);
+  d = (await call('c2', 'GET', `/api/cadastros/${c.data.id}`)).data;
+  assert.ok(d.post_sale.find((p) => p.item === 'indicacao').done_at, 'etapa de indicações concluída');
+
+  // Topo da tela: Funil, NPS, Estratégia de lance, Inadimplência e Indicações
+  const top = (await call('c2', 'GET', '/api/pos-venda/resumo')).data;
+  assert.ok(top.funil.clientes >= 1);
+  assert.equal(top.nps.score, 86);
+  assert.ok(top.lances.cotas >= 1 && top.lances.com_recibo >= 1);
+  assert.ok(top.inadimplencia.cotas >= 1 && top.inadimplencia.em_atraso >= 1, 'mês passado em aberto continua em atraso mesmo com o mês atual pago');
+  assert.ok(top.inadimplencia.valor_em_atraso >= 1800);
+  assert.ok(top.indicacoes.indicacoes >= 2);
 });

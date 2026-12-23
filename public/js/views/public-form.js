@@ -3,9 +3,11 @@
 import { get, post } from '../api.js';
 import { html, raw, render, $, $$, on, field, formData, toast, toastError, fmtDateTime } from '../ui.js';
 import { fileToBase64, bindCepAutofill } from './record-tabs.js';
+import { bindMasks } from '../masks.js';
 
 const LABELS = {
-  name: 'Nome completo', doc: 'CPF', rg: 'RG', phone1: 'Telefone 1', phone2: 'Telefone 2', whatsapp: 'WhatsApp', email: 'E-mail',
+  name: 'Nome completo', doc: 'CPF', rg: 'RG', rg_issuer: 'Órgão emissor do RG (ex.: SSP/SP)', phone1: 'Telefone', phone2: 'Telefone 2', whatsapp: 'WhatsApp', email: 'E-mail',
+  bank_name: 'Banco', bank_agency: 'Agência', bank_account: 'Conta com dígito', confirm_call_at: 'Data e horário da ligação',
   birthplace: 'Naturalidade (cidade/UF)', nationality: 'Nacionalidade', sex: 'Sexo', marital_status: 'Estado civil', property_regime: 'Regime de bens',
   birth_date: 'Data de nascimento', mother_name: 'Nome da mãe', profession: 'Profissão', income_range: 'Renda mensal',
   spouse_name: 'Nome do cônjuge', spouse_doc: 'CPF do cônjuge', spouse_profession: 'Profissão do cônjuge', spouse_income_range: 'Renda do cônjuge',
@@ -13,7 +15,7 @@ const LABELS = {
   main_activity: 'Atividade / CNAE', revenue_range: 'Faturamento anual', website: 'Site',
 };
 const LISTS = { sex: 'sexo', marital_status: 'estado_civil', property_regime: 'regime_bens', income_range: 'faixa_renda', spouse_income_range: 'faixa_renda', revenue_range: 'faixa_faturamento' };
-const TYPES = { birth_date: 'date', opening_date: 'date', email: 'email', phone1: 'tel', phone2: 'tel', whatsapp: 'tel', website: 'url' };
+const TYPES = { birth_date: 'date', opening_date: 'date', email: 'email', phone1: 'tel', phone2: 'tel', whatsapp: 'tel', website: 'url', confirm_call_at: 'datetime' };
 const DOC_PUBLIC = { pendente: ['Pendente', 'warn'], recebido: ['Recebido: em conferência', ''], aprovado: ['Aprovado', 'ok'], recusado: ['Reprovado: envie novamente', 'danger'], vencido: ['Vencido: envie um atualizado', 'danger'] };
 const SPOUSE = ['spouse_name', 'spouse_doc', 'spouse_profession', 'spouse_income_range', 'property_regime'];
 
@@ -91,6 +93,56 @@ function verifyScreen(app, token, d, onOk) {
   });
 }
 
+/** Botão fixo "Precisa de ajuda?": o pedido vira tarefa e aviso para o especialista (e o WhatsApp dele, se houver). */
+function supportFab(app, token, info = {}) {
+  app.querySelectorAll(':scope > .support-fab-wrap').forEach((n) => n.remove());
+  const box = document.createElement('div');
+  box.className = 'support-fab-wrap';
+  const wa = info.whatsapp ? `https://wa.me/${info.whatsapp}?text=${encodeURIComponent('Olá! Estou preenchendo a ficha cadastral e preciso de ajuda.')}` : null;
+  render(box, html`<button type="button" class="support-fab" aria-expanded="false" aria-controls="support-panel">Precisa de ajuda?</button>
+    <div class="support-panel card" id="support-panel" hidden>
+      <h3>Suporte do time ${info.company || 'Vero'}</h3>
+      <p class="small muted">Escreva sua dúvida: ${info.name ? `${info.name}, seu especialista,` : 'seu especialista'} recebe na hora e retorna para você.</p>
+      <textarea rows="3" maxlength="1000" placeholder="Ex.: não sei qual documento enviar como comprovante de endereço." aria-label="Sua dúvida"></textarea>
+      <div class="modal-error" hidden></div>
+      <div class="form-actions"><button type="button" class="btn primary" data-support-send>Enviar pedido de suporte</button></div>
+      ${wa ? html`<p class="small">Prefere conversar? <a href="${wa}" target="_blank" rel="noopener noreferrer">Chamar no WhatsApp</a></p>` : ''}
+    </div>`);
+  app.appendChild(box);
+  const btn = $('.support-fab', box);
+  const panel = $('.support-panel', box);
+  btn.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) $('textarea', panel).focus();
+  });
+  on(box, 'click', '[data-support-send]', async (e, b) => {
+    const err = $('.modal-error', panel);
+    err.hidden = true;
+    const message = $('textarea', panel).value.trim();
+    if (message.length < 3) {
+      err.hidden = false;
+      err.textContent = 'Escreva sua dúvida.';
+      return;
+    }
+    b.disabled = true;
+    try {
+      await post('/api/publico/ficha/suporte', { token, message });
+      render(panel, html`<h3>Pedido enviado</h3><p>Recebemos sua mensagem. ${info.name || 'Seu especialista'} vai falar com você em breve.</p>${wa ? html`<p class="small"><a href="${wa}" target="_blank" rel="noopener noreferrer">Chamar no WhatsApp</a></p>` : ''}`);
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.message;
+      b.disabled = false;
+    }
+  });
+}
+
+const EXTRA = ['bank_name', 'bank_agency', 'bank_account', 'pay_first_method', 'pay_method', 'confirm_call_at'];
+const localInput = (d) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
 export async function show(host, token) {
   // Cada abertura usa um contêiner novo (os eventos de uma abertura anterior não se acumulam)
   const app = document.createElement('div');
@@ -116,26 +168,36 @@ export async function show(host, token) {
         render(app, html`<div class="public-page"><div class="card"><h1>Link indisponível</h1><p>${e.message}</p></div></div>`);
       }
     });
+    supportFab(host, token, { company: d.company });
     return;
   }
   start();
 
   function start() {
-  // Rascunho local: o que o cliente digitou fica preservado ao salvar, enviar documentos ou ver o que falta
-  let draft = null;
+  // Rascunho: o que o cliente digitou fica preservado ao salvar, enviar documentos ou ver o que falta. O rascunho
+  // salvo automaticamente no servidor (sem validação) volta quando o cliente abre o link de novo.
+  let draft = d.draft && (d.draft.values || d.draft.address) ? { values: d.draft.values || {}, address: d.draft.address || {} } : null;
+  const restoredAt = draft ? d.draft_at : null;
   let missing = new Set();
+  let dirty = false;
+  let checkAll = () => null;
+  let autosaveAt = null;
+  let autosaveTimer = null;
   const opt = (f) => (d.options[LISTS[f]] || []).map((o) => ({ value: o.value, label: o.label }));
   const val = (f) => (draft && f in draft.values ? draft.values[f] : d.values[f]);
   const addrVal = (f) => (draft && f in draft.address ? draft.address[f] : d.address?.[f]);
   const isMarried = (v) => (d.options.estado_civil || []).find((o) => o.value === v)?.flags?.conjuge;
   const married = () => isMarried($('[name=marital_status]', app)?.value ?? val('marital_status'));
-  const req = d.required || { fields: [], spouse: [], address: [] };
-  const requiredNow = () => [...req.fields, ...(married() ? req.spouse : []), ...req.address];
+  const req = d.required || { fields: [], spouse: [], address: [], extra: [] };
+  const requiredNow = () => [...req.fields, ...(married() ? req.spouse : []), ...req.address, ...(req.extra || [])];
+  const isReq = (f) => [...req.fields, ...req.spouse, ...(req.extra || [])].includes(f);
   const fieldsFor = (list) =>
-    list.map((f) => field({ name: f, label: LABELS[f] || f, value: val(f), type: LISTS[f] ? 'select' : TYPES[f] || 'text', options: LISTS[f] ? opt(f) : undefined, required: [...req.fields, ...req.spouse].includes(f) }));
-  const main = Object.keys(d.values).filter((f) => !SPOUSE.includes(f));
+    list.map((f) => field({ name: f, label: f === 'doc' && d.kind === 'PJ' ? 'CNPJ' : LABELS[f] || f, value: val(f), type: LISTS[f] ? 'select' : TYPES[f] || 'text', options: LISTS[f] ? opt(f) : undefined, required: isReq(f) }));
+  const main = Object.keys(d.values).filter((f) => !SPOUSE.includes(f) && !EXTRA.includes(f));
   const filled = () => req.fields.every((f) => val(f));
   const auth = (body) => ({ ...body, token, key });
+  const radios = (name, label) => html`<div class="field radio-field" data-radio="${name}"><label>${label}${isReq(name) ? html` <span class="req">*</span>` : ''}</label>
+    <div class="radio-row" role="radiogroup" aria-label="${label}">${(d.pay_methods || []).map((m) => html`<label class="radio-pill"><input type="radio" name="${name}" value="${m.value}" ${val(name) === m.value ? 'checked' : ''}><span>${m.label}</span></label>`)}</div></div>`;
   /** Lê o formulário para o rascunho (sem perder nada do que foi digitado). */
   const syncDraft = () => {
     const form = $('#pf', app);
@@ -143,24 +205,62 @@ export async function show(host, token) {
     const all = formData(form);
     draft = { values: {}, address: {} };
     for (const f of Object.keys(d.values)) if (f in all) draft.values[f] = all[f];
+    for (const f of ['pay_first_method', 'pay_method']) if (!(f in all)) draft.values[f] = val(f) ?? null;
     for (const f of ['cep', 'street', 'number', 'complement', 'district', 'city', 'state', 'notes']) draft.address[f] = all[f];
   };
+  const boxOf = (f, form) => (form.querySelector(`[data-radio="${f}"]`) || form[f]?.closest?.('.field'));
+  const valueOf = (f, form) => (form.querySelector(`[data-radio="${f}"]`) ? form.querySelector(`input[name="${f}"]:checked`)?.value || '' : form[f]?.value || '');
   /** Destaca em vermelho claro os campos obrigatórios vazios (e os documentos que faltam). */
   const markMissing = (scroll) => {
     const form = $('#pf', app);
     if (!form) return [];
-    const empty = requiredNow().filter((f) => form[f] && !String(form[f].value || '').trim());
+    const empty = requiredNow().filter((f) => (form[f] || form.querySelector(`[data-radio="${f}"]`)) && !String(valueOf(f, form)).trim());
     $$('.field.missing', form).forEach((el) => el.classList.remove('missing'));
-    empty.forEach((f) => form[f].closest('.field')?.classList.add('missing'));
+    empty.forEach((f) => boxOf(f, form)?.classList.add('missing'));
     $$('.doc-list li', app).forEach((li) => li.classList.toggle('missing', missing.has(`doc:${li.dataset.doc}`)));
+    $('#consents', app)?.classList.toggle('missing', missing.has('consents'));
     if (scroll && empty.length) {
-      form[empty[0]].focus();
-      form[empty[0]].scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const el = boxOf(empty[0], form);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      (form[empty[0]]?.focus ? form[empty[0]] : el?.querySelector('input'))?.focus?.();
     }
     return empty;
   };
+  const showAutosave = (text, kind = '') => {
+    const el = $('.autosave', app);
+    if (el) {
+      el.textContent = text;
+      el.className = `autosave small ${kind}`;
+    }
+  };
+  /** Rascunho automático: alguns segundos depois de cada alteração, sem validar (campos com erro também ficam guardados). */
+  const autosave = async () => {
+    clearTimeout(autosaveTimer);
+    if (!dirty) return;
+    syncDraft();
+    dirty = false;
+    showAutosave('Salvando rascunho…');
+    try {
+      const r = await post('/api/publico/ficha/rascunho', auth({ draft }));
+      autosaveAt = r.draft_at;
+      showAutosave(`Rascunho salvo automaticamente às ${new Date(autosaveAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Para enviar ao especialista, clique em "Salvar meus dados".`, 'ok-text');
+    } catch (ex) {
+      dirty = true;
+      if (ex.status === 401) return expired();
+      showAutosave('Não foi possível salvar o rascunho agora. O que você digitou continua na tela.', 'warn-text');
+    }
+  };
+  const scheduleAutosave = () => {
+    dirty = true;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(autosave, 4000);
+  };
+  window.addEventListener('pagehide', () => dirty && autosave());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && dirty && autosave());
   const save = async () => {
     syncDraft();
+    clearTimeout(autosaveTimer);
+    dirty = false;
     await post('/api/publico/ficha', auth({ values: draft.values, address: draft.address }));
     const fresh = await fetchForm();
     if (fresh.needs_verification) throw Object.assign(new Error('Sua confirmação expirou.'), { expired: true });
@@ -172,23 +272,44 @@ export async function show(host, token) {
     toastError(new Error('Por segurança, confirme de novo os 4 últimos dígitos do seu celular.'));
     show(host, token);
   };
+  const pr = d.proposal;
+  const money = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
   const draw = () => {
     render(app, html`<div class="public-page">
       <header><span class="brand-logo" role="img" aria-label="Vero Consórcios"></span><h1>Ficha Cadastral do Participante</h1>
         <p class="muted">${d.company ? `${d.company} · ` : ''}Cadastro para a sua adesão ao consórcio${d.consultant ? `, com ${d.consultant} como seu especialista` : ''}. Este link é pessoal e vale até ${fmtDateTime(d.expires_at)}.</p></header>
       ${d.completed ? html`<div class="alert ok-alert"><strong>Cadastro enviado. Obrigado!</strong> Seu especialista vai conferir os dados e os documentos e seguir com o termo de adesão. Se precisar corrigir algo, ainda é possível editar abaixo.</div>` : ''}
+      ${restoredAt && draft ? html`<div class="alert draft-alert"><strong>Recuperamos o que você estava preenchendo</strong> (rascunho de ${fmtDateTime(restoredAt)}). Confira e clique em "Salvar meus dados".</div>` : ''}
+      ${pr ? html`<section class="card proposal-summary"><h2>Resumo da sua proposta</h2>
+        <p class="small muted">Proposta ${pr.code}${pr.administrator ? ` · ${pr.administrator}` : ''}${pr.plan ? ` · ${pr.plan}` : ''}</p>
+        <dl class="summary-grid">
+          <div><dt>Estratégia</dt><dd>${pr.strategy || '—'}</dd></div>
+          <div><dt>Tipo de pessoa</dt><dd>${pr.person_type}</dd></div>
+          <div><dt>Segmento da carta</dt><dd>${pr.segment || '—'}</dd></div>
+          <div><dt>Crédito contratado</dt><dd>${money(pr.credit_value)}</dd></div>
+          <div><dt>Prazo</dt><dd>${pr.term_months ? `${pr.term_months} meses` : '—'}</dd></div>
+          <div><dt>Fator redutor</dt><dd>${pr.reducer || '—'}</dd></div>
+          <div><dt>Seguro prestamista</dt><dd>${pr.insurance}</dd></div>
+        </dl></section>` : ''}
       <section class="card howto"><h2>Como preencher</h2>
         <ol class="steps-public">
-          <li class="${filled() ? 'done' : ''}"><strong>Confira seus dados</strong> e complete o que estiver em branco. Os campos com <span class="req">*</span> são obrigatórios. Clique em "Salvar meus dados".</li>
+          <li class="${filled() ? 'done' : ''}"><strong>Confira seus dados</strong> e complete o que estiver em branco. Os campos com <span class="req">*</span> são obrigatórios.</li>
+          <li class="${d.values.bank_account && d.values.pay_method ? 'done' : ''}"><strong>Dados bancários e pagamento:</strong> informe sua conta e como prefere pagar a 1ª parcela e as demais.</li>
           <li class="${d.address?.cep ? 'done' : ''}"><strong>Endereço:</strong> digite o CEP e o endereço é preenchido automaticamente.</li>
+          <li class="${d.values.confirm_call_at ? 'done' : ''}"><strong>Ligação de confirmação:</strong> escolha o melhor dia e horário para confirmarmos seus dados.</li>
           <li class="${d.documents.every((x) => ['recebido', 'aprovado'].includes(x.status)) ? 'done' : ''}"><strong>Documentos:</strong> envie o documento de identificação e o comprovante de endereço, em foto ou PDF.</li>
           <li class="${d.completed ? 'done' : ''}"><strong>Conclua o cadastro</strong> no botão no fim da página. Pronto: seu especialista é avisado na hora.</li>
         </ol>
-        <p class="small muted">Leva cerca de 5 minutos. Você pode salvar e voltar depois pelo mesmo link.</p></section>
+        <p class="small muted">Leva cerca de 5 minutos. O que você digita é guardado automaticamente como rascunho: pode sair e voltar depois pelo mesmo link.</p></section>
       <form class="card" id="pf" novalidate>
         <h2>${d.kind === 'PJ' ? 'Dados da empresa' : 'Seus dados'}</h2>
         <div class="grid">${fieldsFor(main)}</div>
         ${d.kind === 'PF' ? html`<div class="spouse" ${married() ? '' : raw('hidden')}><h3>Cônjuge</h3><div class="grid">${fieldsFor(SPOUSE)}</div></div>` : ''}
+        <h2>Dados bancários</h2>
+        <p class="small muted">Conta ${d.kind === 'PJ' ? 'da empresa' : 'em seu nome'}, usada pela administradora para devoluções e créditos. Nunca pedimos senhas.</p>
+        <div class="grid three">${fieldsFor(['bank_name', 'bank_agency', 'bank_account'])}</div>
+        <h2>Preferência de pagamento</h2>
+        <div class="grid">${radios('pay_first_method', 'Forma de pagamento da 1ª parcela')}${radios('pay_method', 'Forma de pagamento das demais parcelas')}</div>
         <h2>Endereço</h2>
         <div class="grid">
           <div class="field"><label>CEP${req.address.includes('cep') ? html` <span class="req">*</span>` : ''}</label><input name="cep" value="${addrVal('cep') || ''}" inputmode="numeric" maxlength="9" autocomplete="postal-code"><small class="cep-msg">Digite o CEP para preencher o endereço automaticamente.</small></div>
@@ -200,8 +321,12 @@ export async function show(host, token) {
           ${field({ name: 'state', label: 'Estado (UF)', value: addrVal('state'), maxlength: 2, required: req.address.includes('state') })}
           ${field({ name: 'notes', label: 'Observação sobre o endereço', type: 'textarea', value: addrVal('notes'), full: true, rows: 2 })}
         </div>
+        <h2>Ligação de confirmação</h2>
+        <p class="muted">Antes de subir a sua proposta para a administradora, fazemos uma <strong>ligação rápida para confirmar os seus dados</strong>. Escolha o melhor dia e horário (de segunda a sábado, das 8h às 20h).</p>
+        <div class="grid">${field({ name: 'confirm_call_at', label: 'Data e horário da ligação', type: 'datetime', value: val('confirm_call_at'), required: isReq('confirm_call_at') })}</div>
         <div class="modal-error" hidden></div>
         <div class="form-actions"><button class="btn primary" type="submit">Salvar meus dados</button></div>
+        <p class="autosave small muted" aria-live="polite"></p>
       </form>
       <section class="card"><h2>Documentos obrigatórios</h2>
         <p class="muted">Envie uma <strong>foto legível</strong> (pode ser do celular) ou um <strong>PDF</strong> de cada documento, até 8 MB. Cada arquivo é conferido pelo seu especialista.</p>
@@ -213,25 +338,42 @@ export async function show(host, token) {
         <p class="upload-msg small muted"></p>
       </section>
       <section class="card"><h2>Concluir cadastro</h2>
-        <p class="muted">Ao concluir, os dados desta página são salvos e o seu especialista é avisado.</p>
-        <label class="check"><input type="checkbox" id="lgpd-ok" ${d.completed ? raw('checked') : ''}> Li e concordo com o tratamento dos meus dados pessoais para a contratação do consórcio, conforme o aviso abaixo.</label>
+        <p class="muted">Ao concluir, os dados desta página são salvos e o seu especialista é avisado. Para sua segurança e a nossa, confirme:</p>
+        <div id="consents" class="consents">${(d.consents || []).map((c) => html`<label class="check"><input type="checkbox" data-consent="${c.key}" ${d.consented_at ? raw('checked') : ''}> ${c.label}.</label>`)}</div>
+        ${d.consented_at ? html`<p class="small muted">Aceite registrado em ${fmtDateTime(d.consented_at)}.</p>` : ''}
         <div class="modal-error" id="done-err" hidden></div>
         <div class="form-actions"><button class="btn primary big" type="button" data-act="complete">${d.completed ? 'Enviar novamente' : 'Concluir cadastro'}</button></div></section>
       <footer class="lgpd small muted"><strong>Privacidade (LGPD — Lei 13.709/2018).</strong> Os dados e documentos informados aqui são usados somente para análise cadastral, emissão do contrato de adesão junto à administradora do consórcio, cumprimento de obrigações legais e regulatórias (inclusive prevenção à lavagem de dinheiro) e para o seu atendimento. Eles são compartilhados apenas com a administradora escolhida e guardados pelo prazo exigido em lei. Você pode pedir acesso, correção ou informações sobre o uso dos seus dados ao seu especialista${d.company ? ` ou à ${d.company}` : ''}. Nunca pedimos senhas bancárias ou códigos recebidos por SMS.</footer>
     </div>`);
     const form = $('#pf', app);
+    checkAll = bindMasks(form, { kind: d.kind });
     form.marital_status?.addEventListener('change', () => ($('.spouse', app).hidden = !married()));
     bindCepAutofill(form, (cep) => get(`/api/publico/cep/${cep}`, { token }, { 'X-Ficha-Key': key }));
-    // O vermelho some assim que o campo é preenchido
+    if (form.confirm_call_at) form.confirm_call_at.min = localInput(new Date(Date.now() + 3600000));
+    // O vermelho some assim que o campo é preenchido; cada alteração entra no rascunho automático
     form.addEventListener('input', (e) => {
       const f = e.target.closest('.field.missing');
       if (f && String(e.target.value || '').trim()) f.classList.remove('missing');
+      scheduleAutosave();
     });
+    form.addEventListener('change', (e) => {
+      if (e.target.type === 'radio') e.target.closest('.field')?.classList.remove('missing');
+      scheduleAutosave();
+    });
+    if (autosaveAt) showAutosave(`Rascunho salvo automaticamente às ${new Date(autosaveAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`, 'ok-text');
     if (missing.size) markMissing(false);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('.modal-error', form);
       err.hidden = true;
+      const bad = checkAll();
+      if (bad) {
+        err.hidden = false;
+        err.textContent = 'Confira o campo destacado: o restante do que você digitou está guardado.';
+        bad.focus();
+        scheduleAutosave();
+        return;
+      }
       const btn = form.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
@@ -243,8 +385,9 @@ export async function show(host, token) {
       } catch (ex) {
         if (ex.expired || ex.status === 401) return expired();
         err.hidden = false;
-        err.textContent = ex.message;
+        err.textContent = `${ex.message} O que você digitou continua na tela e no rascunho.`;
         markMissing(true);
+        scheduleAutosave();
       } finally {
         btn.disabled = false;
       }
@@ -269,7 +412,7 @@ export async function show(host, token) {
       toast('Arquivo enviado.');
       const fresh = await fetchForm();
       if (fresh.needs_verification) return expired();
-      d = fresh;
+      d = { ...fresh, draft: null };
       missing.delete(`doc:${input.dataset.doc}`);
       draw();
     } catch (ex) {
@@ -281,19 +424,29 @@ export async function show(host, token) {
   on(app, 'click', '[data-act=complete]', async (e, b) => {
     const err = $('#done-err', app);
     err.hidden = true;
-    if (!$('#lgpd-ok', app).checked) {
+    const consents = Object.fromEntries($$('[data-consent]', app).map((c) => [c.dataset.consent, c.checked]));
+    if (Object.values(consents).some((v) => !v)) {
       err.hidden = false;
-      err.textContent = 'Marque a concordância com o aviso de privacidade para concluir.';
+      err.textContent = 'Marque as confirmações acima (LGPD e veracidade dos dados) para concluir.';
+      $('#consents', app).classList.add('missing');
+      return;
+    }
+    const bad = checkAll();
+    if (bad) {
+      bad.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      bad.focus();
+      err.hidden = false;
+      err.textContent = 'Confira o campo destacado em vermelho antes de concluir.';
       return;
     }
     b.disabled = true;
     try {
       // Salva o que está na tela antes de concluir (nada do que foi digitado se perde)
       await save();
-      await post('/api/publico/ficha/concluir', auth({}));
+      await post('/api/publico/ficha/concluir', auth({ consents }));
       keyStore.set(token, '');
       render(app, html`<div class="public-page"><div class="card center"><h1>Cadastro concluído!</h1>
-        <p>Recebemos seus dados e documentos${d.consultant ? `. ${d.consultant} vai conferir tudo` : ''} e entrar em contato para os próximos passos: termo de adesão, contrato, assinatura e boleto.</p>
+        <p>Recebemos seus dados e documentos${d.consultant ? `. ${d.consultant} vai conferir tudo` : ''} e entrar em contato no horário que você escolheu para a ligação de confirmação. Depois vêm o termo de adesão, o contrato, a assinatura e o boleto.</p>
         <p class="muted">Você pode fechar esta página.</p></div></div>`);
     } catch (ex) {
       if (ex.expired || ex.status === 401) return expired();
@@ -311,6 +464,7 @@ export async function show(host, token) {
     }
   });
   draw();
+  supportFab(host, token, d.support || {});
   }
 }
 

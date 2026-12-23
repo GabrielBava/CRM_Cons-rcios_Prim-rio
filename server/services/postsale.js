@@ -1,9 +1,10 @@
 'use strict';
 /**
  * Pós-venda (menu próprio): começa na confirmação do pagamento e fica sempre ligado ao cadastro do cliente.
- * - Checklist: 1ª parcela paga, onboarding, estratégia de lance, recebimento do boleto, preferências de contato e indicação.
- * - Satisfação (NPS): pesquisas, alertas (detratores sem tratativa, pendentes, expiradas), histórico e motivos de insatisfação.
- * - Estratégias de lance por carta, com histórico de quem cadastrou, data e hora.
+ * Quatro pilares do time: suporte, satisfação (NPS), estratégia de lance e inadimplência — mais as indicações.
+ * - Régua de onboarding (kanban): Onboarding (kit), Acessos, Estratégia, Satisfação, Indicações e Relacionamento.
+ * - Satisfação (NPS por pilares): alertas de insatisfação, tratativa com retorno ao cliente, KPI por especialista.
+ * - Estratégia de contemplação por cota, com recibo e histórico numerado de quem registrou, data e hora.
  */
 const { contactScope, loadContact, requireManager, assertAssignable, audit, optionLabel } = require('../core');
 const { badRequest, notFound, clean, nowIso } = require('../util');
@@ -19,16 +20,26 @@ function checklistItems(db) {
 
 /* ------------------------- Funil de pós-venda (farm) com linha do tempo D+N ------------------------- */
 
-const DEFAULT_DAYS = { primeira_parcela: 0, onboarding: 1, acesso_cliente: 5, recebimento_boletos: 7, estrategia_lance: 10, preferencias_contato: 15, nps: 30, indicacao: 35 };
+const DEFAULT_DAYS = { onboarding: 1, acesso_cliente: 5, estrategia_lance: 10, nps: 45, indicacao: 50, relacionamento: 60 };
 const TASK_TITLES = {
   primeira_parcela: 'confirmar a 1ª parcela paga',
-  onboarding: 'fazer o onboarding do cliente',
-  acesso_cliente: 'verificar o acesso do cliente ao aplicativo e à cota',
+  onboarding: 'fazer o onboarding do cliente (agenda e kit de boas-vindas)',
+  acesso_cliente: 'confirmar o acesso do cliente à cota pelo aplicativo',
   recebimento_boletos: 'confirmar como o cliente vai receber o boleto',
-  estrategia_lance: 'cadastrar a estratégia de lance',
+  estrategia_lance: 'definir a estratégia de contemplação e a preferência de contato',
   preferencias_contato: 'registrar as preferências de contato',
   nps: 'enviar a pesquisa de satisfação (NPS)',
-  indicacao: 'pedir indicações (cliente promotor)',
+  indicacao: 'apresentar o ecossistema e coletar indicações (cliente promotor)',
+  relacionamento: 'manter o relacionamento: cadência, lances e suporte',
+};
+// Régua de onboarding: o que cada coluna do kanban significa
+const STEP_DESC = {
+  onboarding: 'Agenda do onboarding e kit de boas-vindas',
+  acesso_cliente: 'Acesso à cota (aplicativo) + onboarding',
+  estrategia_lance: 'Estratégia de contemplação + preferência de contato',
+  nps: 'Pesquisa de satisfação',
+  indicacao: 'Conhecimento do ecossistema + coleta de indicações',
+  relacionamento: 'RM: cadência, lances e suporte',
 };
 const postsaleDays = (db) => ({ ...DEFAULT_DAYS, ...(getSetting(db, 'postsale_days') || {}) });
 
@@ -40,10 +51,16 @@ function dueDate(start, days) {
   return d.toISOString();
 }
 
-/** Última nota NPS respondida desde o início do pós-venda. */
+/** Última nota NPS respondida desde o início do pós-venda (com o score dos pilares). */
 function lastNps(db, contactId, since) {
-  return db.prepare('SELECT code, score, answered_at FROM nps_surveys WHERE contact_id = ? AND answered_at IS NOT NULL AND answered_at >= ? ORDER BY answered_at DESC LIMIT 1').get(contactId, since || '0000');
+  return db.prepare('SELECT code, score, pillar_score, answered_at FROM nps_surveys WHERE contact_id = ? AND answered_at IS NOT NULL AND answered_at >= ? ORDER BY answered_at DESC LIMIT 1').get(contactId, since || '0000');
 }
+
+/** Regra das indicações: NPS a partir do mínimo (padrão 9) e score dos pilares a partir do mínimo (padrão 80%). */
+function referralRule(db) {
+  return { minNps: Number(getSetting(db, 'postsale_referral_min_nps') ?? 9), minScore: Number(getSetting(db, 'referral_min_score') ?? 80) };
+}
+const npsAllows = (nps, rule) => !!nps && nps.score >= rule.minNps && (nps.pillar_score == null || nps.pillar_score >= rule.minScore);
 
 /**
  * Linha do tempo do cliente: cada etapa com a data limite (D+N), feita, não se aplica, pendente, atrasada
@@ -61,7 +78,7 @@ function timeline(db, contactId, startedAt) {
     if (d?.done_at) status = d.skipped ? 'nao_se_aplica' : 'feito';
     else if (i.value === 'indicacao' && !npsDone && checklistItems(db).some((x) => x.value === 'nps')) status = 'aguardando_nps';
     else if (due && Date.parse(due) < now) status = 'atrasado';
-    return { item: i.value, label: i.label, days: days[i.value] ?? 0, due_at: due, done_at: d?.done_at || null, skipped: !!d?.skipped, notes: d?.notes || null, status };
+    return { item: i.value, label: i.label, desc: STEP_DESC[i.value] || null, days: days[i.value] ?? 0, due_at: due, done_at: d?.done_at || null, skipped: !!d?.skipped, notes: d?.notes || null, status };
   });
 }
 
@@ -89,8 +106,10 @@ function syncTimeline(db, contactId, userId = null) {
   const doneRow = (item) => db.prepare('SELECT done_at FROM post_sale_items WHERE contact_id = ? AND contract_id IS NULL AND item = ?').get(c.id, item);
   if (items.includes('nps') && nps && !doneRow('nps')?.done_at) setItem(db, c.id, 'nps', { done: true, userId, notes: `Pesquisa ${nps.code} respondida: nota ${nps.score}.` });
   if (items.includes('indicacao') && nps && !doneRow('indicacao')?.done_at) {
-    const min = Number(getSetting(db, 'postsale_referral_min_nps') ?? 9);
-    if (nps.score < min) setItem(db, c.id, 'indicacao', { done: true, skipped: true, userId, notes: `Não solicitada: NPS ${nps.score} (indicações só a partir da nota ${min}). Trate a satisfação antes.` });
+    const rule = referralRule(db);
+    if (!npsAllows(nps, rule)) {
+      setItem(db, c.id, 'indicacao', { done: true, skipped: true, userId, notes: `Não solicitada: NPS ${nps.score}${nps.pillar_score != null ? ` e score dos pilares ${nps.pillar_score}%` : ''} (indicações só a partir da nota ${rule.minNps} e de ${rule.minScore}% nos pilares). Trate a satisfação antes.` });
+    }
   }
   const tl = timeline(db, c.id, c.postsale_started_at);
   const now = nowIso();
@@ -104,7 +123,7 @@ function syncTimeline(db, contactId, userId = null) {
     const taskId = require('./sales').addTask(db, {
       contact_id: c.id, type: 'pos_venda', priority: next.status === 'atrasado' ? 'alta' : 'normal', assigned_to: c.postsale_owner_id || c.owner_id, created_by: userId,
       title: `Pós-venda (D+${next.days}): ${TASK_TITLES[next.item] || next.label.toLowerCase()}`,
-      notes: next.item === 'indicacao' && nps ? `Cliente promotor (NPS ${nps.score}). Peça indicações e registre os indicados como novos leads.` : `Etapa "${next.label}" do funil de pós-venda. Marque como feita em Pós-venda › Funil.`,
+      notes: next.item === 'indicacao' && nps ? `Cliente promotor (NPS ${nps.score}). Envie o link de indicações pelo WhatsApp em Pós-venda › Indicações.` : `${STEP_DESC[next.item] || next.label}. Marque como feita em Pós-venda › Funil.`,
       due_at: due,
     });
     db.prepare('UPDATE tasks SET cadence_step = ? WHERE id = ?').run(`pv:${next.item}`, taskId);
@@ -186,7 +205,7 @@ function overview(db, user, q = {}) {
   if (q.status === 'atrasado') filtered = out.filter((r) => r.overdue);
   if (q.item) filtered = filtered.filter((r) => r.stage === q.item);
   return {
-    items: items.map((i) => ({ ...i, days: days[i.value] ?? 0 })),
+    items: items.map((i) => ({ ...i, days: days[i.value] ?? 0, desc: STEP_DESC[i.value] || null })),
     rows: filtered,
     summary: {
       clientes: out.length,
@@ -205,43 +224,84 @@ function npsBoard(db, user, q = {}) {
   const months = Math.min(36, Math.max(1, Number(q.months) || 12));
   const from = new Date(Date.now() - months * 30 * 86400000).toISOString();
   const now = nowIso();
+  const ownerFilter = q.postsale_owner_id ? ' AND COALESCE(c.postsale_owner_id, c.owner_id) = ?' : '';
   const surveys = db
     .prepare(`SELECT n.id, n.code, n.contact_id, n.contract_id, n.created_at, n.expires_at, n.first_access_at, n.answered_at, n.score, n.answers, n.comment,
-      n.cancelled_at, n.cancel_reason, n.dissatisfaction_reason, n.treated_at, n.treatment_notes, c.name AS contact_name, c.code AS contact_code,
+      n.cancelled_at, n.cancel_reason, n.dissatisfaction_reason, n.treated_at, n.treatment_notes, n.treatment_feedback, n.pillar_score, n.open_answers, n.alert, n.alert_reasons,
+      n.alert_email_status, c.name AS contact_name, c.code AS contact_code,
       u.name AS created_by_name, t.name AS treated_by_name, k.code AS contract_code, COALESCE(c.postsale_owner_id, c.owner_id) AS postsale_id
       FROM nps_surveys n JOIN contacts c ON c.id = n.contact_id LEFT JOIN users u ON u.id = n.created_by LEFT JOIN users t ON t.id = n.treated_by
-      LEFT JOIN contracts k ON k.id = n.contract_id WHERE ${sc.sql} AND n.created_at >= ? ORDER BY n.created_at DESC`)
-    .all(...sc.params, from)
+      LEFT JOIN contracts k ON k.id = n.contract_id WHERE ${sc.sql} AND n.created_at >= ?${ownerFilter} ORDER BY n.created_at DESC`)
+    .all(...sc.params, from, ...(q.postsale_owner_id ? [Number(q.postsale_owner_id)] : []))
     .map((n) => {
       const status = record.npsStatus(n, now);
       const category = n.score == null ? null : n.score >= 9 ? 'promotor' : n.score >= 7 ? 'neutro' : 'detrator';
-      return { ...n, answers: n.answers ? JSON.parse(n.answers) : null, status, category };
+      return { ...n, answers: n.answers ? JSON.parse(n.answers) : null, open_answers: n.open_answers ? JSON.parse(n.open_answers) : null, alert_reasons: n.alert_reasons ? JSON.parse(n.alert_reasons) : [], status, category };
     });
   const answered = surveys.filter((s) => s.status === 'respondida');
   const count = (cat) => answered.filter((s) => s.category === cat).length;
   const nps = answered.length ? Math.round(((count('promotor') - count('detrator')) / answered.length) * 100) : null;
   const reasons = {};
   for (const s of answered) if (s.dissatisfaction_reason) reasons[s.dissatisfaction_reason] = (reasons[s.dissatisfaction_reason] || 0) + 1;
+  const avg = (vals) => (vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null);
   const qAvg = {};
   for (const [key, label] of record.NPS_QUESTIONS) {
     const vals = answered.map((s) => s.answers?.[key]).filter((v) => v != null);
-    qAvg[key] = { label, avg: vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null, n: vals.length };
+    qAvg[key] = { label, avg: avg(vals), n: vals.length };
   }
-  // Clientes sem nenhuma pesquisa 30 dias depois da venda
+  // Pilares: média (1–5) contra a meta mínima de cada pilar; abaixo da meta, o pilar aparece como ponto a melhorar
+  const pillars = record.NPS_PILLARS.map((p) => {
+    const vals = answered.map((s) => s.answers?.[p.key]).filter((v) => v != null);
+    const a = avg(vals);
+    return { key: p.key, label: p.label, weight: p.weight, goal: p.goal, action: p.action, owner: p.owner, avg: a, n: vals.length, below: a != null && a < p.goal };
+  });
+  const npsOf = (list) => (list.length ? Math.round(((list.filter((s) => s.category === 'promotor').length - list.filter((s) => s.category === 'detrator').length) / list.length) * 100) : null);
+  const scoreOf = (list) => avg(list.map((s) => s.pillar_score).filter((v) => v != null));
+  // KPI por especialista (carteira do responsável pós-venda): NPS, score dos pilares e os pilares abaixo da meta
+  const byOwner = new Map();
+  for (const sv of answered) {
+    const k = sv.postsale_id || 0;
+    if (!byOwner.has(k)) byOwner.set(k, []);
+    byOwner.get(k).push(sv);
+  }
+  const userName = db.prepare('SELECT name FROM users WHERE id = ?');
+  const porEspecialista = [...byOwner.entries()].map(([uid, list]) => ({
+    user_id: uid || null,
+    name: uid ? userName.get(uid)?.name || '—' : 'Sem responsável',
+    respostas: list.length,
+    nps: npsOf(list),
+    score: scoreOf(list),
+    alertas: list.filter((sv) => sv.alert && !sv.treated_at).length,
+    pilares: record.NPS_PILLARS.map((p) => {
+      const a = avg(list.map((sv) => sv.answers?.[p.key]).filter((v) => v != null));
+      return { key: p.key, avg: a, below: a != null && a < p.goal };
+    }),
+  })).sort((a, b) => (b.nps ?? -999) - (a.nps ?? -999));
+  // Envio da pesquisa: primeira pesquisa no prazo da régua (D+45) e, depois, a cada N dias (padrão 90)
+  const firstDays = postsaleDays(db).nps ?? 45;
+  const every = Number(getSetting(db, 'nps_interval_days')) || 90;
   const noSurvey = db
-    .prepare(`SELECT c.id, c.code, c.name, c.converted_at ${CLIENTS(sc)} AND COALESCE(c.active, 1) = 1 AND c.converted_at <= ?
-      AND NOT EXISTS (SELECT 1 FROM nps_surveys n WHERE n.contact_id = c.id) ORDER BY c.converted_at LIMIT 50`)
-    .all(...sc.params, new Date(Date.now() - 30 * 86400000).toISOString());
+    .prepare(`SELECT c.id, c.code, c.name, c.converted_at ${CLIENTS(sc)} AND COALESCE(c.active, 1) = 1 AND COALESCE(c.postsale_started_at, c.converted_at) <= ?
+      AND NOT EXISTS (SELECT 1 FROM nps_surveys n WHERE n.contact_id = c.id AND n.cancelled_at IS NULL) ORDER BY c.converted_at LIMIT 50`)
+    .all(...sc.params, new Date(Date.now() - firstDays * 86400000).toISOString());
+  const periodic = db
+    .prepare(`SELECT c.id, c.code, c.name, (SELECT MAX(n.created_at) FROM nps_surveys n WHERE n.contact_id = c.id AND n.cancelled_at IS NULL) AS last_at
+      ${CLIENTS(sc)} AND COALESCE(c.active, 1) = 1 AND EXISTS (SELECT 1 FROM nps_surveys n WHERE n.contact_id = c.id AND n.cancelled_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM nps_surveys n WHERE n.contact_id = c.id AND n.cancelled_at IS NULL AND n.created_at > ?) ORDER BY c.name LIMIT 50`)
+    .all(...sc.params, new Date(Date.now() - every * 86400000).toISOString());
   const alerts = [
     ...answered.filter((s) => s.category === 'detrator' && !s.treated_at).map((s) => ({ level: 'danger', kind: 'detrator', survey_id: s.id, contact_id: s.contact_id, text: `${s.contact_name}: nota ${s.score} sem tratativa${s.dissatisfaction_reason ? ` (${optionLabel(db, 'motivo_insatisfacao', s.dissatisfaction_reason)})` : ''}` })),
+    ...answered.filter((s) => s.category !== 'detrator' && s.alert && !s.treated_at).map((s) => ({ level: 'danger', kind: 'pilar', survey_id: s.id, contact_id: s.contact_id, text: `${s.contact_name}: ${s.alert_reasons.filter((r) => r.kind === 'pilar').map((r) => `${r.label} ${r.value}/5`).join(', ')} — registre a tratativa e dê retorno ao cliente` })),
     ...surveys.filter((s) => s.status === 'pendente' && Date.now() - Date.parse(s.created_at) > 5 * 86400000).map((s) => ({ level: 'warn', kind: 'pendente', survey_id: s.id, contact_id: s.contact_id, text: `${s.contact_name}: pesquisa enviada há ${Math.floor((Date.now() - Date.parse(s.created_at)) / 86400000)} dias sem resposta` })),
     ...surveys.filter((s) => s.status === 'expirada').slice(0, 20).map((s) => ({ level: 'muted', kind: 'expirada', survey_id: s.id, contact_id: s.contact_id, text: `${s.contact_name}: pesquisa expirou sem resposta` })),
-    ...noSurvey.map((c) => ({ level: 'info', kind: 'sem_pesquisa', contact_id: c.id, text: `${c.name}: cliente há mais de 30 dias sem pesquisa de satisfação` })),
+    ...noSurvey.map((c) => ({ level: 'info', kind: 'sem_pesquisa', contact_id: c.id, text: `${c.name}: cliente há mais de ${firstDays} dias sem pesquisa de satisfação` })),
+    ...periodic.map((c) => ({ level: 'info', kind: 'periodica', contact_id: c.id, text: `${c.name}: última pesquisa há mais de ${every} dias — envie uma nova` })),
   ];
   let rows = surveys;
   if (q.status) rows = rows.filter((s) => s.status === q.status);
   if (q.category) rows = rows.filter((s) => s.category === q.category);
-  if (q.treated === '0') rows = rows.filter((s) => s.category === 'detrator' && !s.treated_at);
+  if (q.treated === '0') rows = rows.filter((s) => (s.category === 'detrator' || s.alert) && !s.treated_at);
+  if (q.alert === '1') rows = rows.filter((s) => s.alert);
   return {
     months,
     summary: {
@@ -252,11 +312,15 @@ function npsBoard(db, user, q = {}) {
       promotores: count('promotor'),
       neutros: count('neutro'),
       detratores: count('detrator'),
-      sem_tratativa: answered.filter((s) => s.category === 'detrator' && !s.treated_at).length,
+      sem_tratativa: answered.filter((s) => (s.category === 'detrator' || s.alert) && !s.treated_at).length,
+      score: scoreOf(answered),
+      pilares: pillars,
+      a_enviar: noSurvey.length + periodic.length,
       perguntas: qAvg,
       motivos: Object.entries(reasons).map(([reason, n]) => ({ reason, label: optionLabel(db, 'motivo_insatisfacao', reason), n })).sort((a, b) => b.n - a.n),
     },
     alerts,
+    por_especialista: porEspecialista,
     rows,
   };
 }
@@ -271,11 +335,13 @@ function treatNps(db, user, id, data) {
   if (!notes || notes.length < 10) throw badRequest('Descreva a tratativa: o que foi conversado e combinado com o cliente (mínimo de 10 caracteres).');
   const reason = clean(data.reason);
   if (reason && !db.prepare("SELECT 1 FROM options WHERE list = 'motivo_insatisfacao' AND value = ?").get(reason)) throw badRequest('Motivo inválido.');
+  const feedback = clean(data.feedback);
+  if (feedback && feedback.length > 2000) throw badRequest('Retorno ao cliente: use até 2.000 caracteres.');
   const now = nowIso();
   tx(db, () => {
-    db.prepare('UPDATE nps_surveys SET treated_at = ?, treated_by = ?, treatment_notes = ?, dissatisfaction_reason = COALESCE(?, dissatisfaction_reason) WHERE id = ?').run(now, user.id, notes, reason ?? null, n.id);
+    db.prepare('UPDATE nps_surveys SET treated_at = ?, treated_by = ?, treatment_notes = ?, treatment_feedback = ?, dissatisfaction_reason = COALESCE(?, dissatisfaction_reason) WHERE id = ?').run(now, user.id, notes, feedback ?? null, reason ?? null, n.id);
     db.prepare("UPDATE tasks SET status = 'concluida', completed_at = ?, completed_by = ?, updated_at = ? WHERE contact_id = ? AND status = 'pendente' AND type = 'pos_venda' AND title LIKE ?").run(now, user.id, now, n.contact_id, `Tratar avaliação NPS ${n.code}%`);
-    insertActivity(db, { contact_id: n.contact_id, type: 'pos_venda', notes: `Tratativa da pesquisa ${n.code} (nota ${n.score}): ${notes}`, user_id: user.id });
+    insertActivity(db, { contact_id: n.contact_id, type: 'pos_venda', notes: `Tratativa da pesquisa ${n.code} (nota ${n.score}): ${notes}${feedback ? ` Retorno ao cliente: ${feedback}` : ''}`, user_id: user.id });
     audit(db, user, 'nps', n.id, 'tratativa_registrada', { motivo: reason }, n.contact_id);
   });
 }
@@ -295,29 +361,45 @@ function bidBoard(db, user, q = {}) {
     extra += ' AND b.bid_type = ?';
     params.push(q.bid_type);
   }
+  if (q.fgts === '1') extra += ' AND b.use_fgts = 1';
+  if (q.postsale_owner_id) {
+    extra += ' AND COALESCE(c.postsale_owner_id, c.owner_id) = ?';
+    params.push(Number(q.postsale_owner_id));
+  }
   const rows = db
     .prepare(`SELECT k.id, k.code, k.contact_id, k.credit_value, k.category, k.administrator, k.group_code, k.quota_code, k.contracted_at, k.status,
-      c.name AS contact_name, c.code AS contact_code, b.will_bid, b.bid_type, b.bid_pct, b.use_embedded, b.use_fgts, b.notes, b.updated_at, u.name AS updated_by_name,
+      c.name AS contact_name, c.code AS contact_code, COALESCE(c.postsale_owner_id, c.owner_id) AS postsale_id, b.will_bid, b.bid_type, b.bid_pct, b.embedded_pct,
+      b.use_embedded, b.use_fgts, b.notes, b.attachment_id, a.filename AS attachment_name, b.updated_at, u.name AS updated_by_name,
       (SELECT COUNT(*) FROM bid_strategy_history h WHERE h.contract_id = k.id) AS changes
       FROM contracts k JOIN contacts c ON c.id = k.contact_id LEFT JOIN bid_strategies b ON b.contract_id = k.id LEFT JOIN users u ON u.id = b.updated_by
+      LEFT JOIN attachments a ON a.id = b.attachment_id
       WHERE ${sc.sql} AND k.status <> 'cancelado' AND c.merged_into_id IS NULL${extra} ORDER BY b.id IS NOT NULL, k.contracted_at DESC LIMIT 500`)
     .all(...params);
+  const userName = db.prepare('SELECT name FROM users WHERE id = ?');
+  const names = new Map();
+  for (const r of rows) {
+    if (r.postsale_id && !names.has(r.postsale_id)) names.set(r.postsale_id, userName.get(r.postsale_id)?.name || null);
+    r.postsale_name = r.postsale_id ? names.get(r.postsale_id) : null;
+  }
   return {
     rows,
+    types: Object.entries(record.BID_TYPES).map(([value, label]) => ({ value, label })),
     summary: {
       cartas: rows.length,
       sem_estrategia: rows.filter((r) => r.bid_type == null && r.will_bid == null).length,
       por_tipo: Object.entries(record.BID_TYPES).map(([k, label]) => ({ type: k, label, n: rows.filter((r) => r.bid_type === k).length })),
       sem_lance: rows.filter((r) => r.will_bid === 0).length,
+      com_fgts: rows.filter((r) => r.use_fgts === 1).length,
+      com_recibo: rows.filter((r) => r.attachment_id).length,
     },
   };
 }
 
 function bidHistory(db, user, contractId) {
-  const k = db.prepare('SELECT id, contact_id, code FROM contracts WHERE id = ?').get(Number(contractId));
+  const k = db.prepare('SELECT id, contact_id, code, administrator, category, group_code, quota_code, credit_value FROM contracts WHERE id = ?').get(Number(contractId));
   if (!k) throw notFound('Produto contratado não encontrado.');
-  loadContact(db, user, k.contact_id);
-  return { contract: k, history: record.bidHistory(db, k.id) };
+  const c = loadContact(db, user, k.contact_id);
+  return { contract: { ...k, contact_name: c.name, category_label: optionLabel(db, 'categoria_credito', k.category) }, history: record.bidHistory(db, k.id) };
 }
 
 /** Define o responsável pós-venda do cliente (administrador ou líder). */
@@ -333,4 +415,22 @@ function setOwner(db, user, contactId, data) {
   if (to) require('./notifications').notify(db, to, { kind: 'pos_venda', title: `Você é o responsável pós-venda de ${c.name}`, link: `#/clientes/${c.id}`, exclude: user.id });
 }
 
-module.exports = { overview, npsBoard, treatNps, bidBoard, bidHistory, setOwner, timeline, syncTimeline, timelineSweep, setItem, postsaleDays };
+/**
+ * Topo da tela do pós-venda: Funil, NPS, Estratégia de lance, Inadimplência e Indicações (cada um leva à sua aba).
+ */
+function dashboard(db, user, q = {}) {
+  const ov = overview(db, user, { status: '', postsale_owner_id: q.postsale_owner_id });
+  const nb = npsBoard(db, user, { months: 12, postsale_owner_id: q.postsale_owner_id });
+  const bb = bidBoard(db, user, { postsale_owner_id: q.postsale_owner_id });
+  const del = require('./delinquency').board(db, user, { postsale_owner_id: q.postsale_owner_id });
+  const ref = require('./referral-collect').board(db, user, { postsale_owner_id: q.postsale_owner_id });
+  return {
+    funil: { clientes: ov.summary.clientes, em_andamento: ov.summary.incompletos, atrasados: ov.summary.atrasados, concluidos: ov.summary.concluidos },
+    nps: { nps: nb.summary.nps, score: nb.summary.score, respondidas: nb.summary.respondidas, alertas: nb.summary.sem_tratativa, a_enviar: nb.summary.a_enviar },
+    lances: { cotas: bb.summary.cartas, sem_estrategia: bb.summary.sem_estrategia, com_recibo: bb.summary.com_recibo },
+    inadimplencia: del.summary,
+    indicacoes: ref.summary,
+  };
+}
+
+module.exports = { overview, npsBoard, treatNps, bidBoard, bidHistory, setOwner, timeline, syncTimeline, timelineSweep, setItem, postsaleDays, dashboard, referralRule, npsAllows, lastNps, STEP_DESC };

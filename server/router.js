@@ -210,7 +210,9 @@ function createRouter(db) {
   add('POST', '/api/comissoes/pagar', ({ user, body }) => sales.payCommissions(db, user, body));
   add('GET', '/api/cancelamentos', ({ user, query }) => (perms.requireModule(user, 'comissoes'), sales.listCancellations(db, user, query)));
   add('GET', '/api/cancelamentos/indicadores', ({ user, query }) => (perms.requireModule(user, 'comissoes'), sales.cancellationIndicators(db, user, query)));
-  add('POST', '/api/publico/ficha/concluir', ({ body }) => record.publicComplete(db, body.token, body.key), { public: true });
+  add('POST', '/api/publico/ficha/concluir', ({ body }) => record.publicComplete(db, body.token, body.key, body.consents), { public: true });
+  add('POST', '/api/publico/ficha/rascunho', ({ body }) => record.publicDraft(db, body.token, body), { public: true, bodyLimit: 2e5 });
+  add('POST', '/api/publico/ficha/suporte', ({ body }) => record.publicSupport(db, body.token, body), { public: true });
   add('POST', '/api/publico/ficha/verificar', ({ body }) => record.publicVerify(db, body.token, body), { public: true });
 
   /* ---------- Metas ---------- */
@@ -309,7 +311,7 @@ function createRouter(db) {
   });
   add('POST', '/api/cadastros/:id/nps', ({ user, params, body }) => record.createNps(db, user, params.id, body));
   add('POST', '/api/nps/:id/cancelar', ({ user, params, body }) => (record.cancelNps(db, user, params.id, body), { ok: true }));
-  add('POST', '/api/contratos/:id/estrategia-lance', ({ user, params, body }) => (record.saveBidStrategy(db, user, params.id, body), { ok: true }));
+  add('POST', '/api/contratos/:id/estrategia-lance', ({ user, params, body }) => ({ ok: true, ...record.saveBidStrategy(db, user, params.id, body) }), { bodyLimit: 12e6 });
   add('POST', '/api/cadastros/:id/simulacao-rapida', ({ user, params, body }) => sims.registerQuick(db, user, { ...body, contact_id: params.id }));
   add('POST', '/api/cadastros/:id/simulador-proposta', ({ user, params, body }) => record.proposalSimulatorLink(db, user, params.id, body));
   // Simulador Vero (Ferramentas): a ponte do CRM manda o PDF gerado e o resumo da proposta, que entra em Propostas
@@ -359,6 +361,16 @@ function createRouter(db) {
   add('POST', '/api/pos-venda/nps/:id/tratativa', ({ user, params, body }) => (postsale.treatNps(db, user, params.id, body), { ok: true }));
   add('GET', '/api/pos-venda/lances', ({ user, query }) => (perms.requireModule(user, 'posvenda'), postsale.bidBoard(db, user, query)));
   add('GET', '/api/pos-venda/lances/:id/historico', ({ user, params }) => postsale.bidHistory(db, user, params.id));
+  // Topo da tela (Funil, NPS, Estratégia de lance, Inadimplência e Indicações), inadimplência e indicações
+  add('GET', '/api/pos-venda/resumo', ({ user, query }) => (perms.requireModule(user, 'posvenda'), postsale.dashboard(db, user, query)));
+  add('GET', '/api/pos-venda/parcelas', ({ user, query }) => (perms.requireModule(user, 'posvenda'), require('./services/delinquency').board(db, user, query)));
+  add('POST', '/api/pos-venda/parcelas/:id/acao', ({ user, params, body }) => require('./services/delinquency').action(db, user, params.id, body), { bodyLimit: 12e6 });
+  add('GET', '/api/pos-venda/parcelas/:id/historico', ({ user, params }) => require('./services/delinquency').history(db, user, params.id));
+  add('GET', '/api/pos-venda/indicacoes', ({ user, query }) => (perms.requireModule(user, 'posvenda'), require('./services/referral-collect').board(db, user, query)));
+  add('POST', '/api/pos-venda/indicacoes/:id/link', ({ user, params, body }) => require('./services/referral-collect').createLink(db, user, params.id, body));
+  add('POST', '/api/pos-venda/indicacoes/:id/status', ({ user, params, body }) => (require('./services/referral-collect').setStatus(db, user, params.id, body), { ok: true }));
+  add('GET', '/api/publico/indicacoes', ({ query }) => require('./services/referral-collect').publicForm(db, query.token), { public: true });
+  add('POST', '/api/publico/indicacoes', ({ body }) => require('./services/referral-collect').publicSubmit(db, body.token, body), { public: true });
   add('POST', '/api/pos-venda/:id/responsavel', ({ user, params, body }) => (postsale.setOwner(db, user, params.id, body), { ok: true }));
   add('POST', '/api/cadastros/:id/pos-venda', ({ user, params, body }) => (record.togglePostSale(db, user, params.id, body), { ok: true }));
   add('GET', '/api/publico/ficha', ({ query, req }) => record.publicForm(db, query.token, req.headers['x-ficha-key'] || query.key), { public: true });

@@ -141,9 +141,11 @@ const LIST_LABELS = {
   etapa_pos_venda: 'Etapas do pós-venda',
   finalidade_credito: 'Finalidade do crédito',
   divisao_cotas: 'Divisão das cotas (proposta)',
+  proximidade_indicacao: 'Indicações: grau de proximidade',
+  onde_conhece_indicacao: 'Indicações: de onde conhece',
 };
 // Valores usados por regras do sistema não podem ser removidos
-const PROTECTED = { modalidade_pagamento: ['parcela_integral'], resultado_ligacao: ['nao_informado', 'outro'], origem: ['importacao', 'outra'], tipo_documento: ['outro'], etapa_pos_venda: ['primeira_parcela', 'nps', 'indicacao', 'estrategia_lance', 'preferencias_contato'] };
+const PROTECTED = { modalidade_pagamento: ['parcela_integral'], resultado_ligacao: ['nao_informado', 'outro'], origem: ['importacao', 'outra'], tipo_documento: ['outro'], etapa_pos_venda: ['onboarding', 'acesso_cliente', 'nps', 'indicacao', 'estrategia_lance', 'relacionamento'] };
 
 function saveOption(db, user, data) {
   requireAdmin(user);
@@ -287,6 +289,23 @@ function saveSettings(db, user, data) {
     if (!Number.isInteger(n) || n < 0 || n > 10) throw badRequest('Nota mínima do NPS para pedir indicações: de 0 a 10.');
     setSetting(db, 'postsale_referral_min_nps', n);
   }
+  // Pós-venda: indicações a partir do score dos pilares, nova pesquisa a cada N dias e e-mails da direção nos alertas de NPS
+  if (data.referral_min_score !== undefined) {
+    const n = Number(data.referral_min_score);
+    if (!Number.isFinite(n) || n < 0 || n > 100) throw badRequest('Score mínimo dos pilares para pedir indicações: de 0 a 100.');
+    setSetting(db, 'referral_min_score', n);
+  }
+  if (data.nps_interval_days !== undefined) {
+    const n = Number(data.nps_interval_days);
+    if (!Number.isInteger(n) || n < 30 || n > 365) throw badRequest('Intervalo entre pesquisas de NPS: entre 30 e 365 dias.');
+    setSetting(db, 'nps_interval_days', n);
+  }
+  if (data.nps_alert_emails !== undefined) {
+    const list = (Array.isArray(data.nps_alert_emails) ? data.nps_alert_emails : String(data.nps_alert_emails || '').split(/[,;\s]+/)).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean);
+    for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw badRequest(`E-mail inválido para os alertas de NPS: ${e}`);
+    if (list.length > 10) throw badRequest('Informe até 10 e-mails para os alertas de NPS.');
+    setSetting(db, 'nps_alert_emails', [...new Set(list)]);
+  }
   if (data.postsale_days !== undefined) {
     const pd = data.postsale_days;
     if (!pd || typeof pd !== 'object') throw badRequest('Linha do tempo do pós-venda inválida.');
@@ -407,6 +426,9 @@ function meta(db, user) {
       formalization_bonus_pct: Number(getSetting(db, 'formalization_bonus_pct')) || 0,
       formalization_sla_days: Number(getSetting(db, 'formalization_sla_days')) || 5,
       postsale_referral_min_nps: getSetting(db, 'postsale_referral_min_nps') ?? 9,
+      referral_min_score: getSetting(db, 'referral_min_score') ?? 80,
+      nps_interval_days: Number(getSetting(db, 'nps_interval_days')) || 90,
+      nps_alert_emails: getSetting(db, 'nps_alert_emails') || [],
       postsale_days: require('./postsale').postsaleDays(db),
       r1_duration_min: Number(getSetting(db, 'r1_duration_min')) || 30,
       cash_reserve_min: Number(getSetting(db, 'cash_reserve_min')) || 0,
