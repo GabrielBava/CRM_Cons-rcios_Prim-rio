@@ -1,4 +1,5 @@
-import { get, post, patch, put } from '../api.js';
+import { get, post, patch, put, download } from '../api.js';
+import { icon } from '../icons.js';
 import {
   html, render, $, $$, on, fresh, state, table, badge, field, modal, selectOptions, toItems, userItems, fmtDateTime, can, toast, toastError,
   statusIntegration, K, empty, formData, confirmDialog,
@@ -15,13 +16,14 @@ export async function refreshMeta() {
 export function optionListCard(list, title, hint) {
   const items = state.meta.options[list] || [];
   const flagEff = list === 'resultado_ligacao';
+  const inactive = items.filter((o) => !o.active);
+  const item = (o) => html`<li class="${o.active ? '' : 'inactive'}"><span>${o.label} <small class="muted">${o.value}</small>${flagEff && o.flags.efetivo ? html` ${badge('efetivo', 'ok')}` : ''}${o.active ? '' : html` ${badge('inativo', 'muted')}`}</span>
+        ${can.admin() ? html`<button class="btn small ghost" data-opt-edit="${o.id}" data-list="${list}">Editar</button>` : ''}</li>`;
   return html`<section class="card" data-list="${list}">
     <div class="section-head"><h3>${title}</h3>${can.admin() ? html`<button class="btn small" data-opt-new="${list}">+ Adicionar</button>` : ''}</div>
     ${hint ? html`<p class="hint">${hint}</p>` : ''}
-    <ul class="opt-list">${items.map(
-      (o) => html`<li class="${o.active ? '' : 'inactive'}"><span>${o.label} <small class="muted">${o.value}</small>${flagEff && o.flags.efetivo ? html` ${badge('efetivo', 'ok')}` : ''}${o.active ? '' : html` ${badge('inativo', 'muted')}`}</span>
-        ${can.admin() ? html`<button class="btn small ghost" data-opt-edit="${o.id}" data-list="${list}">Editar</button>` : ''}</li>`,
-    )}</ul></section>`;
+    <ul class="opt-list">${items.filter((o) => o.active).map(item)}</ul>
+    ${inactive.length ? html`<details class="opt-inactive"><summary>Inativos (${inactive.length}): continuam nos registros antigos</summary><ul class="opt-list">${inactive.map(item)}</ul></details>` : ''}</section>`;
 }
 
 export function bindOptionList(root, reload) {
@@ -586,6 +588,8 @@ const RENDER = {
       ${field({ name: 'postsale_user_id', label: 'Responsável pós-venda padrão dos novos clientes', type: 'select', options: userItems(), value: s.postsale_user_id, placeholder: 'O especialista da venda' })}
       ${field({ name: 'nps_link_days', label: 'Validade do link da pesquisa de satisfação (dias)', type: 'number', value: s.nps_link_days, min: 1 })}
       ${field({ name: 'proposal_simulator_url', label: 'Endereço do simulador de propostas', type: 'url', value: s.proposal_simulator_url, full: true, help: 'O botão "Gerar proposta" abre este endereço com o nome completo e o contato do cliente (parâmetros nome e contato).' })}
+      ${field({ name: 'proposal_public_url', label: 'Endereço público da proposta (site da Vero)', type: 'url', value: s.proposal_public_url, full: true, placeholder: 'https://veroconsorciosbr.com.br/proposta', help: 'O link enviado ao cliente passa a ser este endereço + o código da proposta. Em branco, o link abre no próprio CRM (/proposta). Antes de preencher, suba a página da proposta no site (botão abaixo).' })}
+      <div class="field full"><button type="button" class="btn small" data-site-page>${icon('baixar', 15)} Baixar a página da proposta para o site</button> <small class="muted">index.html para a pasta /proposta do site, com o .htaccess indicado</small></div>
       ${field({ name: 'presale_alert_hours', label: 'Alertar pré-venda sem acesso ou sem preenchimento após (horas)', type: 'number', value: s.presale_alert_hours, min: 1, help: 'Cria a tarefa urgente "Revisar pré-venda" para o especialista.' })}
       ${field({ name: 'cash_reserve_min', label: 'Reserva mínima de caixa', type: 'money', value: s.cash_reserve_min, help: 'Relatório "Saldos, projeção e excedente de caixa": o que passar disso é excedente.' })}
       ${field({ name: 'require_sale_checklist', label: 'Exigir a ficha de pré-venda completa para concluir a venda', type: 'checkbox', value: s.require_sale_checklist, full: true })}
@@ -627,6 +631,26 @@ const RENDER = {
         await patch('/api/configuracoes', { doc_checklist: dc });
         await refreshMeta();
         toast('Documentos obrigatórios salvos.');
+      } catch (ex) {
+        toastError(ex);
+      }
+    });
+    $('[data-site-page]', box).addEventListener('click', async () => {
+      try {
+        await download('/api/propostas-pagina/arquivo', {});
+        await modal({
+          title: 'Página da proposta no site da Vero',
+          wide: true,
+          body: html`<ol class="small">
+              <li>No gerenciador de arquivos da hospedagem do site (ex.: HostGator › cPanel), crie a pasta <code>proposta</code> dentro de <code>public_html</code>.</li>
+              <li>Envie para ela o <strong>index.html</strong> que acabou de ser baixado.</li>
+              <li>Na mesma pasta, crie o arquivo <strong>.htaccess</strong> com o conteúdo abaixo.</li>
+              <li>Volte aqui, preencha <strong>Endereço público da proposta</strong> com <code>https://veroconsorciosbr.com.br/proposta</code> (o seu domínio) e salve.</li>
+              <li>Teste: em Propostas › Opções › Link da proposta, copie o link e abra no celular.</li>
+            </ol>
+            <div class="field full"><label>.htaccess</label><textarea rows="5" readonly data-nofocus>${'# Página da proposta da Vero: /proposta/<código> abre o index.html desta pasta\nRewriteEngine On\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^([A-Za-z0-9_-]{16,64})/?$ index.html [L]'}</textarea></div>
+            <p class="hint">Se o site mudar de lugar, baixe o arquivo de novo. Os dados da proposta continuam no CRM: o site só mostra a página.</p>`,
+        });
       } catch (ex) {
         toastError(ex);
       }

@@ -379,6 +379,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nota-lado { align-self: end; margin-bottom: 11px !important; }
 .req { color: var(--primary-bright); font-style: normal; }
 .campo-erro { border-color: var(--danger) !important; background: var(--perigo-suave) !important; }
+small.nota.nota-erro { color: var(--danger); font-weight: 400; }
 .campo-alerta { border-color: var(--warning) !important; }
 
 /* Caixas de seleção */
@@ -644,25 +645,24 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .previa .pdf-pagina { flex: none; border: 1px solid var(--glass-border); box-shadow: var(--shadow-lg); }
 
 /* =========================================================================
-   Proposta em PDF: 3 páginas A4, sempre no tema escuro da marca
+   Proposta em PDF: 3 páginas A4, sempre no tom branco do modelo original da proposta
    ========================================================================= */
 .proposta { display: none; }
 /* Área fora da tela usada para gerar o arquivo: tudo em escala 2,5× (texto pequeno sai sem falhas no html2canvas) */
 .pdf-render { --k: 2.5; position: fixed; left: -100000px; top: 0; width: calc(210mm * var(--k)); pointer-events: none; }
 .pdf-pagina {
-  /* tokens do tema escuro fixados na página, independentemente do tema da tela */
-  --bg-card: #1B263B; --bg-card-2: #22304A; --card-top: #1F2B42; --bg-active: rgba(119,141,169,.16);
-  --border: rgba(119,141,169,.16); --border-soft: rgba(119,141,169,.10); --glass-border: rgba(224,225,221,.08);
-  --pill-bg: rgba(224,225,221,.04); --text: #E0E1DD; --text-muted: #778DA9; --text-faint: #415A77;
-  --icon-soft: #A9B8CB; --primary: #778DA9; --primary-bright: #A9B8CB; --primary-dark: #415A77;
-  --success: #8CC5A2; --danger: #E38A8A; --warning: #E3BE76;
-  --btn-primario: #E0E1DD; --btn-primario-texto: #0D1B2A;
+  /* tokens do tom branco (modelo original) fixados na página, independentemente do tema da tela */
+  --bg-card: #FFFFFF; --bg-card-2: #F3F5F8; --card-top: #FFFFFF; --bg-active: #F1F4F8;
+  --border: #DCE3EA; --border-soft: #EBEFF4; --glass-border: #DCE3EA;
+  --pill-bg: #F3F5F8; --text: #0D1B2A; --text-muted: #5E6F84; --text-faint: #94A3B5;
+  --icon-soft: #1B263B; --primary: #46607F; --primary-bright: #46607F; --primary-dark: #415A77;
+  --success: #1E8A4C; --danger: #C2413A; --warning: #B7791F;
+  --btn-primario: #0D1B2A; --btn-primario-texto: #FFFFFF;
   position: relative; width: calc(210mm * var(--k)); height: calc(297mm * var(--k)); overflow: hidden; margin: 0;
   padding: calc(14mm * var(--k)) calc(13mm * var(--k)) calc(18mm * var(--k)); font-family: var(--font); font-size: calc(11px * var(--k)); line-height: 1.4; color: var(--text);
   background:
-    radial-gradient(ellipse 70% 42% at 62% 0%, rgba(65, 90, 119, .55) 0%, transparent 72%),
-    radial-gradient(ellipse 52% 30% at 0% 100%, rgba(119, 141, 169, .20) 0%, transparent 70%),
-    #0D1B2A;
+    radial-gradient(ellipse 62% 36% at 100% 0%, #EEF1F5 0%, transparent 72%),
+    #FFFFFF;
   page-break-after: always; break-after: page;
 }
 .pdf-pagina:last-child { page-break-after: auto; break-after: auto; }
@@ -675,18 +675,20 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-logo { position: absolute; top: 0; right: 0; width: calc(150px * var(--k)); height: auto; }
 .pdf-rodape span:last-child { text-align: right; }
 .pdf-logo-rodape { height: calc(13px * var(--k)); width: auto; align-self: center; }
-.pdf-topo .eyebrow { margin: 0; font-size: calc(11px * var(--k)); }
-.pdf-topo h1 { margin: calc(2px * var(--k)) 0 0; font-size: calc(36px * var(--k)); letter-spacing: -0.025em; line-height: 1.08; }
+.pdf-topo .eyebrow { margin: 0; font-size: calc(10.5px * var(--k)); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--primary-dark); }
+.pdf-topo h1 { margin: calc(2px * var(--k)) 0 0; font-family: var(--font); font-size: calc(36px * var(--k)); font-weight: 300; letter-spacing: -0.02em; line-height: 1.08; text-transform: uppercase; }
+.pdf-pagina .acento { font-weight: 700; color: var(--primary); }
 .pdf-topo.menor h1 { font-size: calc(30px * var(--k)); }
 .pdf-cliente { margin: calc(6px * var(--k)) 0 0; font-family: var(--font-display); font-weight: 600; font-size: calc(18px * var(--k)); letter-spacing: -0.01em; }
 .pdf-ident { margin: calc(3px * var(--k)) 0 0; font-size: calc(11px * var(--k)); font-weight: 300; color: var(--text-muted); }
-.pdf-h2 { margin: 0 0 calc(10px * var(--k)); font-size: calc(17px * var(--k)); font-weight: 500; letter-spacing: -0.02em; }
+.pdf-h2 { margin: 0 0 calc(10px * var(--k)); padding-bottom: calc(7px * var(--k)); border-bottom: calc(1px * var(--k)) solid var(--border); font-family: var(--font); font-size: calc(16px * var(--k)); font-weight: 300; letter-spacing: -0.01em; text-transform: uppercase; }
 .pdf-kpis { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr; gap: calc(8px * var(--k)); }
 .pdf-kpi { display: flex; flex-direction: column; gap: calc(5px * var(--k)); padding: calc(12px * var(--k)) calc(14px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--bg-card-2); }
 .pdf-kpi span { font-size: calc(10px * var(--k)); color: var(--text-muted); }
 .pdf-kpi b { font-family: var(--font-display); font-weight: 600; font-size: calc(19px * var(--k)); letter-spacing: -0.02em; white-space: nowrap; }
 .pdf-kpi b small { font-family: var(--font); font-size: calc(9px * var(--k)); font-weight: 400; color: var(--text-muted); }
-.pdf-kpi.destaque { border-color: var(--glass-border); background: linear-gradient(160deg, rgba(119, 141, 169, .22), #22304A 70%); }
+.pdf-kpi.destaque { border-color: transparent; color: #FFFFFF; background: linear-gradient(155deg, #3A4F6B 0%, #1B263B 55%, #0D1B2A 100%); }
+.pdf-kpi.destaque span, .pdf-kpi.destaque b small { color: #C9D3DF; }
 .pdf-kpi.destaque b { font-size: calc(22px * var(--k)); }
 .pdf-bloco { padding: calc(14px * var(--k)) calc(15px * var(--k)); border-radius: calc(14px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: linear-gradient(160deg, var(--card-top) 0%, var(--bg-card) 55%); }
 .pdf-carac { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(18px * var(--k)); margin: 0; }
@@ -697,7 +699,7 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-grade.c1 { grid-template-columns: 1fr; }
 .pdf-grade.c2 { grid-template-columns: 1fr 1fr; }
 .pdf-grade.c3 { grid-template-columns: 1fr 1fr 1fr; }
-.pdf-cartao { min-width: 0; padding: calc(11px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--bg-card-2); }
+.pdf-cartao { min-width: 0; padding: calc(11px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid #CFD8E3; background: #FFFFFF; }
 .pdf-cartao header { display: flex; align-items: center; gap: calc(8px * var(--k)); margin-bottom: calc(6px * var(--k)); }
 .pdf-cartao h3 { font-size: calc(13.5px * var(--k)); font-weight: 600; letter-spacing: -0.01em; }
 .pdf-cartao h3 .pdf-sub { display: block; margin-top: calc(2px * var(--k)); font-family: var(--font); font-size: calc(9.5px * var(--k)); font-weight: 300; color: var(--text-muted); letter-spacing: 0; }
@@ -726,15 +728,6 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 .pdf-cet b { font-family: var(--font-display); font-weight: 600; font-size: calc(21px * var(--k)); letter-spacing: -0.02em; }
 .pdf-cet b small { font-family: var(--font); font-size: calc(9px * var(--k)); font-weight: 400; color: var(--text-muted); }
 .pdf-cet em { font-style: normal; font-size: calc(8.5px * var(--k)); color: var(--text-muted); }
-.pdf-cta {
-  display: flex; align-items: center; justify-content: space-between; gap: calc(16px * var(--k)); padding: calc(22px * var(--k)) calc(24px * var(--k));
-  border-radius: calc(18px * var(--k)); border: calc(1px * var(--k)) solid var(--glass-border);
-  background: linear-gradient(135deg, rgba(65, 90, 119, .55), #1B263B 70%);
-}
-.pdf-cta h3 { margin: 0 0 calc(3px * var(--k)); font-size: calc(20px * var(--k)); font-weight: 500; }
-.pdf-cta p { margin: 0; font-size: calc(11.5px * var(--k)); font-weight: 300; color: var(--text-muted); }
-.pdf-botao { flex: none; display: inline-block; padding: calc(14px * var(--k)) calc(24px * var(--k)); border-radius: calc(999px * var(--k)); background: var(--btn-primario); color: var(--btn-primario-texto); font-size: calc(13px * var(--k)); font-weight: 500; text-decoration: none; white-space: nowrap; }
-.pdf-botao.inativo { opacity: .45; }
 .pdf-disclaimer { margin-top: auto; padding: calc(10px * var(--k)) calc(13px * var(--k)); border-radius: calc(12px * var(--k)); border: calc(1px * var(--k)) solid var(--border); background: var(--pill-bg); font-size: calc(8.8px * var(--k)); font-weight: 300; line-height: 1.4; color: var(--text-muted); }
 .pdf-disclaimer b { font-size: calc(9.5px * var(--k)); font-weight: 600; color: var(--text); }
 .pdf-disclaimer p { margin: calc(3px * var(--k)) 0 0; }
@@ -767,7 +760,7 @@ button.botao-whats:disabled { opacity: .7; cursor: progress; }
 
 @media print {
   @page { size: A4; margin: 0; }
-  html, body { height: auto; padding: 0; background: #0D1B2A; }
+  html, body { height: auto; padding: 0; background: #FFFFFF; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .app, .sobreposicao, .aviso-toast, .botao-menu { display: none !important; }
   .proposta { display: block; }
@@ -813,8 +806,11 @@ input.travado { opacity: .72; cursor: not-allowed; }
       <label class="f"><span>Plano</span>
         <select id="f-plano" data-k="plano.planoId"></select></label>
       <small class="nota" id="nota-plano" hidden></small>
+      <label class="f" id="campo-estrategia" hidden><span>Estratégia <em class="req">*</em></span>
+        <select id="f-estrategia" data-k="plano.estrategia"></select></label>
       <label class="f"><span>Valor do crédito <em class="req">*</em></span>
         <input type="text" id="f-credito" data-k="plano.credito" data-moeda inputmode="numeric" placeholder="R$ 0,00" autocomplete="off"></label>
+      <small class="nota nota-erro" id="nota-credito" role="alert" hidden></small>
       <div class="grid2">
         <label class="f"><span>Prazo (meses) <em class="req">*</em></span>
           <input type="number" id="f-prazo" data-k="plano.prazo" min="1" max="420" step="1"></label>
@@ -849,10 +845,16 @@ input.travado { opacity: .72; cursor: not-allowed; }
         </select></label>
       <small class="nota" data-show="plano.abatimento=parcela">O lance reduz o valor das parcelas restantes; o prazo se mantém.</small>
       <small class="nota" data-show="plano.abatimento=prazo">O lance quita as últimas parcelas; o valor da parcela se mantém.</small>
+      <label class="f"><span>Base do lance</span>
+        <select id="f-baseLance" data-k="plano.baseLance">
+          <option value="credito">Crédito</option>
+          <option value="credito_taxas">Crédito + taxas</option>
+        </select></label>
+      <small class="nota" data-show="plano.baseLance=credito_taxas">Lance fixo e livre sobre o crédito + taxa adm. + fundo de reserva; o embutido sai do crédito.</small>
       <div class="grid2">
         <label class="f"><span>Índice de reajuste</span>
           <select id="f-indice" data-k="plano.indice" class="sel-indice"></select></label>
-        <label class="f" data-show="plano.indice=ipca|incc|inpc|outro"><span>Taxa estimada (% a.a.)</span>
+        <label class="f" data-show="plano.indice=ipca|incc|inpc|outro|pre"><span>Taxa do índice (% a.a.)</span>
           <input type="number" id="f-indiceTaxa" data-k="plano.indiceTaxa" step="any"></label>
       </div>
       <label class="f" data-show="plano.indice=outro"><span>Nome do índice</span>
@@ -874,8 +876,16 @@ input.travado { opacity: .72; cursor: not-allowed; }
         <label class="f" data-show="parcela.modalidade=outro"><span>% de redução</span>
           <input type="number" id="f-redutorOutro" data-k="parcela.redutorOutro" min="0" max="99" step="any"></label>
       </div>
-      <small class="nota" data-show="parcela.modalidade!=integral&plano.administradora!=HS">Redutor só no fundo comum. Vale até a contemplação; a diferença é diluída depois.</small>
-      <small class="nota" data-show="parcela.modalidade!=integral&plano.administradora=HS">HS: redutor sobre a parcela inteira (fundo comum + taxa adm. + fundo de reserva). Vale até a contemplação; a diferença é diluída depois.</small>
+      <label class="f" data-show="parcela.modalidade!=integral"><span>Redutor sobre</span>
+        <select id="f-redutorBase" data-k="plano.redutorBase">
+          <option value="auto">Regra da administradora</option>
+          <option value="credito">Só o crédito (fundo comum)</option>
+          <option value="credito_taxas">Crédito + taxas (parcela toda)</option>
+        </select></label>
+      <small class="nota" data-show="parcela.modalidade!=integral&plano.redutorBase=credito">Redutor só no fundo comum. Vale até a contemplação; a diferença é diluída depois.</small>
+      <small class="nota" data-show="parcela.modalidade!=integral&plano.redutorBase=credito_taxas">Redutor sobre a parcela inteira (fundo comum + taxa adm. + fundo de reserva). Vale até a contemplação; a diferença é diluída depois.</small>
+      <small class="nota" data-show="parcela.modalidade!=integral&plano.redutorBase=auto&plano.administradora!=HS">Redutor só no fundo comum. Vale até a contemplação; a diferença é diluída depois.</small>
+      <small class="nota" data-show="parcela.modalidade!=integral&plano.redutorBase=auto&plano.administradora=HS">HS: redutor sobre a parcela inteira (fundo comum + taxa adm. + fundo de reserva). Vale até a contemplação; a diferença é diluída depois.</small>
     </details>
 
     <!-- 3. Estratégias de Contemplação -->
@@ -1006,6 +1016,7 @@ input.travado { opacity: .72; cursor: not-allowed; }
 <!-- Proposta para impressão / PDF (preenchida ao gerar) -->
 <div id="proposta" class="proposta"></div>
 <script>window.MODO_ARTIFACT = false; // versão servida pelo CRM: PDF baixado direto e proposta enviada ao CRM</script>
+<script src="js/proposta-resumo.js"></script>
 <script>
 /*
  * Configurações do simulador (editar aqui).
@@ -1088,6 +1099,7 @@ window.LOGO_VERO = {
   const INDICES = {
     pre5: { nome: 'Pré-fixado (5%)', taxaFixa: 5 },
     pre6: { nome: 'Pré-fixado (6%)', taxaFixa: 6 },
+    pre: { nome: 'Pré-fixado (taxa do plano)' },
     ipca: { nome: 'IPCA' },
     incc: { nome: 'INCC' },
     inpc: { nome: 'INPC' },
@@ -1119,7 +1131,8 @@ window.LOGO_VERO = {
     if (INDICES[t]) return t;
     for (const k of ['incc', 'ipca', 'inpc']) if (t.includes(k)) return k;
     if (/pr[eé]/.test(t) && /6/.test(t)) return 'pre6';
-    if (/pr[eé]/.test(t)) return 'pre5';
+    if (/pr[eé]/.test(t) && /5/.test(t)) return 'pre5';
+    if (/pr[eé]/.test(t)) return 'pre';
     return 'outro';
   }
 
@@ -1144,7 +1157,22 @@ window.LOGO_VERO = {
       fixoPct: n('fixoPct', 'lanceFixo', 'lance_fixo'),
       indice: normalizarIndice(pega('indice', 'indiceReajuste', 'indice_reajuste')),
       indiceTaxa: n('indiceTaxa', 'taxaIndice', 'taxa_indice'),
-      exemplo: !!raw.exemplo
+      indiceNome: pega('indiceNome') ? String(pega('indiceNome')).slice(0, 30) : '',
+      exemplo: !!raw.exemplo,
+      // Plano completo do CRM (guia Planos): seguro, adesão, lances, fidelidade, modalidades e faixa de crédito
+      completo: raw.aceitaEmbutido !== undefined,
+      creditoMaximo: n('creditoMaximo', 'credito_maximo'),
+      incremento: n('incremento'),
+      prazos: pega('prazos') ? String(pega('prazos')) : '',
+      seguro: n('seguro', 'seguroPct'),
+      adesao: !!raw.adesao, adesaoPct: n('adesaoPct'), adesaoMeses: n('adesaoMeses'),
+      aceitaEmbutido: raw.aceitaEmbutido !== false, aceitaFixo: raw.aceitaFixo !== false,
+      fidelidade: raw.fidelidade && isNum(num(raw.fidelidade.mes)) ? { mes: num(raw.fidelidade.mes), pct: num(raw.fidelidade.pct) } : null,
+      modalidades: Array.isArray(raw.modalidades) ? raw.modalidades.filter((m) => m && MODALIDADES_PARCELA[m.codigo]) : null,
+      baseLance: raw.baseLance === 'credito_taxas' ? 'credito_taxas' : 'credito',
+      redutorBase: ['credito', 'credito_taxas'].includes(raw.redutorBase) ? raw.redutorBase : 'auto',
+      tipoPessoa: pega('tipoPessoa') || 'ambas', comite: !!raw.comite, grupo: pega('grupo') ? String(pega('grupo')) : '',
+      situacaoGrupo: pega('situacaoGrupo') || '', assembleia: n('assembleia'), limiteSubida: n('limiteSubida')
     };
   }
 
@@ -1159,12 +1187,46 @@ window.LOGO_VERO = {
     if (isNum(pl.fundoReserva)) p.fundoReserva = pl.fundoReserva;
     if (pl.indice) p.indice = pl.indice;
     if (isNum(pl.indiceTaxa)) p.indiceTaxa = pl.indiceTaxa;
+    if (pl.indice === 'outro' || pl.indice === 'pre') p.indiceNome = pl.indiceNome || '';
     p.creditoMinimo = isNum(pl.creditoMinimo) ? pl.creditoMinimo : null;
+    p.creditoMaximo = isNum(pl.creditoMaximo) ? pl.creditoMaximo : null;
+    p.incremento = isNum(pl.incremento) && pl.incremento > 0 ? pl.incremento : null;
+    if (pl.completo) {
+      // Plano completo do CRM: tudo vem do cadastro; o especialista informa o crédito e a estratégia
+      p.seguroAtivo = isNum(pl.seguro) && pl.seguro > 0;
+      if (p.seguroAtivo) p.seguroPct = pl.seguro;
+      p.adesaoAtiva = !!pl.adesao;
+      p.adesaoPct = pl.adesao ? pl.adesaoPct : null;
+      p.adesaoMeses = pl.adesao ? pl.adesaoMeses : null;
+      p.baseLance = pl.baseLance;
+      p.redutorBase = pl.redutorBase;
+      const l = s.lances;
+      l.embutidoAtivo = pl.aceitaEmbutido;
+      if (!pl.aceitaEmbutido) { l.fixoUsarEmbutido = false; l.livreUsarEmbutido = false; }
+      l.fixoAtivo = pl.aceitaFixo;
+      if (!pl.aceitaFixo) l.fixoPct = null;
+      // Lance fidelidade do plano: % de embutido a partir do mês cadastrado (uma opção)
+      s.fidelidade = pl.fidelidade
+        ? Object.assign({}, s.fidelidade, { ativo: true, p1Parcela: pl.fidelidade.mes, p1Pct: pl.fidelidade.pct, p2Parcela: null, p2Pct: null, p3Parcela: null, p3Pct: null })
+        : Object.assign({}, s.fidelidade, { ativo: false });
+      // Modalidades aceitas pelo plano: mantém a escolhida se valer; senão a primeira (integral, quando houver)
+      if (pl.modalidades && pl.modalidades.length) {
+        const outro = pl.modalidades.find((m) => m.codigo === 'outro');
+        if (outro) s.parcela.redutorOutro = outro.pct;
+        if (!pl.modalidades.some((m) => m.codigo === s.parcela.modalidade)) s.parcela.modalidade = pl.modalidades[0].codigo;
+      }
+    }
     // Crédito: parte do crédito mínimo do plano (pode ser aumentado depois)
     if (isNum(pl.creditoMinimo)) p.credito = pl.creditoMinimo;
     if (isNum(num(p.prazo)) && isNum(num(p.mesContemplacao)) && num(p.mesContemplacao) > num(p.prazo)) p.mesContemplacao = num(p.prazo);
     if (isNum(pl.embutidoPct)) s.lances.embutidoPct = pl.embutidoPct;
     if (isNum(pl.fixoPct)) s.lances.fixoPct = pl.fixoPct;
+    return s;
+  }
+
+  /** Volta os campos que só o plano completo do CRM define (plano "Outros" ou sem plano). */
+  function liberarPlano(s) {
+    Object.assign(s.plano, { creditoMinimo: null, creditoMaximo: null, incremento: null, baseLance: 'credito', redutorBase: 'auto' });
     return s;
   }
 
@@ -1203,7 +1265,12 @@ window.LOGO_VERO = {
         categoria: 'imovel',
         administradora: '',
         planoId: '', // plano cadastrado (CRM) aplicado aos campos
+        estrategia: '', // estratégia da proposta (lista "Estratégias" do CRM)
         creditoMinimo: null, // crédito mínimo do plano cadastrado
+        creditoMaximo: null, // crédito máximo do plano cadastrado
+        incremento: null, // incremento do crédito no plano (ex.: de 10 em 10 mil)
+        baseLance: 'credito', // 'credito' | 'credito_taxas': base dos percentuais de lance fixo e livre
+        redutorBase: 'auto', // 'auto' (regra da administradora) | 'credito' | 'credito_taxas'
         credito: CATEGORIAS.imovel.credito,
         prazo: CATEGORIAS.imovel.prazo,
         mesContemplacao: 12,
@@ -1278,6 +1345,7 @@ window.LOGO_VERO = {
 
   function nomeIndice(p) {
     if (p.indice === 'outro') return 'Outro índice' + (p.indiceNome ? ' (' + p.indiceNome + ')' : '');
+    if (p.indice === 'pre') return 'Pré-fixado';
     return (INDICES[p.indice] || { nome: 'Não selecionado' }).nome;
   }
 
@@ -1309,6 +1377,8 @@ window.LOGO_VERO = {
 
   /** HS aplica o redutor sobre a parcela inteira (FC + taxa adm. + fundo de reserva); as demais, só no fundo comum. */
   function redutorNaParcelaToda(p) {
+    if (p.redutorBase === 'credito_taxas') return true;
+    if (p.redutorBase === 'credito') return false;
     return String(p.administradora || '').trim().toUpperCase() === 'HS';
   }
 
@@ -1330,7 +1400,7 @@ window.LOGO_VERO = {
    * 'embutido': o lance é composto só pelo lance embutido (sem recursos próprios).
    * 'fixo' | 'livre': percentual da modalidade; com "Usar embutido", o embutido é descontado do total.
    */
-  function lanceSobre(s, mod, base, pctFidelidade) {
+  function lanceSobre(s, mod, base, pctFidelidade, baseTotal) {
     const l = s.lances;
     const soEmbutido = mod === 'embutido' || mod === 'fidelidade';
     // Lance Fidelidade: todo o lance é embutido, com o percentual da opção escolhida
@@ -1340,7 +1410,8 @@ window.LOGO_VERO = {
     const usaFgts = !soEmbutido && l.fgtsAtivo && (mod === 'fixo' ? l.fixoUsarFgts : l.livreUsarFgts);
     const out = { pct, pctEmbutido: usar ? pctE : 0, usaEmbutido: usar, usaFgts, total: null, embutido: null, fgts: null, proprios: null, limitado: false };
     if (!isNum(pct) || !isNum(base)) return out;
-    out.total = (pct / 100) * base;
+    // Base do lance: o crédito ou crédito + taxas (plano); o embutido sai sempre do crédito
+    out.total = (pct / 100) * (soEmbutido || !isNum(baseTotal) ? base : baseTotal);
     let e = usar && isNum(pctE) ? (pctE / 100) * base : 0;
     if (e > out.total) { e = out.total; out.limitado = true; }
     out.embutido = e;
@@ -1424,7 +1495,8 @@ window.LOGO_VERO = {
     // Lance e abatimento
     let lance = null;
     if (mod !== 'sorteio') {
-      lance = lanceSobre(s, mod, credBruto, pctFidelidade);
+      const baseLanceTotal = p.baseLance === 'credito_taxas' && isNum(credBruto) ? credBruto * (1 + (ta + fr) / 100) : credBruto;
+      lance = lanceSobre(s, mod, credBruto, pctFidelidade, baseLanceTotal);
       if (!isNum(lance.pct)) res.pend.push('Percentual do ' + NOMES_MOD[mod].toLowerCase() + ' não informado');
       if (lance.usaEmbutido && !isNum(lance.pctEmbutido)) res.pend.push('Percentual do lance embutido não informado');
       const pos = linhas.slice(mesC);
@@ -1570,6 +1642,10 @@ window.LOGO_VERO = {
     const C = num(p.credito), N = num(p.prazo);
     if (!String(p.lead || '').trim()) add('erro', 'plano.lead', 'Campo obrigatório: nome completo.');
     if (isNum(num(p.creditoMinimo)) && isNum(C) && C < num(p.creditoMinimo)) add('erro', 'plano.credito', 'Crédito abaixo do mínimo do plano selecionado (' + fmtBRL(num(p.creditoMinimo)) + ').');
+    if (isNum(num(p.creditoMaximo)) && isNum(C) && C > num(p.creditoMaximo)) add('erro', 'plano.credito', 'Crédito acima do máximo do plano selecionado (' + fmtBRL(num(p.creditoMaximo)) + '). Acima disso, use outro plano.');
+    if (isNum(num(p.incremento)) && num(p.incremento) > 0 && isNum(C) && Math.round((C - (num(p.creditoMinimo) || 0)) * 100) % Math.round(num(p.incremento) * 100) !== 0) {
+      add('erro', 'plano.credito', 'Neste plano o crédito vai de ' + fmtBRL(num(p.incremento)) + ' em ' + fmtBRL(num(p.incremento)) + (isNum(num(p.creditoMinimo)) ? ' a partir de ' + fmtBRL(num(p.creditoMinimo)) : '') + '.');
+    }
     if (!p.administradora) add('info', 'plano.administradora', 'Administradora não selecionada.');
     if (!isNum(C)) add('erro', 'plano.credito', 'Campo obrigatório: valor do crédito.');
     else if (C <= 0) add('erro', 'plano.credito', 'O valor do crédito deve ser maior que zero.');
@@ -1614,7 +1690,9 @@ window.LOGO_VERO = {
     };
     const fid = s.fidelidade;
     if (fid && fid.ativo) {
-      [1, 2, 3].forEach((i) => {
+      const usadas = [1, 2, 3].filter((i) => isNum(num(fid['p' + i + 'Parcela'])) || isNum(num(fid['p' + i + 'Pct'])));
+      if (!usadas.length) add('erro', 'fidelidade.p1Parcela', 'Lance Fidelidade: informe a parcela inicial e o % de embutido de pelo menos uma opção.');
+      usadas.forEach((i) => {
         const pa = num(fid['p' + i + 'Parcela']), pc = num(fid['p' + i + 'Pct']);
         if (!isNum(pa) || pa < 1 || !Number.isInteger(pa) || (isNum(N) && pa > N)) add('erro', 'fidelidade.p' + i + 'Parcela', 'Lance Fidelidade ' + i + ': parcela inicial deve estar entre 1 e o prazo.');
         if (!isNum(pc) || pc < 0 || pc > 100) add('erro', 'fidelidade.p' + i + 'Pct', 'Lance Fidelidade ' + i + ': percentual inválido (0 a 100%).');
@@ -1651,11 +1729,13 @@ window.LOGO_VERO = {
     const l = [];
     l.push('Parcela = [(Crédito ÷ Prazo) × (1 − Redutor)] + (Taxa de administração ÷ Prazo) + (Fundo de reserva ÷ Prazo), com taxa de administração e fundo de reserva em % do crédito.');
     l.push('Reajuste anual pelo índice ' + nomeIndice(p) + (isNum(t) ? ' (' + fmtPct(t) + ' ao ano' + (indiceEstimado(p) ? ', taxa estimada' : '') + ')' : ' (taxa não informada)') + ', a cada 12 meses (meses 13, 25, 37...) até o fim do plano. O reajuste incide sobre o crédito e as parcelas são recalculadas sobre o crédito reajustado.');
-    if (s.parcela.modalidade !== 'integral') l.push('Redutor de ' + fmtPct(redutorPct(s.parcela), 0) + ' aplicado da 1ª parcela até a contemplação. Depois, a diferença não paga é diluída nas parcelas restantes.');
+    if (s.parcela.modalidade !== 'integral') l.push('Redutor de ' + fmtPct(redutorPct(s.parcela), 0) + (redutorNaParcelaToda(p) ? ' sobre a parcela toda (crédito + taxas)' : ' sobre o fundo comum (crédito)') + ' aplicado da 1ª parcela até a contemplação. Depois, a diferença não paga é diluída nas parcelas restantes.');
     if (p.adesaoAtiva) l.push('Adesão de ' + fmtPct(num(p.adesaoPct)) + ' do crédito contratado, diluída em ' + (p.adesaoMeses || '—') + ' parcela(s) iguais, sem reajuste.');
     if (p.seguroAtivo) l.push('Seguro prestamista de ' + fmtPct(num(p.seguroPct), 3) + ' ao mês sobre o crédito atualizado, somado à parcela.');
     l.push('Lance abatido por ' + (p.abatimento === 'prazo' ? 'redução do prazo (quita parcelas a partir do fim do plano)' : 'redução proporcional do valor das parcelas restantes') + ', a valores do mês da contemplação.');
-    l.push('Percentuais de lance calculados sobre o crédito atualizado no mês da contemplação. Recursos próprios = lance total − lance embutido.');
+    l.push(p.baseLance === 'credito_taxas'
+      ? 'Percentuais de lance fixo e livre calculados sobre o crédito + taxas (taxa de administração e fundo de reserva) atualizados no mês da contemplação; o lance embutido sai do crédito. Recursos próprios = lance total − lance embutido.'
+      : 'Percentuais de lance calculados sobre o crédito atualizado no mês da contemplação. Recursos próprios = lance total − lance embutido.');
     l.push('Contemplação projetada no mês ' + (p.mesContemplacao || '—') + '. A parcela desse mês é considerada paga.');
     l.push('Venda da carta contemplada: ' + REGRAS.vendaPct + '% sobre o crédito líquido disponível (hipótese fixa, sem garantia de venda). Resultado = valor de venda − total aportado (parcelas pagas + recursos próprios do lance).');
     return l;
@@ -1708,7 +1788,7 @@ window.LOGO_VERO = {
       const pr = isNum(r) ? parcelaDataBase(s, r) : null;
       R.parcelaRedutor = isNum(pr)
         ? V(pr, 'calculado', redutorNaParcelaToda(p)
-          ? 'Parcela com redutor (HS) = [(' + fmtBRL(C) + ' ÷ ' + N + ') + (' + fmtBRL(R.taxaAdm.v) + ' ÷ ' + N + ') + (' + fmtBRL(R.fundoReserva.v) + ' ÷ ' + N + ')] × (1 − ' + fmtPct(r, 0) + ')'
+          ? 'Parcela com redutor sobre crédito + taxas = [(' + fmtBRL(C) + ' ÷ ' + N + ') + (' + fmtBRL(R.taxaAdm.v) + ' ÷ ' + N + ') + (' + fmtBRL(R.fundoReserva.v) + ' ÷ ' + N + ')] × (1 − ' + fmtPct(r, 0) + ')'
           : 'Parcela com redutor = (' + fmtBRL(C) + ' ÷ ' + N + ') × (1 − ' + fmtPct(r, 0) + ') + (' + fmtBRL(R.taxaAdm.v) + ' ÷ ' + N + ') + (' + fmtBRL(R.fundoReserva.v) + ' ÷ ' + N + ')', 'Fórmula da parcela; sem adesão, seguro e reajuste')
         : P(b.pend, 'Parcela com redutor');
     }
@@ -1833,7 +1913,7 @@ window.LOGO_VERO = {
   function fidelidade(s) {
     const f = s.fidelidade;
     if (!f || !f.ativo) return [];
-    return [1, 2, 3].map((i) => {
+    return [1, 2, 3].filter((i) => isNum(num(f['p' + i + 'Parcela'])) || isNum(num(f['p' + i + 'Pct']))).map((i) => {
       const parcela = num(f['p' + i + 'Parcela']);
       const pct = num(f['p' + i + 'Pct']);
       return { i, nome: 'Fidelidade ' + i, parcela, pct, nucleo: nucleo(s, 'fidelidade', parcela, pct) };
@@ -1935,11 +2015,13 @@ window.LOGO_VERO = {
     const fid = fidelidade(s);
     const mec = mecanismo(s);
     const valor = (pct) => (isNum(baseLance) && isNum(num(pct)) ? (num(pct) / 100) * baseLance : null);
+    const baseTotal = isNum(baseLance) && s.plano.baseLance === 'credito_taxas' && isNum(b.ta) && isNum(b.fr) ? baseLance * (1 + (b.ta + b.fr) / 100) : baseLance;
+    const valorT = (pct) => (isNum(baseTotal) && isNum(num(pct)) ? (num(pct) / 100) * baseTotal : null);
     return {
       validacoes,
       resumo: resumo(s, nucleos.sorteio),
       cenarios,
-      valoresLance: Object.assign({ embutido: valor(s.lances.embutidoPct), fixo: valor(s.lances.fixoPct), livre: valor(s.lances.livrePct), mecCapital: mec ? mec.capital : null },
+      valoresLance: Object.assign({ embutido: valor(s.lances.embutidoPct), fixo: valorT(s.lances.fixoPct), livre: valorT(s.lances.livrePct), mecCapital: mec ? mec.capital : null },
         ...fid.map((f) => ({ ['fid' + f.i]: f.nucleo.ok ? f.nucleo.embutido : null }))),
       baseLance,
       projecoes: projecoes(s, nucleos),
@@ -1955,7 +2037,7 @@ window.LOGO_VERO = {
   }
 
   return {
-    normalizarPlano, aplicarPlanoCadastrado, normalizarIndice, mecanismo, redutorNaParcelaToda, INDICES, CATEGORIAS, ADMINISTRADORAS, MODALIDADES_PARCELA, REGRAS, MSG, NOMES_MOD,
+    normalizarPlano, aplicarPlanoCadastrado, liberarPlano, normalizarIndice, mecanismo, redutorNaParcelaToda, INDICES, CATEGORIAS, ADMINISTRADORAS, MODALIDADES_PARCELA, REGRAS, MSG, NOMES_MOD,
     estadoPadrao, aplicarCategoria, simular, nucleo, aquisicao, tirMensal, vpl, cenario, validar, fator, qtdReajustes, parcelaDataBase, redutorPct,
     nomeIndice, taxaIndice, indiceEstimado, lanceSobre,
     fmtBRL, fmtPct, fmtNum, num, isNum
@@ -2070,24 +2152,59 @@ window.LOGO_VERO = {
   let planos = [];
   // Administradoras cadastradas no CRM (quando os planos vêm do CRM, só elas aparecem na seleção)
   let admsCrm = null;
-  function definirPlanos(lista, adms) {
+  // Estratégias do CRM (lista "Estratégias"): o especialista escolhe uma ao gerar a proposta
+  let estrategiasCrm = null;
+  function definirPlanos(lista, adms, estrategias) {
     planos = (Array.isArray(lista) ? lista : []).map(C.normalizarPlano).filter(Boolean);
     if (Array.isArray(adms)) admsCrm = adms.map((a) => String(a.nome || a.name || a)).filter(Boolean);
+    if (Array.isArray(estrategias)) estrategiasCrm = estrategias.filter((e) => e && e.valor).map((e) => ({ valor: String(e.valor), nome: String(e.nome || e.valor) }));
   }
   const PLANO_OUTROS = 'outros';
   const planoPorId = (id) => planos.find((x) => x.id === String(id)) || null;
-  /** Plano do CRM selecionado: taxas, fundo de reserva e índice seguem o plano (só "Outros" deixa editar). */
+  /**
+   * Plano do CRM selecionado: taxas, fundo de reserva, seguro, adesão, reajuste, bases do lance e do redutor e os lances
+   * que o plano não aceita ficam travados (só "Outros" deixa editar). O especialista informa o crédito e a estratégia.
+   */
   function travarPlano() {
     const pl = estado && planoPorId(estado.plano.planoId);
-    const travar = !!(admsCrm && pl && !pl.exemplo);
-    [['#f-taxaAdm', pl && pl.taxaAdm], ['#f-fundoReserva', pl && pl.fundoReserva]].forEach(([sel, v]) => {
+    const doCrm = !!(admsCrm && pl && !pl.exemplo);
+    const completo = doCrm && pl.completo;
+    const msg = 'Definido pelo plano cadastrado. Para outras condições, escolha o plano "Outros".';
+    const travar = (sel, cond) => {
       const el = $(sel);
       if (!el) return;
-      const t = travar && C.isNum(v);
-      el.readOnly = t;
+      const t = !!cond;
+      if (el.type === 'checkbox' || el.tagName === 'SELECT') el.disabled = t;
+      else el.readOnly = t;
       el.classList.toggle('travado', t);
-      el.title = t ? 'Definido pelo plano cadastrado. Para outras condições, escolha o plano "Outros".' : '';
-    });
+      el.title = t ? msg : '';
+    };
+    travar('#f-taxaAdm', doCrm && C.isNum(pl.taxaAdm));
+    travar('#f-fundoReserva', doCrm && C.isNum(pl.fundoReserva));
+    ['#f-seguroAtivo', '#f-seguroPct', '#f-adesaoAtiva', '#f-adesaoPct', '#f-adesaoMeses', '#f-baseLance'].forEach((sel) => travar(sel, completo));
+    travar('#f-indice', completo && !!pl.indice);
+    travar('#f-indiceTaxa', completo && pl.indice === 'pre' && C.isNum(pl.indiceTaxa));
+    travar('#f-indiceNome', completo && pl.indice === 'outro' && !!pl.indiceNome);
+    travar('#f-redutorBase', completo && pl.redutorBase !== 'auto');
+    travar('#f-embutidoAtivo', completo && !pl.aceitaEmbutido);
+    travar('#f-fixoAtivo', completo && !pl.aceitaFixo);
+    travar('#f-fidelidadeAtivo', completo && !pl.fidelidade);
+    travar('#f-redutorOutro', completo && (pl.modalidades || []).some((m) => m.codigo === 'outro'));
+  }
+
+  /** Modalidades de parcela: as do plano cadastrado (integral, redutores e a exceção) ou todas. */
+  function preencherModalidades() {
+    const sel = $('#f-modalidade');
+    if (!sel || !estado) return;
+    const pl = planoPorId(estado.plano.planoId);
+    const lista = admsCrm && pl && pl.completo && pl.modalidades && pl.modalidades.length ? pl.modalidades : null;
+    const vistos = new Set();
+    const ops = lista
+      ? lista.filter((m) => !vistos.has(m.codigo) && vistos.add(m.codigo)).map((m) => [m.codigo, m.codigo === 'outro' ? 'Redutor de ' + C.fmtNum(m.pct, Number.isInteger(m.pct) ? 0 : 2) + '% (exceção do plano)' : C.MODALIDADES_PARCELA[m.codigo].nome])
+      : [['integral', 'Parcela integral'], ['r50', 'Redutor de 50%'], ['r25', 'Redutor de 25%'], ['outro', 'Outro percentual']];
+    sel.innerHTML = ops.map(([v, n]) => '<option value="' + esc(v) + '">' + esc(n) + '</option>').join('');
+    if (!ops.some(([v]) => v === estado.parcela.modalidade)) estado.parcela.modalidade = ops[0][0];
+    sel.value = estado.parcela.modalidade;
   }
 
   function preencherSelects() {
@@ -2096,6 +2213,15 @@ window.LOGO_VERO = {
     const atual = estado && estado.plano.administradora;
     if (atual && !adms.includes(atual)) adms.push(atual);
     $$('.sel-administradora').forEach((s) => { s.innerHTML = '<option value="">Selecione</option>' + adms.map((a) => '<option value="' + esc(a) + '">' + esc(a) + '</option>').join(''); });
+    const campoEst = $('#campo-estrategia');
+    if (campoEst) {
+      campoEst.hidden = !(estrategiasCrm && estrategiasCrm.length);
+      const se = $('#f-estrategia');
+      if (se && estrategiasCrm) {
+        se.innerHTML = '<option value="">Selecione a estratégia</option>' + estrategiasCrm.map((e) => '<option value="' + esc(e.valor) + '">' + esc(e.nome) + '</option>').join('');
+        se.value = estado && estrategiasCrm.some((e) => e.valor === estado.plano.estrategia) ? estado.plano.estrategia : '';
+      }
+    }
     preencherPlanos();
   }
 
@@ -2116,6 +2242,7 @@ window.LOGO_VERO = {
     const atual = estado ? estado.plano.planoId : '';
     sel.value = atual && (atual === PLANO_OUTROS ? !!outros : daAdm.some((x) => x.id === atual)) ? atual : '';
     notaPlano();
+    preencherModalidades();
     travarPlano();
   }
 
@@ -2126,11 +2253,23 @@ window.LOGO_VERO = {
     nota.hidden = !pl;
     if (!pl) return;
     const partes = [];
-    if (C.isNum(pl.creditoMinimo)) partes.push('Crédito mínimo ' + C.fmtBRL(pl.creditoMinimo));
-    if (C.isNum(pl.embutidoPct)) partes.push('Embutido ' + C.fmtNum(pl.embutidoPct, Number.isInteger(pl.embutidoPct) ? 0 : 2) + '%');
-    if (C.isNum(pl.fixoPct)) partes.push('Fixo ' + C.fmtNum(pl.fixoPct, Number.isInteger(pl.fixoPct) ? 0 : 2) + '%');
-    if (pl.indice) partes.push(C.INDICES[pl.indice].nome);
-    nota.textContent = 'Plano aplicado: ' + partes.join(' · ') + '.';
+    const pc = (v) => C.fmtNum(v, Number.isInteger(v) ? 0 : 2) + '%';
+    if (C.isNum(pl.creditoMinimo) || C.isNum(pl.creditoMaximo)) {
+      partes.push('Crédito ' + (C.isNum(pl.creditoMinimo) ? C.fmtBRL(pl.creditoMinimo) : 'livre') + (C.isNum(pl.creditoMaximo) ? ' a ' + C.fmtBRL(pl.creditoMaximo) : '') + (C.isNum(pl.incremento) ? ' (de ' + C.fmtBRL(pl.incremento) + ' em ' + C.fmtBRL(pl.incremento) + ')' : ''));
+    }
+    if (pl.prazos) partes.push('Prazos ' + pl.prazos);
+    if (pl.completo && pl.aceitaEmbutido === false) partes.push('Sem lance embutido');
+    else if (C.isNum(pl.embutidoPct)) partes.push('Embutido até ' + pc(pl.embutidoPct));
+    if (C.isNum(pl.fixoPct)) partes.push('Fixo ' + pc(pl.fixoPct));
+    if (pl.fidelidade) partes.push('Fidelidade ' + pc(pl.fidelidade.pct) + ' a partir do mês ' + pl.fidelidade.mes);
+    if (pl.completo && pl.baseLance === 'credito_taxas') partes.push('Lance sobre crédito + taxas');
+    if (pl.indice) partes.push(pl.indice === 'outro' && pl.indiceNome ? pl.indiceNome : pl.indice === 'pre' ? 'Pré-fixado' + (C.isNum(pl.indiceTaxa) ? ' ' + pc(pl.indiceTaxa) + ' a.a.' : '') : C.INDICES[pl.indice].nome);
+    if (pl.tipoPessoa === 'PF') partes.push('Só pessoa física');
+    if (pl.tipoPessoa === 'PJ') partes.push('Só pessoa jurídica');
+    if (pl.grupo) partes.push('Grupo ' + pl.grupo + (pl.situacaoGrupo === 'novo' ? ' (novo)' : pl.situacaoGrupo === 'andamento' ? ' (em andamento)' : ''));
+    if (pl.comite) partes.push('Passa por comitê');
+    if (C.isNum(pl.assembleia)) partes.push('Assembleia dia ' + pl.assembleia + (C.isNum(pl.limiteSubida) ? ', subida até o dia ' + pl.limiteSubida : ''));
+    nota.textContent = 'Plano aplicado: ' + partes.join(' · ') + '.' + (pl.completo ? ' Informe o crédito e a estratégia.' : '');
   }
 
   async function carregarPlanosCrm() {
@@ -2140,7 +2279,7 @@ window.LOGO_VERO = {
       const resp = await fetch(url, { headers: { Accept: 'application/json' } });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const dados = await resp.json();
-      definirPlanos(Array.isArray(dados) ? dados : dados && dados.planos, dados && dados.administradoras);
+      definirPlanos(Array.isArray(dados) ? dados : dados && dados.planos, dados && dados.administradoras, dados && dados.estrategias);
       return true;
     } catch (e) {
       avisar('Não foi possível buscar os planos no CRM; usando os planos do js/config.js.');
@@ -2149,9 +2288,10 @@ window.LOGO_VERO = {
   }
 
   function selecionarPlano(id) {
-    if (String(id) === PLANO_OUTROS && admsCrm) { estado.plano.planoId = PLANO_OUTROS; estado.plano.creditoMinimo = null; return true; }
+    if (String(id) === PLANO_OUTROS && admsCrm) { C.liberarPlano(estado); estado.plano.planoId = PLANO_OUTROS; return true; }
     const pl = planoPorId(id);
-    if (!pl) { estado.plano.planoId = ''; estado.plano.creditoMinimo = null; return false; }
+    if (!pl) { C.liberarPlano(estado); estado.plano.planoId = ''; return false; }
+    C.liberarPlano(estado);
     C.aplicarPlanoCadastrado(estado, pl);
     return true;
   }
@@ -2217,18 +2357,20 @@ window.LOGO_VERO = {
       if (el.dataset.k === 'plano.categoria') {
         // Valores fixos da categoria (crédito, prazo, taxas e índice); podem ser editados em seguida
         C.aplicarCategoria(estado.plano, estado.plano.categoria);
-        Object.assign(estado.plano, { planoId: '', creditoMinimo: null });
+        C.liberarPlano(estado);
+        estado.plano.planoId = '';
         escreverCampos();
         preencherPlanos();
       } else if (el.dataset.k === 'plano.administradora') {
         // Troca de administradora: o plano cadastrado anterior deixa de valer
         const pl = planoPorId(estado.plano.planoId);
-        if (pl && pl.administradora !== estado.plano.administradora) Object.assign(estado.plano, { planoId: '', creditoMinimo: null });
+        if (pl && pl.administradora !== estado.plano.administradora) { C.liberarPlano(estado); estado.plano.planoId = ''; }
         preencherPlanos();
+        escreverCampos();
       } else if (el.dataset.k === 'plano.planoId') {
         // Plano cadastrado: crédito mínimo, prazo, taxas, lances e índice preenchidos automaticamente
         if (estado.plano.planoId === PLANO_OUTROS && selecionarPlano(PLANO_OUTROS)) avisar('Plano "Outros": informe taxa de administração, fundo de reserva, prazo e demais condições.');
-        else if (selecionarPlano(estado.plano.planoId)) avisar('Plano aplicado: crédito, prazo, taxas, lances e índice atualizados.');
+        else if (selecionarPlano(estado.plano.planoId)) avisar('Plano aplicado: taxas, seguro, adesão, reajuste, modalidades, lances e faixa de crédito preenchidos. Informe o crédito e a estratégia.');
         escreverCampos();
         preencherPlanos();
       }
@@ -2521,6 +2663,7 @@ window.LOGO_VERO = {
   // Área de resultados
   // ---------------------------------------------------------------------------
 
+  const AVISO_PROPOSTA = 'Esta proposta é uma simulação e pode ter pequenos ajustes de valores na transmissão à administradora. Conforme a legislação vigente, é expressamente proibida qualquer garantia ou promessa de data para contemplação: o mês de contemplação é uma projeção. Na modalidade de lance fixo, o critério de desempate é a aproximação do número da cota sorteada pela Loteria Federal. A adesão está sujeita à disponibilidade de cotas no grupo no momento da contratação. O cliente pode cancelar a adesão em até 7 (sete) dias da data de adesão ou até a primeira assembleia. Valores de venda e CET são estimativas baseadas nas premissas informadas e no índice de reajuste estimado.';
   const AVISO = 'Esta simulação depende dos dados do grupo, do contrato, das regras da administradora e das premissas inseridas. Os valores são estimativas e não constituem valores contratuais. Não há garantia de contemplação, venda, lucro, valorização ou rentabilidade.';
 
   const OLHO = {
@@ -2747,7 +2890,7 @@ window.LOGO_VERO = {
 
   function pdfPagina(n, total, s, corpo) {
     return '<section class="pdf-pagina"><div class="pdf-corpo">' + corpo + '</div>' +
-      '<footer class="pdf-rodape"><span>' + esc(s.plano.lead) + '</span>' + (LOGO.escuro ? '<img class="pdf-logo-rodape" src="' + LOGO.escuro + '" alt="Vero Consórcios">' : '') + '<span>' + n + ' / ' + total + '</span></footer></section>';
+      '<footer class="pdf-rodape"><span>' + esc(s.plano.lead) + '</span>' + ((LOGO.claro || LOGO.escuro) ? '<img class="pdf-logo-rodape" src="' + (LOGO.claro || LOGO.escuro) + '" alt="Vero Consórcios">' : '') + '<span>' + n + ' / ' + total + '</span></footer></section>';
   }
 
   function pdfCartaoForma(n, mod, nome, sub) {
@@ -2769,7 +2912,10 @@ window.LOGO_VERO = {
   }
 
   function montarProposta(s, r) {
-    const data = new Date().toLocaleDateString('pt-BR');
+    const agora = new Date();
+    const data = agora.toLocaleDateString('pt-BR');
+    const hora = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const logoPdf = LOGO.claro || LOGO.escuro;
     const p = s.plano;
     const R = r.resumo;
     const t = C.taxaIndice(p);
@@ -2780,7 +2926,7 @@ window.LOGO_VERO = {
     // Página 1: dados da proposta, características e formas de contemplação
     const kpi = (rot, val, formato, cls, suf) => '<div class="pdf-kpi' + (cls ? ' ' + cls : '') + '"><span>' + rot + '</span><b>' + fmt(val, formato) + (suf && val && val.v != null ? '<small> ' + suf + '</small>' : '') + '</b></div>';
     const ident = [C.CATEGORIAS[p.categoria].nome, p.administradora].filter(Boolean).map(esc).join(' · ');
-    let p1 = '<header class="pdf-topo">' + (LOGO.escuro ? '<img class="pdf-logo" src="' + LOGO.escuro + '" alt="Vero Consórcios">' : '') + '<p class="eyebrow">Emitida em ' + data + '</p><h1>Proposta de <span class="acento">Consórcio</span></h1>' +
+    let p1 = '<header class="pdf-topo">' + (logoPdf ? '<img class="pdf-logo" src="' + logoPdf + '" alt="Vero Consórcios">' : '') + '<p class="eyebrow">Emitido em ' + data + ' às ' + hora + '</p><h1>Proposta de <span class="acento">Consórcio</span></h1>' +
       '<p class="pdf-cliente">' + esc(p.lead) + '</p><p class="pdf-ident">' + ident + '</p></header>';
     p1 += '<div class="pdf-kpis">' + kpi('Crédito', R.credito, 'brl', 'destaque') + kpi('Parcela inicial', R.parcelaInicial, 'brl', 'destaque') + kpi('Total de taxas', R.taxaAno, 'pct', '', 'a.a.') + kpi('Prazo', R.prazo, 'meses') + '</div>';
     const carac = [
@@ -2835,15 +2981,11 @@ window.LOGO_VERO = {
         '<div class="pdf-grade c' + fid.length + '">' + fid.map((x) => pdfCartaoForma(x.nucleo, 'fidelidade', x.nome,
         'A partir da ' + (C.isNum(x.parcela) ? x.parcela + 'ª' : '—') + ' parcela · ' + (C.isNum(x.pct) ? C.fmtNum(x.pct, Number.isInteger(x.pct) ? 0 : 2) + '%' : '—') + ' de embutido')).join('') + '</div></div>';
     }
-    const wa = numeroWhatsapp((window.CONFIG_SIMULADOR || {}).whatsappEspecialista);
-    const msg = encodeURIComponent('Olá! Recebi a proposta de consórcio' + (p.lead ? ' de ' + p.lead : '') + ' e gostaria de conversar.');
-    p3 += '<div class="pdf-cta"><div><h3>Vamos dar o próximo passo?</h3><p>Fale com o especialista para tirar dúvidas e seguir com a proposta.</p></div>' +
-      (wa ? '<a class="pdf-botao" href="https://wa.me/' + wa + '?text=' + msg + '">Falar no WhatsApp</a>' : '<span class="pdf-botao inativo">Falar no WhatsApp</span>') + '</div>';
-    p3 += '<div class="pdf-disclaimer"><b>Importante</b><p>' + esc(AVISO) + ' Mês de contemplação projetado, sem garantia de ocorrência. Valores de venda e CET são estimativas baseadas nas premissas informadas e no índice de reajuste estimado.</p>' +
-      '<p>O cancelamento em até 7 dias da data de pagamento e até a primeira assembleia (o que ocorrer primeiro) garante o reembolso integral. As simulações variam de acordo com as vagas dos grupos cotados. O indexador e os reajustes das parcelas podem variar de acordo com as projeções futuras; as projeções foram feitas com base nos valores atuais.</p></div>';
+    // Aviso "Importante" do modelo original da proposta (o link on-line traz os botões de dúvidas e de avançar)
+    p3 += '<div class="pdf-disclaimer"><b>Importante</b><p>' + esc(AVISO_PROPOSTA) + '</p></div>';
 
     const html = [p1, p2, p3].map((c, i) => pdfPagina(i + 1, total, s, c)).join('');
-    return { html, data, semWhatsapp: !wa };
+    return { html, data, semWhatsapp: false };
   }
 
   function imprimir(lead, data) {
@@ -2862,6 +3004,7 @@ window.LOGO_VERO = {
     const foneCliente = numeroWhatsapp(s.contato && s.contato.cliente);
     if (foneCliente.length < 12) { avisar('Informe o contato (WhatsApp) do cliente com DDD antes de gerar a proposta.'); $('#f-contato').focus(); return; }
     if (crmToken && admsCrm && (!s.plano.administradora || !s.plano.planoId)) { avisar('Selecione a administradora e o plano cadastrado (ou "Outros") antes de gerar a proposta.'); const sel = $(s.plano.administradora ? '#f-plano' : '#f-administradora'); if (sel) sel.focus(); return; }
+    if (crmToken && estrategiasCrm && estrategiasCrm.length && !s.plano.estrategia) { avisar('Selecione a estratégia da proposta antes de gerar.'); const se = $('#f-estrategia'); if (se) se.focus(); return; }
     const erros = r.validacoes.filter((v) => v.nivel === 'erro');
     const prop = montarProposta(s, r);
     $('#proposta').innerHTML = prop.html;
@@ -2897,6 +3040,11 @@ window.LOGO_VERO = {
     });
   }
 
+  /** Resumo da proposta (o mesmo conteúdo do PDF, só texto): a página on-line da proposta mostra igual ao PDF. */
+  function resumoProposta() {
+    try { return window.VeroResumoProposta ? window.VeroResumoProposta.extrair(document.querySelector('.previa') || document) : null; } catch (e) { return null; }
+  }
+
   /** Envia os valores do plano e o PDF à proposta aberta pelo CRM (só quando o simulador veio de "Gerar proposta"). */
   async function enviarPropostaCrm(blob, nome, s, r) {
     if (!crmToken || !window.fetch) return false;
@@ -2913,8 +3061,9 @@ window.LOGO_VERO = {
           credito: v(R.credito), prazo: v(R.prazo), parcela_inicial: v(R.parcelaInicial),
           taxa_adm_pct: C.isNum(Number(p.taxaAdm)) ? Number(p.taxaAdm) : null, fundo_reserva_pct: C.isNum(Number(p.fundoReserva)) ? Number(p.fundoReserva) : null,
           seguro: !!p.seguroAtivo, seguro_pct: p.seguroPct, adesao: !!p.adesaoAtiva, adesao_pct: p.adesaoPct, adesao_meses: p.adesaoMeses,
-          mes_contemplacao: p.mesContemplacao, abatimento: p.abatimento, modalidade: s.parcela && s.parcela.modalidade,
-          pdf_nome: nome, pdf_base64: b64
+          mes_contemplacao: p.mesContemplacao, abatimento: p.abatimento, modalidade: s.parcela && s.parcela.modalidade, redutor_pct: r.redutorPct,
+          estrategia: p.estrategia || null, indice: p.indice || null, indice_taxa: C.isNum(Number(p.indiceTaxa)) && p.indiceTaxa !== null && p.indiceTaxa !== '' ? Number(p.indiceTaxa) : null,
+          pdf_nome: nome, pdf_base64: b64, snapshot: resumoProposta()
         })
       });
       if (!resp.ok) {
@@ -2999,7 +3148,7 @@ window.LOGO_VERO = {
       const k = parseFloat(getComputedStyle(area).getPropertyValue('--k')) || 1;
       for (let i = 0; i < paginas.length; i++) {
         const pg = paginas[i];
-        const canvas = await window.html2canvas(pg, { scale: 2 / k, backgroundColor: '#0D1B2A', logging: false, useCORS: true });
+        const canvas = await window.html2canvas(pg, { scale: 2 / k, backgroundColor: '#FFFFFF', logging: false, useCORS: true });
         if (i) doc.addPage();
         doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
         // Mantém os links (botão do WhatsApp) clicáveis no PDF
@@ -3051,11 +3200,21 @@ window.LOGO_VERO = {
   }
 
   function marcarCampos(r) {
-    $$('.campo-erro, .campo-alerta').forEach((el) => el.classList.remove('campo-erro', 'campo-alerta'));
+    $$('.campo-erro, .campo-alerta').forEach((el) => { el.classList.remove('campo-erro', 'campo-alerta'); if (el.dataset.tituloErro) { el.title = ''; delete el.dataset.tituloErro; } });
     r.validacoes.forEach((v) => {
       if (!v.campo || v.nivel === 'info') return;
-      $$('[data-k="' + v.campo + '"]').forEach((el) => el.classList.add(v.nivel === 'erro' ? 'campo-erro' : 'campo-alerta'));
+      $$('[data-k="' + v.campo + '"]').forEach((el) => {
+        el.classList.add(v.nivel === 'erro' ? 'campo-erro' : 'campo-alerta');
+        if (!el.title) { el.title = v.msg; el.dataset.tituloErro = '1'; }
+      });
     });
+    // Crédito fora da faixa ou do incremento do plano: o motivo aparece embaixo do campo
+    const nc = $('#nota-credito');
+    if (nc) {
+      const m = r.validacoes.filter((v) => v.campo === 'plano.credito' && v.nivel === 'erro').map((v) => v.msg);
+      nc.hidden = !m.length;
+      nc.textContent = m.join(' ');
+    }
   }
 
   estado = salvo ? mesclar(C.estadoPadrao(), salvo) : exemplo();

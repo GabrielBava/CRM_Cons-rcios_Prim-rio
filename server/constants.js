@@ -92,43 +92,39 @@ const TASK_PRIORITIES = { normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
 
 /*
  * Régua de follow-up da proposta (dias corridos a partir do envio; sábado e domingo passam para segunda):
- * Dia 0, Dia 2, Dia 5, Dia 9, Dia 14 e Dia 21. Cada passo traz o roteiro da ligação e o modelo de mensagem do WhatsApp
- * ({nome}, {consultor}, {link}, {proposta} e {valor} são trocados pelos dados da proposta).
+ * Dia 0, Dia 2, Dia 5, Dia 7 e Dia 14 (o ciclo da proposta de consórcio fecha em 14 dias). Cada passo traz o roteiro da
+ * ligação e o modelo de mensagem do WhatsApp ({nome}, {consultor}, {link}, {proposta} e {valor} são trocados pelos dados
+ * da proposta).
  */
 const PROPOSAL_CADENCE = [
   {
-    step: 'D0', days: 0, title: 'Dia 0 · Envio e confirmação de recebimento',
-    script: 'Envie o link da proposta e confirme se o cliente conseguiu abrir. Pergunte a primeira impressão e se ficou alguma dúvida sobre valor, parcela ou prazo.',
-    whatsapp: 'Olá, {nome}! Tudo bem? Aqui é {consultor}, da Vero. Conforme conversamos, preparei a sua proposta ({proposta}). Você pode ver todos os detalhes neste link: {link}\nQualquer dúvida, é só me chamar por aqui.',
+    step: 'D0', days: 0, title: 'Dia 0 · Envio da proposta',
+    script: 'Envie o link da proposta e confirme se o cliente conseguiu abrir. Explique como ela foi montada (crédito, parcela, prazo e estratégia) e combine quando vocês voltam a conversar.',
+    whatsapp: 'Olá, {nome}! Tudo bem? Aqui é {consultor}, da Vero. Conforme conversamos, segue a sua proposta ({proposta}), montada a partir do que você me contou. Você vê todos os detalhes neste link: {link}\nNo fim da página você pode tirar dúvidas ou avançar. Qualquer coisa, é só me chamar por aqui.',
   },
   {
-    step: 'D2', days: 2, title: 'Dia 2 · Tirar dúvidas e reforçar o objetivo',
-    script: 'Retome o objetivo do cliente (o que ele quer conquistar) e mostre como a proposta chega lá. Esclareça dúvidas sobre parcela, prazo e contemplação.',
-    whatsapp: 'Oi, {nome}! Conseguiu dar uma olhada na proposta? Montei pensando no seu objetivo e posso te explicar qualquer ponto em uma ligação rápida. O link continua aqui: {link}',
+    step: 'D2', days: 2, title: 'Dia 2 · Dúvidas, objeções e nova reunião',
+    script: 'Pergunte se ficou alguma dúvida ou objeção (valor, parcela, prazo, contemplação, administradora). Se houver, trate a objeção e ofereça uma reunião rápida para revisar a proposta juntos.',
+    whatsapp: 'Oi, {nome}! Conseguiu ver a proposta com calma? Ficou alguma dúvida sobre a parcela, o prazo ou a contemplação? Se preferir, marcamos uma conversa rápida de 15 minutos para eu te mostrar os pontos principais. Qual o melhor horário para você? {link}',
   },
   {
-    step: 'D5', days: 5, title: 'Dia 5 · Reforço de valor',
-    script: 'Compare com a alternativa dele (financiamento, aluguel, aplicação). Use um caso real ou depoimento. Ajuste a proposta se necessário.',
-    whatsapp: '{nome}, separei uma comparação rápida: com a proposta que te enviei você chega ao seu objetivo pagando bem menos do que em um financiamento. Quer que eu te mostre os números em 10 minutos? {link}',
+    step: 'D5', days: 5, title: 'Dia 5 · Relacionamento e acompanhamento',
+    script: 'Contato leve, de relacionamento, sem pressão: retome o objetivo do cliente e use um gancho (cada assembleia que passa é uma chance a menos de contemplação; o bem e a parcela são reajustados).',
+    whatsapp: 'Oi, {nome}, tudo bem? Passando só para lembrar do seu objetivo: cada mês que passa é uma assembleia a menos para você ser contemplado. Sem pressa, quando quiser seguimos juntos. A proposta continua aqui: {link}',
   },
   {
-    step: 'D9', days: 9, title: 'Dia 9 · Contato de fechamento',
-    script: 'Pergunte se ele está pronto para seguir. Traga o próximo passo concreto (cadastro para adesão) e a data da próxima assembleia ou do início do plano.',
-    whatsapp: 'Oi, {nome}! Passando para saber se podemos dar o próximo passo com a sua proposta. Se estiver tudo certo, eu já te envio o cadastro para adesão. Ficou alguma dúvida? {link}',
+    step: 'D7', days: 7, title: 'Dia 7 · Ajuste e interesse',
+    script: 'Confirme se a proposta faz sentido e se o cliente tem interesse. Se algo não encaixou, ofereça um ajuste: outro crédito, prazo, parcela ou estratégia de lance (nova versão da proposta).',
+    whatsapp: '{nome}, queria entender se a proposta ficou do jeito que você precisa. Se algo não encaixou (valor do crédito, parcela ou prazo), eu ajusto para você. Ainda faz sentido seguir com o seu projeto?',
   },
   {
-    step: 'D14', days: 14, title: 'Dia 14 · Ajuste da proposta',
-    script: 'Entenda o que está travando a decisão (valor, momento, decisor). Ofereça um ajuste: outro crédito, prazo, parcela ou estratégia de lance.',
-    whatsapp: '{nome}, se algo na proposta não encaixou no seu momento, me conta? Consigo ajustar o valor, o prazo ou a parcela para ficar do seu jeito.',
-  },
-  {
-    step: 'D21', days: 21, title: 'Dia 21 · Última tentativa e decisão',
-    script: 'Mensagem de encerramento cordial: pergunte se o projeto continua de pé. Defina: fechar, nova proposta, nutrição futura ou perdido.',
-    whatsapp: 'Oi, {nome}! Vou encerrar o acompanhamento desta proposta por aqui. Se o seu projeto ainda estiver de pé, me avise que retomamos de onde paramos, ou preparo uma nova condição. Obrigado pela confiança!',
+    step: 'D14', days: 14, title: 'Dia 14 · Encerramento do ciclo da proposta',
+    script: 'Peça uma decisão clara. Com interesse, siga para o aceite e a pré-venda; sem interesse, encerre a proposta (recusada, com o motivo) ou combine retomar mais à frente.',
+    whatsapp: 'Oi, {nome}! Estou encerrando o ciclo da sua proposta ({proposta}). Para eu me organizar: você tem interesse em seguir agora? Se sim, te passo o próximo passo hoje mesmo; se não for o momento, encerro a proposta por aqui e fico à disposição quando quiser retomar. Obrigado pela confiança!',
   },
 ];
-/** Passos da régua antiga (D1, D3, D10) nas colunas da régua atual. */
-const PROPOSAL_CADENCE_LEGACY = { D1: 'D2', D3: 'D5', D10: 'D9' };
+/** Passos de réguas antigas nas colunas da régua atual (D1, D3 e D10; e D9 e D21, da régua de 21 dias). */
+const PROPOSAL_CADENCE_LEGACY = { D1: 'D2', D3: 'D5', D9: 'D7', D10: 'D7', D21: 'D14' };
 const MEETING_OUTCOMES = { realizada: 'Realizada', nao_compareceu: 'Não compareceu (no-show)', remarcada: 'Remarcada', cancelada: 'Cancelada' };
 const CONTACT_CHANNELS = { todos: 'Todos os canais', ligacao: 'Ligação', whatsapp: 'WhatsApp', email: 'E-mail', sms: 'SMS' };
 const DATA_REQUEST_TYPES = {

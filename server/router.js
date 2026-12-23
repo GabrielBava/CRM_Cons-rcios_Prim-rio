@@ -102,6 +102,14 @@ function createRouter(db) {
   add('GET', '/api/administradoras', ({ user }) => catalog.listAdministrators(db, user));
   add('POST', '/api/administradoras', ({ user, body }) => ({ id: catalog.saveAdministrator(db, user, body) }));
   add('POST', '/api/administradoras/:id/senha', ({ user, params }) => catalog.revealPortalPassword(db, user, params.id));
+  // Documentos da administradora (contrato, termo, e-mail de remuneração): só o administrador
+  add('GET', '/api/administradoras/:id/arquivos', ({ user, params }) => catalog.listAdministratorFiles(db, user, params.id));
+  add('POST', '/api/administradoras/:id/arquivos', ({ user, params, body }) => ({ id: catalog.uploadAdministratorFile(db, user, params.id, body) }), { bodyLimit: 12e6 });
+  add('GET', '/api/administradoras/arquivos/:fid', ({ user, params, res }) => {
+    const f = catalog.getAdministratorFile(db, user, params.fid);
+    return sendBinary(res, f.filename, f.mime, f.content);
+  });
+  add('POST', '/api/administradoras/arquivos/:fid/remover', ({ user, params }) => (catalog.removeAdministratorFile(db, user, params.fid), { ok: true }));
   add('GET', '/api/planos', ({ query }) => catalog.listPlans(db, query));
   // Simulador servido pelo CRM: administradoras e planos ativos (sessão do usuário logado)
   add('GET', '/api/simulador/planos', () => catalog.simulatorPlans(db));
@@ -286,6 +294,14 @@ function createRouter(db) {
   add('GET', '/api/cadastros/:id/anexos', ({ user, params }) => record.listAttachments(db, core.loadContact(db, user, params.id).id));
   add('GET', '/api/anexos/:id', ({ user, params, res }) => {
     const a = record.getAttachment(db, user, params.id);
+    // PDF da proposta baixado pela equipe: fica no histórico da proposta (controle de PDFs enviados por fora)
+    if (a.proposal_id && a.doc_type === 'proposta') {
+      try {
+        proposals.logPdf(db, user, a.proposal_id, { kind: 'download' });
+      } catch (e) {
+        console.error('Falha ao registrar o download do PDF da proposta:', e.message);
+      }
+    }
     return sendBinary(res, a.filename, a.mime, a.content);
   });
   add('PATCH', '/api/anexos/:id', ({ user, params, body }) => (record.reviewAttachment(db, user, params.id, body), { ok: true }));
@@ -301,6 +317,8 @@ function createRouter(db) {
   add('POST', '/api/contratos/:id/estrategia-lance', ({ user, params, body }) => (record.saveBidStrategy(db, user, params.id, body), { ok: true }));
   add('POST', '/api/cadastros/:id/simulacao-rapida', ({ user, params, body }) => sims.registerQuick(db, user, { ...body, contact_id: params.id }));
   add('POST', '/api/cadastros/:id/simulador-proposta', ({ user, params, body }) => record.proposalSimulatorLink(db, user, params.id, body));
+  // Simulador Vero (Ferramentas): a ponte do CRM manda o PDF gerado e o resumo da proposta, que entra em Propostas
+  add('POST', '/api/simulador/cliente/:id/proposta', ({ user, params, body }) => proposals.fromToolPdf(db, user, params.id, body), { bodyLimit: 12e6 });
   add('GET', '/api/publico/nps', ({ query }) => record.publicNpsForm(db, query.token), { public: true });
   add('POST', '/api/publico/nps', ({ body }) => record.publicNpsSubmit(db, body.token, body), { public: true });
 
@@ -467,9 +485,53 @@ function createRouter(db) {
   add('GET', '/api/propostas/:id/link', ({ user, params }) => proposals.linkDetails(db, user, params.id));
   add('POST', '/api/propostas/:id/link', ({ user, params, body }) => proposals.ensureLink(db, user, params.id, { renew: body.renew === true }));
   add('GET', '/api/propostas/:id/whatsapp', ({ user, params }) => proposals.whatsappTemplates(db, user, params.id));
-  add('GET', '/api/publico/proposta', ({ query }) => proposals.publicOpen(db, query.token, { team: query.equipe === '1', device: query.device }), { public: true });
-  add('POST', '/api/publico/proposta/evento', ({ body }) => proposals.publicEvent(db, body.token, body), { public: true });
-  add('POST', '/api/publico/proposta/avancar', ({ body }) => proposals.publicAdvance(db, body.token, body), { public: true });
+  // PDF da proposta: "Gerar PDF" no CRM fica no histórico (quem gerou e quando)
+  add('POST', '/api/propostas/:id/pdf', ({ user, params, body }) => proposals.logPdf(db, user, params.id, body));
+  // Página da proposta para hospedar no site da Vero (ex.: veroconsorciosbr.com.br/proposta): arquivo único, já configurado
+  add('GET', '/api/propostas-pagina/arquivo', ({ user, req, res }) => {
+    const f = require('./services/proposalpage').siteFile(db, user, { origin: reqOrigin(req) });
+    return sendBinary(res, f.filename, 'text/html; charset=utf-8', f.html);
+  });
+  /*
+   * Página da proposta para o cliente (sem login, pelo token do link). Pode estar no próprio CRM (/proposta/<token>) ou no
+   * site da Vero (endereço público configurado): o domínio do site é liberado para chamar estas rotas (CORS). As
+   * chamadas são simples (sem cabeçalhos próprios), por isso não passam pela verificação de sessão do CRM.
+   */
+  const proposalCors = (req, res) => {
+    const origin = req.headers.origin;
+    if (!origin) return;
+    const allowed = new Set();
+    const allow = (u) => {
+      try {
+        const x = new URL(u);
+        allowed.add(x.origin);
+        const twin = x.hostname.startsWith('www.') ? x.hostname.slice(4) : `www.${x.hostname}`;
+        allowed.add(`${x.protocol}//${twin}${x.port ? `:${x.port}` : ''}`);
+      } catch {
+        /* endereço inválido na configuração */
+      }
+    };
+    allow(require('./db').getSetting(db, 'proposal_public_url'));
+    const lpOrigins = process.env.LP_ALLOWED_ORIGINS ? process.env.LP_ALLOWED_ORIGINS.split(',').map((x) => x.trim()) : require('./db').getSetting(db, 'lp_allowed_origins') || [];
+    for (const o of lpOrigins) if (o && o !== '*') allow(o);
+    if (!allowed.has(origin)) return;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  };
+  for (const pth of ['/api/publico/proposta', '/api/publico/proposta/evento', '/api/publico/proposta/avancar', '/api/publico/proposta/duvida']) {
+    add('OPTIONS', pth, ({ req, res }) => {
+      proposalCors(req, res);
+      res.writeHead(204);
+      res.end();
+    }, { public: true, integration: true });
+  }
+  add('GET', '/api/publico/proposta', ({ req, res, query }) => (proposalCors(req, res), proposals.publicOpen(db, query.token, { team: query.equipe === '1', device: query.device, origin: reqOrigin(req) })), { public: true, integration: true });
+  add('POST', '/api/publico/proposta/evento', ({ req, res, body }) => (proposalCors(req, res), proposals.publicEvent(db, body.token, body)), { public: true, integration: true, bodyLimit: 20e3 });
+  add('POST', '/api/publico/proposta/avancar', ({ req, res, body }) => (proposalCors(req, res), proposals.publicAdvance(db, body.token, body, { origin: reqOrigin(req) })), { public: true, integration: true, bodyLimit: 20e3 });
+  add('POST', '/api/publico/proposta/duvida', ({ req, res, body }) => (proposalCors(req, res), proposals.publicQuestion(db, body.token, body)), { public: true, integration: true, bodyLimit: 20e3 });
   add('POST', '/api/propostas/:id/nova-versao', ({ user, params, body }) => proposals.newVersion(db, user, params.id, body));
   add('GET', '/api/clientes', ({ user, query }) => (perms.requireModule(user, 'clientes'), clients.listClients(db, user, query)));
   add('GET', '/api/contratos', ({ user, query }) => clients.listContracts(db, user, query));

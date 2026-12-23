@@ -376,20 +376,22 @@ A venda pode ser cancelada antes do pagamento, com motivo.
 
 - ID (`ADM-`), nome, CNPJ e site;
 - contatos: direto, comercial e gerente de conta;
-- portal: endereço e usuário de acesso. **Senhas não são guardadas**;
+- portal: endereço, usuário e senha (cifrada; só o administrador vê, e cada consulta fica na auditoria);
+- assembleia: dia padrão do mês e limite de subida (vencimento do boleto/adesão);
 - repasse: dia, forma, regras e tabela opcional;
-- tabela de comissão do especialista e política de estorno.
+- tabela de comissão do especialista e política de estorno;
+- documentos: contrato, termos, e-mails de mudança de remuneração (ver seção 25).
 
-Os demais perfis veem só o nome, para escolher o plano.
+Os demais perfis veem só o nome e as datas de assembleia, para escolher o plano.
 
-**Planos.** Por administradora:
+**Planos.** Cadastro em blocos (ver seção 25):
 
-- taxa de administração, fundo de reserva, seguro;
-- prazo e prazos alternativos;
-- lance embutido (base %), lance fixo (%), adesão (% e meses de diluição);
-- índice de reajuste: pré-fixado 5% ou 6%, IPCA, INCC, INPC ou outro;
-- **faixa de crédito com incremento**. Exemplo: HS de R$ 100 mil a R$ 180 mil de 10 em 10 mil, de 5 em 5 mil, ou valor livre. A faixa é validada na proposta e no termo de adesão;
-- tabela de comissão própria (opcional).
+- Administradora: administradora, nome, código, grupo, tipo de pessoa, ativo, comitê, grupo novo ou em andamento, assembleia e limite de subida;
+- Características: segmento, taxa de administração, fundo de reserva, prazo e prazos alternativos, seguro prestamista, adesão (% e diluição), índice de reajuste (modelo da lista + % ao ano);
+- Modalidade de parcelas: integral e redutores da lista, redutor de exceção e base do redutor;
+- Lances: embutido, fixo, fidelidade (% e mês) e base do lance;
+- Crédito: **faixa de crédito com incremento**. Exemplo: HS de R$ 100 mil a R$ 180 mil de 10 em 10 mil, de 5 em 5 mil, ou valor livre. A faixa é validada na proposta, no termo de adesão e no simulador;
+- Observações e tabela de comissão própria (opcional).
 
 ## 14. Menu do usuário, notificações, CRM, clientes e pós-venda
 
@@ -717,10 +719,16 @@ O **Ganho** antes da hora pede, no mesmo pop-up, o canal do contato (quando aind
 **Recomendações (aba do painel do lead).** Ordem das abas: IA Vero, Detalhes, Atividades, Tarefas, Qualificação, Diagnóstico, Agendas, Produtos, Propostas, Notas, Arquivos, **Recomendações**, Histórico. A aba mostra 5 linhas (pode adicionar até 30) com nome, telefone, WhatsApp, e-mail e quem recomendou, salvando sozinha. As indicações registradas no **diagnóstico financeiro** entram automaticamente, com "quem recomendou" = o cliente (as apagadas não voltam). O **+** abre o cadastro de novo lead com o quadro "Indicado por" e o comentário da indicação; ao salvar, o lead entra no pipeline do usuário, a tela vai para o **kanban** (o cartão traz a etiqueta **Indicação**), o responsável recebe o aviso e a linha da recomendação fica **verde** com o código do lead.
 
 **Propostas.** Todas as propostas em um lugar: consórcio (simulador ou registro), **carta contemplada** (crédito, entrada/ágio, parcelas restantes e administradora), **planejamento financeiro** (gerada sozinha quando o diagnóstico é concluído e precificado — valor à vista no Pix/boleto e no cartão), seguros e investimentos.
-- **Régua de follow-up:** Dia 0, 2, 5, 9, 14 e 21 (dias corridos; sábado e domingo passam para segunda). O Dia 0 é no próprio dia (17h30) se enviada até as 16h. Cada passo tem roteiro e modelo de mensagem do WhatsApp.
-- **Kanban** por próximo passo da régua: Gerada, Dia 0, Dia 2, Dia 5, Dia 9, Dia 14, Dia 21, Aceitas e Recusadas. **Lista** com ID da proposta, cliente, área/categoria, valor, status, usuário, data e hora de geração, régua (dias feitos, próximo e atrasados), status do link, tempo na proposta, quantidade de acessos e opções.
-- **Link da proposta (rastreável):** versão on-line da proposta (`#/proposta/<código>`) para o cliente abrir no celular, sem login: condições, como funciona, consultor com WhatsApp e o botão **Quero avançar**. O CRM registra cada abertura (data e hora), o tempo com a página visível, até onde rolou e as seções vistas. Status: **Aguardando** (enviado, não aberto), **Lido** (data e hora da primeira abertura) e **Avançar** (o cliente clicou: aviso ao responsável, retorno positivo e tarefa de contato imediato). A visualização da equipe ("Ver como o cliente") não conta como acesso. O link pode ser trocado (o anterior deixa de abrir). A página mostra só o primeiro nome do cliente e as condições (sem CPF, contato ou endereço) e não é indexada.
-- **Opções:** Link da proposta (copiar, ver como o cliente, acessos), **Gerar PDF** (o PDF do simulador ou a versão on-line pronta para imprimir/salvar em PDF) e **Modelo de mensagem (WhatsApp)** do passo da régua, com o link, abrindo o WhatsApp Web — e, na primeira mensagem, marcando a proposta como enviada (inicia a régua).
+- **Régua de follow-up (ciclo de 14 dias):** Dia 0 (envio), Dia 2 (dúvidas, objeções e nova reunião), Dia 5 (relacionamento), Dia 7 (ajuste e interesse) e Dia 14 (encerramento do ciclo, prioridade alta) — dias corridos; sábado e domingo passam para segunda. O Dia 0 é no próprio dia (17h30) se enviada até as 16h. Cada passo tem roteiro e modelo de mensagem do WhatsApp. Tarefas de réguas antigas (Dia 9 e Dia 21) aparecem nas colunas Dia 7 e Dia 14.
+- **Kanban** por próximo passo da régua: Gerada, Dia 0, Dia 2, Dia 5, Dia 7, Dia 14, Aceitas e Recusadas. **Lista** com ID da proposta, cliente, área/categoria, valor, status, usuário, data e hora de geração, régua (dias feitos, próximo e atrasados), status do link, tempo na proposta, quantidade de acessos e opções.
+- **Link da proposta (rastreável):** página on-line no **mesmo modelo do PDF** (tom branco: cabeçalho com data e hora de emissão, indicadores, características do plano, formas de contemplação, panorama de alavancagem e simulação de aquisição, vindos do resumo que o simulador envia com o PDF; sem o resumo, as condições cadastradas), seguida de **Como funciona a contratação** (1 Pré-venda, 2 Adesão, 3 Contratação, 4 Suporte), do aviso **Importante** e do bloco de ações do cliente: campo de texto, **Tirar dúvidas** (amarelo) e **Avançar** (verde). Endereço: `/proposta/<código>` no CRM ou, configurado, no site da Vero (`https://veroconsorciosbr.com.br/proposta/<código>`, sem "crm."). O CRM registra cada abertura (data e hora), o tempo com a página visível, até onde rolou e as seções vistas. Status: **Aguardando**, **Lido** e **Avançar**. A visualização da equipe ("Ver como o cliente") não conta como acesso. O link pode ser trocado (o anterior deixa de abrir). A página mostra só o primeiro nome do cliente (sem CPF, contato ou endereço) e não é indexada.
+- **Tirar dúvidas:** a dúvida vai para o histórico do lead, vira tarefa de retorno (prioridade alta, 30 minutos) e chega como notificação no CRM e no WhatsApp do especialista (Avisos por WhatsApp). Até 5 dúvidas por hora por proposta. Na tela: indicador **Com dúvida**, filtro e etiqueta no cartão; o diálogo do link lista as dúvidas.
+- **Avançar = aceite:** a proposta passa a **aceita** (canal "Link da proposta (botão Avançar)"), a régua encerra, a pré-venda abre com o link da ficha cadastral e o cliente é levado direto para ela (ele mesmo preenche os dados do termo de adesão). O especialista recebe aviso no CRM e no WhatsApp (proposta, cliente, valor e categoria). Se o aceite automático não fechar (ex.: cadastro sem celular), fica a tarefa "Cliente quer avançar".
+- **Proteção do link do cliente:** impressão (a página impressa sai só com o aviso), Ctrl+P, Ctrl+S, Ctrl+U, botão direito, copiar e arrastar ficam bloqueados; o texto da dúvida continua editável. O menu do próprio navegador não tem como ser bloqueado por completo; o link segue sendo o único lugar com a proposta atualizada.
+- **Opções:** Link da proposta (copiar, ver como o cliente, acessos, dúvidas e PDFs), **Gerar PDF** (o PDF do simulador ou a versão on-line pronta para imprimir/salvar em PDF) e **Modelo de mensagem (WhatsApp)** do passo da régua, com o link, abrindo o WhatsApp Web — e, na primeira mensagem, marcando a proposta como enviada (inicia a régua).
+- **PDF no histórico:** cada PDF gerado (simulador de propostas, Simulador Vero de Ferramentas, versão para imprimir) ou baixado (anexo da proposta) entra no histórico do lead e da proposta, com quem, quando e por onde — controle de PDFs enviados por fora.
+- **Simulador Vero (Ferramentas):** ao gerar o PDF no simulador aberto para um cliente, a ponte do CRM manda o PDF e o resumo da proposta; a proposta entra em Propostas (rascunho do negócio aberto; gerar de novo antes do envio atualiza a mesma), com crédito, parcela, prazo, taxas, administradora e categoria lidos do resumo e o PDF anexado. O simulador mostra "Abrir em Propostas no CRM".
+- **PDF do simulador de propostas** no tom branco do modelo original da proposta, com "Emitido em <data> às <hora>" e o aviso "Importante".
 
 **BI do time** (Gestão do time › BI do time; só líder e administrador). Filtros: período (dia, semana, quinzena, mês vigente ou data específica/intervalo), time, colaborador da squad e área. Indicadores com a comparação contra o período anterior de mesmo tamanho: pipeline geral (qtd) e valor em pipeline, leads recebidos e movimentados, taxa de agendamento, no-show, realização de R1 e R2, TMR, TMA e TME (hh:mm:ss), ligações realizadas, tarefas criadas, concluídas e em atraso, win rate, ciclo médio de vendas, receita gerada e ticket médio; **funil de conversão por etapa** (dos negócios criados no período: quantos chegaram a cada etapa, % da etapa anterior, % do topo e tempo médio), **motivos de perda (MP)**, ranking por colaborador e **Insights da Vero IA** (Regenerar e Copiar). As definições ficam em "Como cada indicador é calculado", na própria tela.
 
@@ -769,3 +777,34 @@ A duração média das ligações (o antigo "TMA de atendimento") continua no BI
 **LPs futuras** (seguros, investimentos e temas específicos) usam o mesmo envio, com a área e as respostas livres; o CRM registra todas as respostas, mesmo as que não conhece.
 
 **Rastreio (UTM).** Um script único (`vero-rastreio.js`), embutido nas LPs, guarda por 90 dias o primeiro e o último toque (UTMs, gclid/fbclid e outros identificadores de clique, página e site de origem) e identifica o canal quando não há UTM. Assim, quem clica num anúncio e volta dias depois direto pela LP continua atribuído ao anúncio. **Ferramentas › LPs e rastreio** (líder e administrador): LPs cadastradas (o administrador inclui as novas), gerador de links no **padrão de UTM da Vero** (`utm_campaign = área_tema_aaaa-mm`, fontes e mídias padronizadas), desempenho por LP, formulário, área, fonte, mídia, campanha ou criativo (entradas, cadastros, com R1, ganhos e conversão) e o botão **Baixar** a LP já configurada com o endereço do CRM.
+
+## 25. Tela Consórcios: planos em blocos, filtros, listas de seleção, administradora e simulador
+
+**Cadastro do plano em blocos.** O formulário e a ficha do plano (botão **Ver**, para todo o time) seguem os blocos:
+
+| Bloco | Campos |
+|---|---|
+| Administradora | Administradora, nome, código, grupo, tipo de pessoa (PF, PJ ou ambas), ativo, comitê (sim/não), grupo novo (em formação) ou em andamento, dia da assembleia e limite de subida (em branco = padrão da administradora) |
+| Características | Segmento, taxa administrativa, fundo de reserva, prazo, outros prazos, seguro prestamista (% a.m.; em branco = sem seguro), adesão (%) e diluição (meses), índice de reajuste e % ao ano |
+| Modalidade de parcelas | Modalidades aceitas (Integral, Redutor 50%, Redutor 25% e as que forem cadastradas na lista), redutor de exceção (ex.: 30%) e se o redutor incide só no crédito ou no crédito + taxas |
+| Lances | Lance embutido (% máximo), lance fixo (%), lance fidelidade (% de embutido e a partir de qual mês) e base do lance (crédito ou crédito + taxas) |
+| Crédito | Crédito mínimo, máximo e incremento |
+| Observações | Campo livre; comissão específica do plano (opcional, recolhida) |
+
+Regras: tipo de pessoa padrão "ambas"; um plano só PF (ou só PJ) não aceita proposta para cliente do outro tipo. Lance fidelidade exige o % e o mês (dentro do prazo). Reajuste **pré-fixado** exige o % ao ano; nos demais índices o % é a estimativa usada na projeção.
+
+**Reajuste (modelo e %).** A lista **Índices de reajuste** traz os modelos (INCC, IPCA, IGP-M, INPC, Pré-fixado, variação do preço do bem, outro) e aceita exceções da administradora. Planos antigos com "pré-fixado 5%" ou "6%" passaram a "Pré-fixado" com 5% ou 6% ao ano.
+
+**Lista de planos.** Colunas: Código, Plano (com selos de comitê e de tipo de pessoa), Situação, Segmento, Novo (sim/não), TA (%), FR (%), Prazo, Reajuste, Adesão (sim/não), R$ mínimo e R$ máximo. Filtros: busca (plano, código, grupo ou administradora), administradora, segmento, novo ou em andamento, situação, comitê e faixa de crédito (de/até: planos cuja faixa cruza o intervalo). Ordenação por código, plano, administradora, crédito mínimo e máximo, taxa, fundo de reserva, prazo, novo/andamento, situação ou comitê, crescente ou decrescente.
+
+**Listas de seleção** (abaixo da lista de planos; o administrador acrescenta outras quando precisar). As opções antigas ficam inativas e continuam valendo nos registros já feitos:
+
+- Segmentos de crédito: Imóvel, Veículo, Serviços;
+- Estratégias: Aquisição, Alavancagem patrimonial, Alavancagem financeira, Investimento;
+- Modalidades de parcela: Integral, Redutor 50%, Redutor 25% (o % no nome, como "Redutor 30%", ensina o redutor ao simulador; "Integral" não pode ser desativada);
+- Tipos de contemplação: Sorteio, Lance embutido, Lance fixo, Lance livre, Lance fidelidade, Lance retido/troca.
+
+**Administradora.** Dia padrão da assembleia e limite de subida (ex.: assembleia dia 21, subida até o dia 15), base da futura régua de ações; cada plano pode ter os seus. A ficha do plano mostra as próximas datas. Botão **Documentos**: anexa contrato, termos, e-mails (.eml/.msg) e comunicados de remuneração (até 8 MB cada), com tipo, título e observação; baixar e remover ficam na auditoria; só o administrador acessa.
+
+**Simulador com todos os dados do plano.** No simulador do CRM (Gerar proposta e menu Simulador), o especialista escolhe a administradora e o plano; o simulador preenche e trava taxa de administração, fundo de reserva, seguro, adesão, índice (pré-fixado com a taxa do plano), base do lance e base do redutor, mostra só as modalidades do plano (com o redutor de exceção), liga ou desliga o lance embutido, o fixo e a fidelidade conforme o plano e confere a faixa e o incremento do crédito (o motivo aparece embaixo do campo). O especialista informa o **crédito** e a **estratégia** (lista do CRM, obrigatória para gerar a proposta). A proposta volta ao CRM com o plano, a modalidade da lista (Redutor 50%/25% ou parcela reduzida com o %), a estratégia e o reajuste. O plano **Outros** libera todos os campos. O Simulador Vero v1 (Ferramentas) é um arquivo protegido por senha e não recebe os planos.
+

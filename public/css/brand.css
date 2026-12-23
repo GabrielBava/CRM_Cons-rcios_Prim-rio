@@ -1645,6 +1645,7 @@ html.nav-collapsed { --sidebar-w: 74px; }
 .view-toggle button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .view-toggle button.active { background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-sm); }
 .kpi.ok-kpi .kpi-value { color: var(--success); }
+.kpi.warn-kpi .kpi-value { color: var(--warning); }
 .prop-kanban .column[data-key="gerada"] header { border-bottom-style: dashed; }
 .prop-card { display: grid; gap: 6px; }
 .prop-card.wants { box-shadow: inset 3px 0 0 var(--success), var(--shadow-sm); }
@@ -1652,6 +1653,10 @@ html.nav-collapsed { --sidebar-w: 74px; }
 .prop-card-value { font-weight: 700; }
 .prop-card-value small { font-weight: 400; color: var(--text-muted); }
 .prop-card-link { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.prop-question { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 2px; }
+.prop-questions { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.prop-questions li { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--pill-bg); }
+.prop-questions p { margin: 2px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
 .prop-card-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-top: 2px; }
 .prop-opts { display: inline-flex; gap: 4px; }
 .prop-opts .icon-btn { width: 32px; height: 32px; border-radius: 9px; }
@@ -1676,54 +1681,10 @@ html.nav-collapsed { --sidebar-w: 74px; }
 .sub-h { margin: 14px 0 8px; font-size: var(--fs-md, 1rem); }
 .area-pick .area-card small { display: block; }
 
-/* Página da proposta para o cliente (link rastreável) */
-.proposal-page { max-width: 760px; gap: 14px; }
-.proposal-page .pp-head h1 { font-size: clamp(1.35rem, 2.4vw, 1.9rem); line-height: 1.25; margin: 4px 0 6px; text-wrap: balance; }
-.pp-kicker { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); letter-spacing: 0.02em; }
-.pp-team { display: flex; gap: 8px; align-items: center; }
-.pp-hero { text-align: center; padding: 22px 18px; background: linear-gradient(160deg, color-mix(in srgb, var(--primary) 22%, var(--bg-card)), var(--bg-card)); }
-.pp-hero span { display: block; color: var(--text-muted); font-size: var(--fs-sm); }
-.pp-hero strong { display: block; font-size: clamp(2rem, 6vw, 2.8rem); line-height: 1.15; margin: 4px 0; letter-spacing: -0.01em; }
-.pp-hero small { color: var(--text-muted); }
-.pp-sec h2 { font-size: 1.05rem; margin: 0 0 12px; }
-.pp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 10px; }
-.pp-item { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--pill-bg); border: 1px solid var(--border-soft); }
-.pp-item span { color: var(--text-muted); font-size: var(--fs-xs); }
-.pp-item strong { font-size: 1.02rem; }
-.pp-item small { color: var(--text-muted); font-size: var(--fs-xs); }
-.pp-desc { margin: 12px 0 0; line-height: 1.55; }
-.pp-price { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 10px; }
-.pp-price-card { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border); background: var(--pill-bg); }
-.pp-price-card.on { border-color: var(--primary-bright); box-shadow: 0 0 0 1px var(--primary-bright) inset; }
-.pp-price-card span { color: var(--text-muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }
-.pp-price-card strong { font-size: 1.6rem; }
-.pp-price-card small { color: var(--success); }
-.pp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.pp-list li { display: flex; gap: 8px; align-items: flex-start; line-height: 1.45; }
-.pp-list .ico { color: var(--success); flex: none; margin-top: 2px; }
-.pp-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.pp-steps li { display: flex; gap: 12px; align-items: flex-start; }
-.pp-steps p { margin: 2px 0 0; color: var(--text-muted); line-height: 1.45; }
-.pp-n { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--primary) 25%, transparent); color: var(--primary-bright); font-weight: 700; font-size: var(--fs-sm); }
-.pp-cta { border-color: var(--primary-bright); }
-.pp-cta.ok { border-color: var(--success); }
-.pp-cta.ok h2 { color: var(--success); }
-.pp-cta form { display: grid; gap: 10px; margin-top: 8px; }
-.pp-cta .btn.big { min-height: 48px; font-size: 1.02rem; justify-content: center; }
-.pp-consultant { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-.pp-consultant > div { display: grid; }
-.pp-consultant .btn.wa { background: #1F9D6B; border-color: #1F9D6B; color: #fff; }
-.pp-foot { padding: 4px 4px 24px; line-height: 1.5; }
-@media print {
-  .proposal-page .pp-cta, .proposal-page .pp-team, .pp-consultant .btn, #pv-back { display: none !important; }
-  .proposal-page { max-width: none; padding: 0; }
-  .proposal-page .card { break-inside: avoid; box-shadow: none; }
-}
 .prop-table { min-width: 1180px; }
 .prop-table .nowrap, .prop-table .prop-opts { white-space: nowrap; }
 .prop-table th { white-space: nowrap; }
 @media (max-width: 760px) { .prop-table { min-width: 0; } .prop-table td[data-label="Opções"]::before { margin-bottom: 4px; } }
-.pp-desc.first { margin-top: 0; }
 .prop-feed-link { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 6px; } .prop-feed-link .prop-opts { margin-left: auto; }
 
 /* ==========================================================
@@ -2301,3 +2262,23 @@ html.nav-collapsed { --sidebar-w: 74px; }
   .wq-acts { justify-content: flex-start; max-width: none; }
   .wq-board { max-height: none; }
 }
+
+/* ---------- Planos: cadastro e ficha em blocos (Administradora, Características, Parcelas, Lances, Crédito, Observações) ---------- */
+.plan-blocks { display: grid; gap: 12px; }
+.plan-blocks.view { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.plan-block { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: color-mix(in srgb, var(--surface) 70%, transparent); min-width: 0; }
+.plan-block > h4, .plan-block > summary h4 { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--primary-bright); font-size: var(--fs-sm); }
+.plan-block > h4::before, .plan-block > summary h4::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--primary-bright); flex: none; }
+.plan-block > summary { cursor: pointer; list-style: none; }
+.plan-block > summary::-webkit-details-marker { display: none; }
+.plan-block:not([open]) > summary h4 { margin: 0; }
+.plan-block .kv { margin: 0; }
+.plan-block .check-row { display: flex; flex-wrap: wrap; gap: 6px 4px; margin-bottom: 10px; }
+.plan-block .check-row .check.inline { margin-left: 0; margin-right: 14px; font-size: var(--fs-sm); }
+.plan-block .field.flags { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+.plan-filters label { min-width: 120px; }
+.section-title { margin: 18px 0 8px; }
+.opt-inactive { margin-top: 6px; }
+.opt-inactive > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--text-muted); }
+.plan-code { white-space: nowrap; }
+.row-btns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }

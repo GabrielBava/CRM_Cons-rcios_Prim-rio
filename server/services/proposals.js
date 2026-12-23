@@ -2,7 +2,7 @@
 const { PROPOSAL_STATUS, PROPOSAL_CADENCE, PROPOSAL_CADENCE_LEGACY } = require('../constants');
 const { loadContact, childScope, audit, diff, paging, optionLabel } = require('../core');
 const { badRequest, notFound, HttpError, clean, toNumber, toDateOnly, nowIso, randomToken, sha256 } = require('../util');
-const { tx, nextCode } = require('../db');
+const { tx, nextCode, getSetting } = require('../db');
 const { insertActivity } = require('./activities');
 const { assertOption, loadOpp } = require('./opportunities');
 
@@ -24,7 +24,7 @@ const FREE_FIELDS = ['link_url', 'notes', 'description'];
 const FINAL = ['aprovada', 'recusada', 'expirada', 'substituida'];
 const ACTIVE = ['rascunho', 'apresentada', 'em_analise'];
 
-/* ------------------------- Régua de follow-up (Dia 0 a Dia 21) ------------------------- */
+/* ------------------------- Régua de follow-up (Dia 0 a Dia 14) ------------------------- */
 
 // Horários no fuso de Brasília (UTC−3, sem horário de verão)
 const SP_OFFSET = 3 * 3600000;
@@ -44,7 +44,8 @@ const stepCol = (step) => PROPOSAL_CADENCE_LEGACY[step] || step;
 
 /**
  * Cria as tarefas da régua a partir do envio: Dia 0 no próprio dia (17h30; enviada depois das 16h ou no fim de semana,
- * no próximo dia útil às 10h) e depois Dia 2, 5, 9, 14 e 21 às 10h (dias corridos; fim de semana passa para segunda).
+ * no próximo dia útil às 10h) e depois Dia 2, 5, 7 e 14 às 10h (dias corridos; fim de semana passa para segunda).
+ * O Dia 14 encerra o ciclo da proposta (prioridade alta).
  */
 function startCadence(db, user, p, sentAt) {
   const local = toSp(sentAt);
@@ -56,7 +57,7 @@ function startCadence(db, user, p, sentAt) {
     else due = spCalDate(sentAt, c.days, 10, 0);
     db.prepare(`INSERT INTO tasks (contact_id, opportunity_id, type, title, notes, due_at, assigned_to, priority, proposal_id, cadence_step, created_by, created_at, updated_at)
       VALUES (?, ?, 'follow_up_proposta', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(p.contact_id, p.opportunity_id, `${c.title} (${p.code})`, c.script, due, p.owner_id ?? opp?.owner_id ?? user.id, c.step === 'D21' ? 'alta' : 'normal', p.id, c.step, user.id, now, now);
+      .run(p.contact_id, p.opportunity_id, `${c.title} (${p.code})`, c.script, due, p.owner_id ?? opp?.owner_id ?? user.id, c.step === PROPOSAL_CADENCE[PROPOSAL_CADENCE.length - 1].step ? 'alta' : 'normal', p.id, c.step, user.id, now, now);
   }
   const first = db.prepare("SELECT title, due_at FROM tasks WHERE proposal_id = ? AND status = 'pendente' ORDER BY due_at LIMIT 1").get(p.id);
   if (first) db.prepare('UPDATE opportunities SET next_action = ?, next_action_at = ? WHERE id = ?').run(first.title, first.due_at, p.opportunity_id);
@@ -176,6 +177,10 @@ function normalize(db, data, contactId) {
   if (data.payment_modality !== undefined) {
     o.payment_modality = clean(data.payment_modality);
     assertOption(db, 'modalidade_pagamento', o.payment_modality, 'modalidade de pagamento');
+    // Integral zera o redutor; "Redutor 50%/25%" (ou outro % cadastrado na lista) preenche o % quando não vier informado
+    const modPct = o.payment_modality ? require('./catalog').modalityPct(db.prepare("SELECT value, label, flags FROM options WHERE list = 'modalidade_pagamento' AND value = ?").get(o.payment_modality)) : null;
+    if (modPct === 0) o.reducer_pct = null;
+    else if (modPct != null && (data.reducer_pct === undefined || data.reducer_pct === '' || data.reducer_pct === null)) o.reducer_pct = modPct;
   }
   if (data.strategy !== undefined) {
     o.strategy = clean(data.strategy);
@@ -203,12 +208,20 @@ function normalize(db, data, contactId) {
     if (o.product_id && !plan) throw badRequest('Plano inválido.');
     if (plan) {
       if (!plan.active && !data.keep_inactive_plan) throw badRequest(`O plano ${plan.plan_code || plan.name} está inativo. Escolha um plano ativo ou "Outros".`);
+      // Tipo de pessoa do plano (PF, PJ ou ambas) precisa bater com o cadastro do cliente
+      if (plan.person_type === 'PF' || plan.person_type === 'PJ') {
+        const kind = contactId ? db.prepare('SELECT kind FROM contacts WHERE id = ?').get(contactId)?.kind : null;
+        if (kind && kind !== plan.person_type) throw badRequest(`O plano ${plan.plan_code || plan.name} é só para ${plan.person_type === 'PF' ? 'pessoa física' : 'pessoa jurídica'}. Escolha outro plano ou "Outros".`);
+      }
       if (o.administrator_id && plan.administrator_id && o.administrator_id !== plan.administrator_id) throw badRequest('O plano escolhido não é desta administradora.');
       if (plan.administrator_id) o.administrator_id = plan.administrator_id;
       if (!o.category && plan.category) o.category = plan.category;
       // Condições do plano cadastrado valem para a proposta (nada fora do escopo do plano)
       for (const f of ['admin_fee_pct', 'reserve_fund_pct']) if (plan[f] != null) o[f] = plan[f];
-      if (plan.readjustment_index && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(plan.readjustment_index)) o.readjustment_index = plan.readjustment_index;
+      if (plan.readjustment_index && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(plan.readjustment_index)) {
+        o.readjustment_index = plan.readjustment_index;
+        if (plan.readjustment_rate != null && (o.readjustment_rate == null || plan.readjustment_index === 'pre_fixado')) o.readjustment_rate = plan.readjustment_rate;
+      }
       const credit = o.credit_value !== undefined ? o.credit_value : toNumber(data.credit_value);
       const err = require('./catalog').creditError(plan, credit);
       if (err) throw badRequest(err);
@@ -582,7 +595,10 @@ function startProposal(db, user, data) {
  * os valores do plano e o PDF. A proposta em rascunho recebe as condições, o PDF fica anexado ao cliente e o
  * especialista é avisado. Autenticação: o token de uso único criado em "Gerar proposta" (72 horas).
  */
-const SIM_MODALITY = { integral: 'parcela_integral' };
+const SIM_MODALITY_PCT = { integral: 0, r50: 50, r25: 25 };
+// Índice do simulador → modelo da lista "Índices de reajuste" (o % vai para readjustment_rate)
+const SIM_INDEX = { incc: 'incc', ipca: 'ipca', inpc: 'inpc', pre: 'pre_fixado', pre5: 'pre_fixado', pre6: 'pre_fixado', outro: 'outro' };
+const SIM_INDEX_RATE = { pre5: 5, pre6: 6 };
 function receiveFromSimulator(db, data) {
   const token = clean(data.token);
   if (!token) throw new HttpError(401, 'Token da proposta ausente.');
@@ -602,12 +618,22 @@ function receiveFromSimulator(db, data) {
     has_adhesion: data.adesao === true ? 1 : data.adesao === false ? 0 : undefined,
     adhesion_pct: data.adesao ? pct(data.adesao_pct) : undefined,
     adhesion_months: data.adesao && data.adesao_meses ? Math.round(toNumber(data.adesao_meses)) : undefined,
-    payment_modality: data.modalidade ? SIM_MODALITY[data.modalidade] || 'parcela_reduzida' : undefined,
+    payment_modality: data.modalidade ? require('./catalog').modalityFor(db, SIM_MODALITY_PCT[data.modalidade] ?? data.redutor_pct) : undefined,
     reducer_pct: pct(data.redutor_pct),
     bid_deduction: ['parcela', 'prazo'].includes(data.abatimento) ? data.abatimento : undefined,
   };
   for (const k of Object.keys(fields)) if (fields[k] === undefined || Number.isNaN(fields[k])) delete fields[k];
+  // Estratégia escolhida no simulador (lista "Estratégias" do CRM) e reajuste usado na simulação
+  const strategy = clean(data.estrategia);
+  if (strategy && db.prepare("SELECT 1 FROM options WHERE list = 'estrategia' AND value = ?").get(strategy)) fields.strategy = strategy;
+  const simIdx = String(data.indice || '').toLowerCase();
+  if (SIM_INDEX[simIdx] && db.prepare("SELECT 1 FROM options WHERE list = 'indice_reajuste' AND value = ?").get(SIM_INDEX[simIdx])) {
+    fields.readjustment_index = SIM_INDEX[simIdx];
+    const rate = SIM_INDEX_RATE[simIdx] ?? pct(data.indice_taxa);
+    if (rate != null && !Number.isNaN(rate)) fields.readjustment_rate = rate;
+  }
   if (data.categoria && ['imovel', 'veiculo', 'servico'].includes(data.categoria)) fields.category = data.categoria;
+  const snap = cleanSnapshot(data.snapshot);
   // Plano escolhido no simulador: o cadastrado no CRM (id) ou "Outros" da administradora
   const admId = data.administradora_id ? Number(data.administradora_id) : data.administradora ? db.prepare('SELECT id FROM administrators WHERE active = 1 AND (name = ? COLLATE NOCASE OR code = ? COLLATE NOCASE)').get(clean(data.administradora), clean(data.administradora))?.id : null;
   if (data.plano_outros) Object.assign(fields, { plan_other: true, administrator_id: admId || null });
@@ -620,6 +646,7 @@ function receiveFromSimulator(db, data) {
   return tx(db, () => {
     const keys = Object.keys(o);
     if (keys.length) db.prepare(`UPDATE proposals SET ${keys.map((k) => `${k} = ?`).join(', ')}, generated_at = ?, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k]), now, now, p.id);
+    if (snap) db.prepare('UPDATE proposals SET sim_snapshot = ?, generated_at = ? WHERE id = ?').run(JSON.stringify(snap), now, p.id);
     let attachmentId = null;
     if (data.pdf_base64) {
       const r = require('./record').insertAttachment(db, p.contact_id, { filename: clean(data.pdf_nome) || `Proposta_${p.code}.pdf`, content_base64: data.pdf_base64, doc_type: 'proposta', proposal_id: p.id, notes: `PDF gerado no simulador${data.administradora ? ` · ${clean(data.administradora)}` : ''}` }, { userId: p.owner_id, source: 'equipe' });
@@ -630,6 +657,10 @@ function receiveFromSimulator(db, data) {
     insertActivity(db, { contact_id: p.contact_id, opportunity_id: p.opportunity_id, type: 'proposta', ref_type: 'proposal', ref_id: p.id, source: 'simulador',
       notes: `Proposta ${p.code} gerada no simulador: crédito ${money(o.credit_value ?? p.credit_value)}, prazo ${o.term_months ?? p.term_months ?? '—'} meses, parcela inicial ${money(o.initial_installment ?? p.initial_installment)}${data.administradora ? `, ${clean(data.administradora)}` : ''}.${attachmentId ? ' PDF anexado em Documentos.' : ''} Próximo passo: enviar ao cliente e marcar como apresentada.` });
     audit(db, { id: null, name: 'Simulador' }, 'proposal', p.id, 'gerada_no_simulador', { campos: keys, pdf: !!attachmentId }, p.contact_id);
+    if (attachmentId) {
+      const owner = p.owner_id ? db.prepare('SELECT id, name FROM users WHERE id = ?').get(p.owner_id) : null;
+      recordPdf(db, owner, p, { origin: 'simulador', notes: `PDF da proposta ${p.code} gerado no simulador de propostas${owner ? ` (${owner.name})` : ''}.` });
+    }
     if (p.owner_id) require('./notifications').notify(db, p.owner_id, { kind: 'proposta', title: `Proposta ${p.code} gerada no simulador`, body: `Crédito ${money(o.credit_value ?? p.credit_value)} · parcela ${money(o.initial_installment ?? p.initial_installment)}. Envie ao cliente e marque como apresentada.`, link: `#/leads/${p.contact_id}/propostas` });
     return { ok: true, proposta: p.code, campos: keys.length, pdf_anexado: !!attachmentId };
   });
@@ -707,7 +738,7 @@ function panorama(db, user, q = {}) {
     }
     if (p.status === 'rascunho' && Date.now() - Date.parse(p.created_at) > 86400000) alerts.push('Gerada e ainda não enviada');
     if (ACTIVE.includes(p.status) && cad.length && !cad.some((t) => t.status === 'pendente')) alerts.push('Esteira concluída sem decisão: fechar, nutrir ou perder');
-    // Coluna da régua: o próximo passo a fazer (régua concluída sem decisão fica no Dia 21)
+    // Coluna da régua: o próximo passo a fazer (régua concluída sem decisão fica no último dia, o Dia 14)
     const stage = !ACTIVE.includes(p.status) ? p.status : p.status === 'rascunho' ? 'gerada' : nextCad ? stepCol(nextCad.cadence_step) : cad.length ? stepCol(cad[cad.length - 1].cadence_step) : 'D0';
     const regua = PROPOSAL_CADENCE.map((c) => {
       const t = [...cad].reverse().find((x) => stepCol(x.cadence_step) === c.step);
@@ -757,17 +788,226 @@ function panorama(db, user, q = {}) {
       links_lidos: active.filter((p) => p.link_first_opened_at).length,
       links_aguardando: active.filter((p) => p.public_token && !p.link_first_opened_at).length,
       querem_avancar: active.filter((p) => p.link_advanced_at).length,
+      com_duvida: active.filter((p) => p.link_questions).length,
     },
   };
+}
+
+
+/* ------------------------- Resumo do simulador (a página on-line mostra o mesmo conteúdo do PDF) ------------------------- */
+
+const MAX_SNAPSHOT = 200e3;
+const txt = (v, n = 200) => {
+  if (v == null) return null;
+  const t = String(v).replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, n) : null;
+};
+const listOf = (a, max) => (Array.isArray(a) ? a.slice(0, max) : []);
+const row3 = (r) => (Array.isArray(r) ? [txt(r[0], 120), txt(r[1], 160), txt(r[2], 20)] : null);
+
+/**
+ * Resumo da proposta que o simulador envia junto com o PDF (só texto, sem o nome do cliente): data de emissão,
+ * indicadores, características do plano, formas de contemplação, alavancagem e aquisição. Tudo é limitado em tamanho
+ * e a página on-line mostra como texto (nada é interpretado como HTML).
+ */
+function cleanSnapshot(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const card = (c) => (c && typeof c === 'object' ? {
+    title: txt(c.title, 80), sub: txt(c.sub, 200), icon: txt(c.icon, 20),
+    big: c.big && typeof c.big === 'object' && txt(c.big.value, 40) ? { label: txt(c.big.label, 40), value: txt(c.big.value, 40), sub: txt(c.big.sub, 60) } : null,
+    rows: listOf(c.rows, 14).map(row3).filter((r) => r && r[0]),
+  } : null);
+  const block = (b) => {
+    if (!b || typeof b !== 'object' || !['pairs', 'cards', 'table', 'text'].includes(b.kind)) return null;
+    const o = { kind: b.kind, title: txt(b.title, 100), group: txt(b.group, 140), group_sub: txt(b.group_sub, 300), sub: txt(b.sub, 300) };
+    if (b.kind === 'pairs') o.items = listOf(b.items, 40).map(row3).filter((r) => r && r[0]);
+    if (b.kind === 'cards') o.cards = listOf(b.cards, 6).map(card).filter((c) => c && (c.title || c.rows.length));
+    if (b.kind === 'table') {
+      o.head = listOf(b.head, 10).map((h) => txt(h, 40) || '');
+      o.rows = listOf(b.rows, 60).map((r) => listOf(r, 10).map((v) => txt(v, 40) || ''));
+      o.tones = listOf(b.tones, 60).map((r) => listOf(r, 10).map((v) => (v === 'pos' || v === 'neg' ? v : '')));
+    }
+    if (b.kind === 'text') o.text = txt(b.text, 1500);
+    const empty = (b.kind === 'pairs' && !o.items.length) || (b.kind === 'cards' && !o.cards.length) || (b.kind === 'table' && !o.rows.length) || (b.kind === 'text' && !o.text);
+    return empty ? null : o;
+  };
+  const out = {
+    v: 1, issued: txt(x.issued, 60), title: txt(x.title, 80), ident: txt(x.ident, 160),
+    kpis: listOf(x.kpis, 8).map((k) => (k && typeof k === 'object' ? { label: txt(k.label, 40), value: txt(k.value, 40), sub: txt(k.sub, 30), tone: k.tone === 'dark' ? 'dark' : '' } : null)).filter((k) => k && k.label && k.value),
+    blocks: listOf(x.blocks, 24).map(block).filter(Boolean),
+  };
+  if (!out.kpis.length && !out.blocks.length) return null;
+  return JSON.stringify(out).length > MAX_SNAPSHOT ? null : out;
+}
+
+const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+/** "R$ 200.000,00" → 200000 */
+const brl = (t) => {
+  const m = String(t ?? '').replace(/\s/g, '').match(/-?\d[\d.]*(,\d+)?/);
+  return m ? Number(m[0].replace(/\./g, '').replace(',', '.')) : null;
+};
+/** "20,00%" → 20 */
+const pctOf = (t) => {
+  const m = String(t ?? '').match(/-?\d+(?:[.,]\d+)?(?=\s*%)/);
+  return m ? Number(m[0].replace(',', '.')) : null;
+};
+const intOf = (t) => {
+  const m = String(t ?? '').match(/\d+/);
+  return m ? Number(m[0]) : null;
+};
+
+/** Condições da proposta lidas do resumo do simulador (indicadores e características), pelo rótulo de cada valor. */
+function snapshotFields(db, snap) {
+  const val = new Map();
+  for (const k of snap.kpis || []) val.set(fold(k.label), k.value);
+  for (const b of snap.blocks || []) if (b.kind === 'pairs') for (const [l, v] of b.items) if (!val.has(fold(l))) val.set(fold(l), v);
+  const get = (...keys) => {
+    for (const k of keys) if (val.has(k)) return val.get(k);
+    return null;
+  };
+  const f = {};
+  const credit = brl(get('credito', 'credito contratado', 'valor do credito', 'carta de credito'));
+  if (credit > 0) f.credit_value = credit;
+  const inst = brl(get('parcela inicial', 'parcela'));
+  if (inst > 0) f.initial_installment = inst;
+  const term = intOf(get('prazo'));
+  if (term > 0) f.term_months = term;
+  const adm = pctOf(get('taxa administrativa', 'taxa de administracao'));
+  if (adm != null) f.admin_fee_pct = adm;
+  const fr = pctOf(get('fundo de reserva'));
+  if (fr != null) f.reserve_fund_pct = fr;
+  const month = intOf(get('projecao de contemplacao', 'mes de contemplacao'));
+  if (month > 0) f.contemplation_month = month;
+  const ab = fold(get('abatimento do lance'));
+  if (ab.startsWith('prazo')) f.bid_deduction = 'prazo';
+  else if (ab.startsWith('parcela')) f.bid_deduction = 'parcela';
+  const ad = get('adesao');
+  if (ad != null && fold(ad).startsWith('nao')) f.has_adhesion = 0;
+  else if (ad != null && fold(ad).startsWith('sim')) {
+    f.has_adhesion = 1;
+    if (pctOf(ad) != null) f.adhesion_pct = pctOf(ad);
+    const m = String(ad).match(/em\s+(\d+)/i);
+    if (m) f.adhesion_months = Number(m[1]);
+  }
+  const ins = get('seguro prestamista', 'seguro');
+  if (ins != null && fold(ins).startsWith('sim') && pctOf(ins) != null) f.insurance_pct = pctOf(ins);
+  const red = get('fator redutor', 'redutor');
+  if (red != null && fold(red).startsWith('nao')) f.payment_modality = 'parcela_integral';
+  else if (red != null && pctOf(red) != null) Object.assign(f, { reducer_pct: pctOf(red), payment_modality: require('./catalog').modalityFor(db, pctOf(red)) });
+  const cat = fold(get('tipo do plano', 'categoria', 'produto'));
+  if (/imove/.test(cat)) f.category = 'imovel';
+  else if (/veicul|automove|carro|moto/.test(cat)) f.category = 'veiculo';
+  else if (/servic/.test(cat)) f.category = 'servico';
+  const admName = txt(get('administradora'), 120);
+  if (admName) {
+    const a = db.prepare('SELECT id FROM administrators WHERE active = 1 AND (name = ? COLLATE NOCASE OR code = ? COLLATE NOCASE)').get(admName, admName);
+    if (a) f.administrator_id = a.id;
+  }
+  return f;
+}
+
+/** Valida campo a campo: um valor fora do padrão do CRM fica de fora sem impedir o registro do PDF. */
+function safeFields(db, fields, contactId) {
+  const o = {};
+  for (const [k, v] of Object.entries(fields)) {
+    try {
+      Object.assign(o, normalize(db, { [k]: v }, contactId));
+    } catch {
+      /* valor que o CRM não aceita: fica só no PDF */
+    }
+  }
+  if (fields.category) o.category = fields.category;
+  return o;
+}
+
+/* ------------------------- PDF da proposta: histórico de geração e download ------------------------- */
+
+const PDF_ORIGIN = { simulador: 'simulador de propostas', ferramentas: 'Simulador Vero (Ferramentas)', impressao: 'versão on-line para imprimir ou salvar em PDF', download: 'PDF anexado à proposta' };
+
+/** Cada PDF gerado ou baixado entra no histórico do lead e da proposta (o gestor vê quem gerou, quando e por onde). */
+function recordPdf(db, actor, p, { action = 'pdf_gerado', origin, notes }) {
+  const now = nowIso();
+  db.prepare('UPDATE proposals SET pdf_count = COALESCE(pdf_count, 0) + 1, pdf_last_at = ?, pdf_last_by = ? WHERE id = ?').run(now, actor?.id ?? null, p.id);
+  insertActivity(db, { contact_id: p.contact_id, opportunity_id: p.opportunity_id, type: 'proposta', notes, user_id: actor?.id ?? null, ref_type: 'proposal', ref_id: p.id, source: 'sistema' });
+  audit(db, actor, 'proposal', p.id, action, { origem: PDF_ORIGIN[origin] || origin }, p.contact_id);
+}
+
+/** "Gerar PDF" no CRM (versão on-line para imprimir) ou download do PDF anexado à proposta. */
+function logPdf(db, user, id, data = {}) {
+  const p = loadProposal(db, user, id, false);
+  const download = data.kind === 'download';
+  recordPdf(db, user, p, {
+    action: download ? 'pdf_baixado' : 'pdf_gerado', origin: download ? 'download' : 'impressao',
+    notes: `PDF da proposta ${p.code} ${download ? 'baixado' : 'gerado'} por ${user.name} (${download ? PDF_ORIGIN.download : PDF_ORIGIN.impressao}).`,
+  });
+  return { ok: true };
+}
+
+/**
+ * PDF gerado no Simulador Vero (Ferramentas › Simulador de consórcio, aberto para um cliente): a ponte do CRM captura o
+ * PDF e o resumo da proposta e registra em Propostas. Enquanto a proposta não for enviada ao cliente, gerar de novo
+ * atualiza a mesma proposta (rascunho) do negócio aberto.
+ */
+function fromToolPdf(db, user, contactId, data = {}) {
+  const c = loadContact(db, user, contactId, { write: true });
+  if (c.anonymized_at) throw badRequest('Cadastro anonimizado.');
+  if (!data.pdf_base64) throw badRequest('O PDF da proposta não chegou ao CRM.');
+  const opp = (data.opportunity_id && db.prepare("SELECT * FROM opportunities WHERE id = ? AND contact_id = ? AND status = 'aberta'").get(Number(data.opportunity_id), c.id))
+    || db.prepare("SELECT * FROM opportunities WHERE contact_id = ? AND status = 'aberta' ORDER BY updated_at DESC LIMIT 1").get(c.id);
+  if (!opp) throw badRequest('Este cliente não tem negócio aberto: abra um negócio para que a proposta entre em Propostas.');
+  loadOpp(db, user, opp.id, { write: true });
+  const snap = cleanSnapshot(data.snapshot);
+  const fields = snap ? safeFields(db, snapshotFields(db, snap), c.id) : {};
+  const money = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  const now = nowIso();
+  return tx(db, () => {
+    let p = db.prepare("SELECT * FROM proposals WHERE opportunity_id = ? AND status = 'rascunho' AND COALESCE(area, 'consorcio') = 'consorcio' AND public_token IS NULL ORDER BY id DESC LIMIT 1").get(opp.id);
+    const created = !p;
+    if (created) {
+      const r = insertProposal(db, user, { contact_id: c.id, opportunity_id: opp.id, status: 'rascunho', owner_id: opp.owner_id, product_id: opp.product_id, credit_value: opp.credit_value, term_months: opp.term_months, category: opp.credit_category });
+      p = db.prepare('SELECT * FROM proposals WHERE id = ?').get(r.id);
+      insertActivity(db, { contact_id: c.id, opportunity_id: opp.id, type: 'proposta', notes: `Proposta ${p.code} criada a partir do PDF gerado no Simulador Vero (Ferramentas) por ${user.name}.`, user_id: user.id, ref_type: 'proposal', ref_id: p.id });
+      audit(db, user, 'proposal', p.id, 'criada', { code: p.code, origem: 'simulador_ferramentas' }, c.id);
+    }
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE proposals SET ${[...keys.map((k) => `${k} = ?`), 'sim_snapshot = ?', 'generated_at = ?', 'updated_at = ?'].join(', ')} WHERE id = ?`)
+      .run(...keys.map((k) => fields[k]), snap ? JSON.stringify(snap) : p.sim_snapshot ?? null, now, now, p.id);
+    const att = require('./record').insertAttachment(db, c.id, { filename: clean(data.pdf_nome) || `Proposta_${p.code}.pdf`, content_base64: data.pdf_base64, doc_type: 'proposta', proposal_id: p.id, notes: 'PDF gerado no Simulador Vero (Ferramentas)' }, { userId: user.id, source: 'equipe' });
+    const attId = att?.id ?? att ?? null;
+    if (attId) db.prepare('UPDATE proposals SET pdf_attachment_id = ? WHERE id = ?').run(attId, p.id);
+    const cur = { ...p, ...fields };
+    recordPdf(db, user, p, { origin: 'ferramentas', notes: `PDF da proposta ${p.code} gerado no Simulador Vero por ${user.name}: crédito ${money(cur.credit_value)}, parcela inicial ${money(cur.initial_installment)}${cur.term_months ? `, ${cur.term_months} meses` : ''}. PDF anexado em Documentos.` });
+    audit(db, user, 'proposal', p.id, 'gerada_no_simulador', { campos: keys, pdf: !!attId, origem: 'simulador_ferramentas' }, c.id);
+    let moved = false;
+    if (created) {
+      // R2 já realizada: a proposta gerada leva o negócio para Negociação (como as demais propostas)
+      const k = db.prepare("SELECT s.key FROM opportunities o JOIN pipeline_stages s ON s.id = o.stage_id WHERE o.id = ? AND o.status = 'aberta'").get(opp.id)?.key;
+      if (k === 'r2') moved = require('./opportunities').advanceTo(db, user, opp.id, 'negociacao', ['r2'], `Proposta ${p.code} gerada`) || false;
+    }
+    return { ok: true, id: p.id, code: p.code, created, campos: keys.length, snapshot: !!snap, moved, link: `#/propostas?id=${p.id}` };
+  });
 }
 
 /* ------------------------- Link da proposta para o cliente (rastreável) ------------------------- */
 
 const linkStatus = (p) => (p.link_advanced_at ? 'avancar' : p.link_first_opened_at ? 'lido' : p.public_token ? 'aguardando' : 'sem_link');
-const linkInfo = (p) => ({
-  token: p.public_token || null, path: p.public_token ? `#/proposta/${p.public_token}` : null, public_url: process.env.PUBLIC_URL || null,
+const trimUrl = (v) => String(v || '').trim().replace(/\/+$/, '');
+/**
+ * Endereço público da página da proposta: o configurado em Configurações (ex.: https://veroconsorciosbr.com.br/proposta,
+ * no site da Vero) ou /proposta no próprio CRM. A visualização da equipe e o PDF usam sempre o CRM.
+ */
+function publicBase(db) {
+  const site = trimUrl(getSetting(db, 'proposal_public_url'));
+  if (site) return site;
+  const crm = trimUrl(process.env.PUBLIC_URL || getSetting(db, 'public_url'));
+  return crm ? `${crm}/proposta` : null;
+}
+const linkInfo = (db, p) => ({
+  token: p.public_token || null, path: p.public_token ? `/proposta/${p.public_token}` : null, public_url: process.env.PUBLIC_URL || null, public_base: publicBase(db),
   status: linkStatus(p), created_at: p.link_created_at || null, first_opened_at: p.link_first_opened_at || null, last_opened_at: p.link_last_opened_at || null,
   views: p.link_views || 0, seconds: p.link_seconds || 0, max_scroll: p.link_max_scroll ?? null, advanced_at: p.link_advanced_at || null, advanced_note: p.link_advanced_note || null,
+  questions: p.link_questions || 0, last_question_at: p.link_last_question_at || null, last_question: p.link_last_question || null,
+  pdf_count: p.pdf_count || 0, pdf_last_at: p.pdf_last_at || null,
 });
 
 /** Cria (uma vez) o link da proposta para o cliente; "novo" troca o endereço (o anterior deixa de abrir). */
@@ -782,23 +1022,34 @@ function ensureLink(db, user, id, { renew = false } = {}) {
     p.public_token = token;
     p.link_created_at = p.link_created_at || now;
   }
-  return linkInfo(p);
+  return linkInfo(db, p);
 }
 
 function linkDetails(db, user, id) {
   const p = loadProposal(db, user, id, false);
   const views = db.prepare('SELECT id, started_at, last_seen_at, seconds, max_scroll, sections, device FROM proposal_views WHERE proposal_id = ? ORDER BY id DESC LIMIT 50').all(p.id)
     .map((v) => ({ ...v, sections: v.sections ? JSON.parse(v.sections) : [] }));
-  return { ...linkInfo(p), views_list: views };
+  const log = (actions) => db.prepare(`SELECT a.action, a.changes, a.created_at, u.name AS user_name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+    WHERE a.entity = 'proposal' AND a.entity_id = ? AND a.action IN (${actions.map(() => '?').join(',')}) ORDER BY a.id DESC LIMIT 30`).all(p.id, ...actions)
+    .map((r) => ({ ...r, changes: r.changes ? JSON.parse(r.changes) : null }));
+  return {
+    ...linkInfo(db, p), views_list: views,
+    questions_list: log(['cliente_duvida']).map((r) => ({ at: r.created_at, text: r.changes?.mensagem || '' })),
+    pdf_list: log(['pdf_gerado', 'pdf_baixado']).map((r) => ({ at: r.created_at, action: r.action, user_name: r.user_name, origin: r.changes?.origem || null })),
+  };
 }
 
-const SECTIONS = ['resumo', 'valores', 'condicoes', 'estrategia', 'entrega', 'como_funciona', 'investimento', 'consultor', 'avancar'];
+const SECTIONS = ['resumo', 'valores', 'condicoes', 'estrategia', 'entrega', 'como_funciona', 'investimento', 'consultor', 'avancar',
+  'caracteristicas', 'formas', 'alavancagem', 'aquisicao', 'extras', 'importante', 'acao'];
 const AREA_TITLE = { consorcio: 'Consórcio', planejamento: 'Planejamento financeiro', seguros: 'Seguros', investimentos: 'Investimentos' };
 const BRAND = { consorcio: 'Vero Consórcios', planejamento: 'Vero Planejamento', seguros: 'Vero Seguros', investimentos: 'Vero Investimentos' };
 
-/** O que a página on-line mostra: só o primeiro nome do cliente e as condições (sem CPF, contato ou endereço). */
-function pagePayload(db, p) {
-  const c = db.prepare('SELECT name FROM contacts WHERE id = ?').get(p.contact_id) || {};
+/**
+ * O que a página on-line mostra: o primeiro nome do cliente, as condições e o resumo do simulador (o mesmo conteúdo do
+ * PDF), sem CPF, contato ou endereço. Com a proposta aceita, traz o endereço da ficha cadastral da pré-venda.
+ */
+function pagePayload(db, p, { origin } = {}) {
+  const c = db.prepare('SELECT name, kind FROM contacts WHERE id = ?').get(p.contact_id) || {};
   const u = p.owner_id ? db.prepare('SELECT name, job_title, whatsapp, phone, email FROM users WHERE id = ?').get(p.owner_id) : null;
   const plan = p.product_id ? db.prepare('SELECT name, plan_code FROM products WHERE id = ?').get(p.product_id) : null;
   const adm = p.administrator_id ? db.prepare('SELECT name FROM administrators WHERE id = ?').get(p.administrator_id) : null;
@@ -835,7 +1086,26 @@ function pagePayload(db, p) {
     consultant: u ? { name: u.name, job_title: u.job_title || null, whatsapp: u.whatsapp || u.phone || null, email: u.email || null } : null,
     has_pdf: !!p.pdf_attachment_id,
     advanced_at: p.link_advanced_at || null,
+    issued_at: p.generated_at || p.presented_at || p.created_at,
+    person_type: c.kind === 'PJ' ? 'Jurídica' : 'Física',
+    readjustment_rate: p.readjustment_rate ?? null,
+    snapshot: (() => {
+      try {
+        return p.sim_snapshot ? JSON.parse(p.sim_snapshot) : null;
+      } catch {
+        return null;
+      }
+    })(),
+    ficha: p.status === 'aprovada' ? fichaUrl(db, p, origin) : null,
   };
+}
+
+/** Ficha cadastral da pré-venda (link do cliente, no CRM), quando existe um link ativo para o cadastro. */
+function fichaUrl(db, p, origin) {
+  const link = require('./record').activeClientLink(db, p.contact_id);
+  if (!link?.token) return null;
+  const base = trimUrl(process.env.PUBLIC_URL || getSetting(db, 'public_url') || origin);
+  return `${base}/#/ficha/${link.token}`;
 }
 
 const byToken = (db, token) => {
@@ -850,9 +1120,9 @@ const byToken = (db, token) => {
  * Cliente abriu o link (sem login). Cada abertura conta um acesso; a primeira avisa o responsável. A visualização da
  * equipe (?equipe=1, botões "Ver como o cliente" e "Gerar PDF") não conta como acesso.
  */
-function publicOpen(db, token, { team = false, device = null } = {}) {
+function publicOpen(db, token, { team = false, device = null, origin = null } = {}) {
   const p = byToken(db, token);
-  const out = pagePayload(db, p);
+  const out = pagePayload(db, p, { origin });
   if (team) return { ...out, view_id: null, team: true };
   const now = nowIso();
   const viewId = tx(db, () => {
@@ -885,24 +1155,85 @@ function publicEvent(db, token, body = {}) {
   return { ok: true };
 }
 
-/** Cliente clicou em "Avançar": avisa o responsável, cria a tarefa de contato imediato e marca o retorno positivo. */
-function publicAdvance(db, token, body = {}) {
+/** Quem responde pelas ações do cliente no link (aceite e pré-venda): o responsável; sem ele ativo, um administrador. */
+function actingUser(db, p) {
+  const cols = 'id, name, email, role, team_id, active, modules, photo, job_title';
+  const oppOwner = db.prepare('SELECT owner_id FROM opportunities WHERE id = ?').get(p.opportunity_id)?.owner_id;
+  for (const id of [p.owner_id, oppOwner]) {
+    const u = id ? db.prepare(`SELECT ${cols} FROM users WHERE id = ? AND active = 1`).get(id) : null;
+    if (u) return u;
+  }
+  return db.prepare(`SELECT ${cols} FROM users WHERE active = 1 AND role = 'admin' ORDER BY id LIMIT 1`).get() || null;
+}
+
+/**
+ * Cliente clicou em "Avançar" no link: é o aceite da proposta. O CRM registra o aceite (canal "Link da proposta"),
+ * abre a pré-venda com o link da ficha cadastral (o próprio cliente preenche os dados para o termo de adesão), avisa o
+ * especialista no CRM e no WhatsApp e devolve o endereço da ficha para a página levar o cliente direto para ela.
+ * Se o aceite automático não puder ser concluído (ex.: cadastro sem celular), fica a tarefa para o especialista.
+ */
+function publicAdvance(db, token, body = {}, { origin = null } = {}) {
   const p = byToken(db, token);
-  if (!ACTIVE.includes(p.status)) throw new HttpError(409, p.status === 'aprovada' ? 'Esta proposta já foi aceita. Seu consultor vai seguir com você.' : 'Esta proposta não está mais disponível. Fale com o seu consultor.');
-  if (p.link_advanced_at) return { ok: true, already: true, advanced_at: p.link_advanced_at };
+  if (p.status === 'aprovada') return { ok: true, already: true, accepted: true, advanced_at: p.link_advanced_at || p.updated_at, ficha: fichaUrl(db, p, origin) };
+  if (!ACTIVE.includes(p.status)) throw new HttpError(409, 'Esta proposta não está mais disponível. Fale com o seu consultor.');
   const note = clean(body.note) ? String(clean(body.note)).slice(0, 500) : null;
   const now = nowIso();
+  const c = db.prepare('SELECT name FROM contacts WHERE id = ?').get(p.contact_id);
   tx(db, () => {
-    db.prepare("UPDATE proposals SET link_advanced_at = ?, link_advanced_note = ?, last_response = 'positiva', last_response_at = ?, updated_at = ? WHERE id = ?").run(now, note, now, now, p.id);
-    const c = db.prepare('SELECT name FROM contacts WHERE id = ?').get(p.contact_id);
-    insertActivity(db, { contact_id: p.contact_id, opportunity_id: p.opportunity_id, type: 'proposta', notes: `O cliente clicou em "Avançar" no link da proposta ${p.code}.${note ? ` Mensagem: ${note}` : ''}`, ref_type: 'proposal', ref_id: p.id, source: 'sistema' });
-    db.prepare(`INSERT INTO tasks (contact_id, opportunity_id, type, title, notes, due_at, assigned_to, priority, proposal_id, created_by, created_at, updated_at)
-      VALUES (?, ?, 'retorno', ?, ?, ?, ?, 'alta', ?, NULL, ?, ?)`)
-      .run(p.contact_id, p.opportunity_id, `Cliente quer avançar: proposta ${p.code}`, `O cliente clicou em "Avançar" no link da proposta. Ligue agora e siga para o aceite e o cadastro de adesão.${note ? `\nMensagem do cliente: ${note}` : ''}`, new Date(Date.now() + 30 * 60000).toISOString(), p.owner_id, p.id, now, now);
-    if (p.owner_id) require('./notifications').notify(db, p.owner_id, { kind: 'proposta', title: `${c?.name || 'Cliente'} quer avançar com a proposta ${p.code}`, body: note || 'O cliente clicou em "Avançar" no link da proposta. Ligue agora.', link: `#/propostas?id=${p.id}`, level: 'ok' });
+    db.prepare("UPDATE proposals SET link_advanced_at = COALESCE(link_advanced_at, ?), link_advanced_note = COALESCE(?, link_advanced_note), last_response = 'positiva', last_response_at = ?, updated_at = ? WHERE id = ?").run(now, note, now, now, p.id);
+    insertActivity(db, { contact_id: p.contact_id, opportunity_id: p.opportunity_id, type: 'proposta', notes: `O cliente clicou em "Avançar" no link da proposta ${p.code} e deu o aceite.${note ? ` Mensagem: ${note}` : ''}`, ref_type: 'proposal', ref_id: p.id, source: 'sistema' });
     audit(db, { id: null, name: 'Cliente (link da proposta)' }, 'proposal', p.id, 'cliente_avancar', { mensagem: note }, p.contact_id);
   });
-  return { ok: true, advanced_at: now };
+  // Aceite e pré-venda em nome do responsável (o histórico mostra que veio do link)
+  let accepted = false;
+  let reason = null;
+  try {
+    const actor = actingUser(db, p);
+    if (!actor) throw new Error('sem responsável ativo');
+    changeStatus(db, actor, p.id, { status: 'aprovada', accepted_channel: 'link_proposta', notes: 'Aceite do cliente pelo botão "Avançar" no link da proposta' });
+    accepted = true;
+  } catch (e) {
+    reason = e.message;
+  }
+  tx(db, () => {
+    if (!accepted) {
+      db.prepare(`INSERT INTO tasks (contact_id, opportunity_id, type, title, notes, due_at, assigned_to, priority, proposal_id, created_by, created_at, updated_at)
+        VALUES (?, ?, 'retorno', ?, ?, ?, ?, 'alta', ?, NULL, ?, ?)`)
+        .run(p.contact_id, p.opportunity_id, `Cliente quer avançar: proposta ${p.code}`, `O cliente clicou em "Avançar" no link da proposta, mas o aceite automático não foi concluído (${reason}). Registre o aceite e abra a pré-venda.${note ? `\nMensagem do cliente: ${note}` : ''}`, new Date(Date.now() + 30 * 60000).toISOString(), p.owner_id, p.id, now, now);
+    }
+    if (p.owner_id) require('./notifications').notify(db, p.owner_id, { kind: 'proposta', title: `${c?.name || 'Cliente'} deu o aceite na proposta ${p.code}`, body: accepted ? 'O cliente clicou em "Avançar" e está indo para a ficha da pré-venda.' : (note || 'O cliente clicou em "Avançar". Conclua o aceite e a pré-venda.'), link: `#/propostas?id=${p.id}`, level: 'ok' });
+    require('./waautomation').enqueue(db, 'proposta_avancar', { contactId: p.contact_id, proposalId: p.id, userId: p.owner_id });
+  });
+  return { ok: true, advanced_at: now, accepted, ficha: accepted ? fichaUrl(db, p, origin) : null };
+}
+
+/**
+ * Dúvida do cliente no link da proposta (botão "Tirar dúvidas"): fica no histórico do lead, vira tarefa de retorno para o
+ * especialista e chega como notificação no CRM e no WhatsApp dele. Até 5 dúvidas por hora em cada proposta.
+ */
+function publicQuestion(db, token, body = {}) {
+  const p = byToken(db, token);
+  if (['recusada', 'expirada', 'substituida'].includes(p.status)) throw new HttpError(409, 'Esta proposta não está mais disponível. Fale com o seu consultor.');
+  const text = String(clean(body.question ?? body.text) || '').slice(0, 1000);
+  if (text.length < 3) throw badRequest('Escreva a sua dúvida.');
+  const since = new Date(Date.now() - 3600000).toISOString();
+  const recent = db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE entity = 'proposal' AND entity_id = ? AND action = 'cliente_duvida' AND created_at >= ?").get(p.id, since).n;
+  if (recent >= 5) throw new HttpError(429, 'Recebemos as suas dúvidas. Seu consultor vai responder em breve.');
+  const now = nowIso();
+  const c = db.prepare('SELECT name FROM contacts WHERE id = ?').get(p.contact_id);
+  tx(db, () => {
+    db.prepare(`UPDATE proposals SET link_questions = COALESCE(link_questions, 0) + 1, link_last_question_at = ?, link_last_question = ?,
+      last_response = CASE WHEN status IN ('rascunho','apresentada','em_analise') THEN 'duvidas' ELSE last_response END,
+      last_response_at = CASE WHEN status IN ('rascunho','apresentada','em_analise') THEN ? ELSE last_response_at END, updated_at = ? WHERE id = ?`).run(now, text, now, now, p.id);
+    insertActivity(db, { contact_id: p.contact_id, opportunity_id: p.opportunity_id, type: 'proposta', notes: `Dúvida do cliente no link da proposta ${p.code}: “${text}”`, ref_type: 'proposal', ref_id: p.id, source: 'sistema' });
+    db.prepare(`INSERT INTO tasks (contact_id, opportunity_id, type, title, notes, due_at, assigned_to, priority, proposal_id, created_by, created_at, updated_at)
+      VALUES (?, ?, 'retorno', ?, ?, ?, ?, 'alta', ?, NULL, ?, ?)`)
+      .run(p.contact_id, p.opportunity_id, `Responder a dúvida do cliente: proposta ${p.code}`, `Dúvida enviada pelo cliente no link da proposta:\n“${text}”`, new Date(Date.now() + 30 * 60000).toISOString(), p.owner_id, p.id, now, now);
+    if (p.owner_id) require('./notifications').notify(db, p.owner_id, { kind: 'proposta', title: `${c?.name || 'Cliente'} mandou uma dúvida na proposta ${p.code}`, body: text.slice(0, 200), link: `#/propostas?id=${p.id}`, level: 'warn' });
+    audit(db, { id: null, name: 'Cliente (link da proposta)' }, 'proposal', p.id, 'cliente_duvida', { mensagem: text }, p.contact_id);
+    require('./waautomation').enqueue(db, 'proposta_duvida', { contactId: p.contact_id, proposalId: p.id, userId: p.owner_id, extra: { duvida: text } });
+  });
+  return { ok: true, sent_at: now };
 }
 
 /** Modelos de mensagem do WhatsApp para cada passo da régua (o {link} é completado na tela com o endereço do CRM). */
@@ -917,7 +1248,7 @@ function whatsappTemplates(db, user, id) {
   return {
     phone: String(c?.whatsapp || c?.phone1 || c?.phone2 || '').replace(/\D/g, ''),
     current: pending ? stepCol(pending.cadence_step) : 'D0',
-    link: linkInfo(p),
+    link: linkInfo(db, p),
     steps: PROPOSAL_CADENCE.map((x) => ({ step: x.step, title: x.title, text: fill(x.whatsapp) })),
   };
 }
@@ -999,4 +1330,4 @@ function fromDiagnostic(db, user, diag, pricing, opts = {}) {
   });
 }
 
-module.exports = { PLAN_MODELS, ensureLink, linkDetails, publicOpen, publicEvent, publicAdvance, whatsappTemplates, fromDiagnostic, cleanPricing, pagePayload, stepCol, createProposal, updateProposal, changeStatus, newVersion, expireSweep, getProposal, listProposals, registerResponse, startProposal, receiveFromSimulator, panorama, proposalScore, startCadence };
+module.exports = { PLAN_MODELS, ensureLink, linkDetails, publicOpen, publicEvent, publicAdvance, publicQuestion, publicBase, fromToolPdf, logPdf, cleanSnapshot, snapshotFields, whatsappTemplates, fromDiagnostic, cleanPricing, pagePayload, stepCol, createProposal, updateProposal, changeStatus, newVersion, expireSweep, getProposal, listProposals, registerResponse, startProposal, receiveFromSimulator, panorama, proposalScore, startCadence };

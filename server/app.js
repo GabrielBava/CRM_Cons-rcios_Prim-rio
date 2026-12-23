@@ -132,6 +132,8 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
       res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     }
     let p = pathname === '/' ? '/index.html' : pathname.endsWith('/') ? `${pathname}index.html` : pathname;
+    // Proposta on-line para o cliente: /proposta/<código> abre a página da proposta
+    if (/^\/proposta\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname)) p = '/proposta/index.html';
     const file = path.normalize(path.join(PUBLIC_DIR, p));
     if (!file.startsWith(PUBLIC_DIR)) {
       res.writeHead(403);
