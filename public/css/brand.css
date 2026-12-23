@@ -2304,3 +2304,57 @@ html.nav-collapsed { --sidebar-w: 74px; }
 .support-panel { width: min(360px, calc(100vw - 32px)); box-shadow: var(--shadow-float); }
 .support-panel textarea { width: 100%; }
 @media print { .support-fab-wrap { display: none; } }
+
+/* ------------------------- Pós-venda: topo, pilares do NPS, régua de indicações e menu de ações ------------------------- */
+.ps-top { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 var(--gap); }
+.ps-top-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-card); color: var(--text); text-decoration: none; box-shadow: var(--shadow); transition: border-color .15s, transform .15s; min-width: 0; }
+.ps-top-card:hover { border-color: var(--primary-bright); transform: translateY(-1px); }
+.ps-top-card.active { border-color: var(--primary-bright); box-shadow: 0 0 0 1px var(--primary-bright) inset, var(--shadow); }
+.ps-top-card.alert { border-top: 3px solid var(--danger); }
+.ps-top-title { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-muted); font-weight: 600; }
+.ps-top-value { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+.ps-top-lines { display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-xs); color: var(--text-muted); }
+.ps-top-lines b { font-weight: 600; }
+@media (max-width: 1100px) { .ps-top { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .ps-top { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ps-top-value { font-size: 1.3rem; } }
+.ps-ruler span { display: inline-flex; flex-direction: column; }
+.ps-ruler small { font-size: var(--fs-xs); opacity: .85; }
+.ps-kanban .column header small { font-weight: 400; }
+.pillar-list { display: flex; flex-direction: column; gap: 12px; }
+.pillar-head { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
+.pillar-bar { position: relative; height: 8px; border-radius: 99px; background: var(--bg-active); margin: 4px 0 2px; }
+.pillar-bar span { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--success); }
+.pillar-row.below .pillar-bar span { background: var(--danger); }
+.pillar-bar i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .55; border-radius: 2px; }
+.chip-sm.danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); padding: 2px 8px; display: inline-block; margin: 1px 0; }
+.cdot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); background: transparent; vertical-align: middle; }
+.cdot.dot-green { background: var(--success); border-color: var(--success); }
+.cdot.dot-yellow { background: var(--warning); border-color: var(--warning); }
+.dot-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 0 0 var(--gap); color: var(--text-muted); }
+.dot-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ps-menu { position: relative; display: inline-block; }
+.ps-menu .pop { position: fixed; z-index: 60; min-width: 240px; padding: 6px; border-radius: var(--radius); background: var(--bg-card); border: 1px solid var(--border); box-shadow: var(--shadow-float); display: flex; flex-direction: column; }
+.ps-menu .pop[hidden] { display: none; }
+.ps-menu .pop button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; border-radius: 8px; cursor: pointer; }
+.ps-menu .pop button:hover, .ps-menu .pop button:focus-visible { background: var(--bg-active); outline: none; }
+.ps-menu .pop button.danger { color: var(--danger); }
+.filters input.num-sm { width: 8.5em; }
+.kpi.warn-kpi { border-color: var(--warning); }
+.bid-seq { list-style: none; padding-left: 0 !important; }
+.bid-seq li { display: flex; gap: 10px; align-items: flex-start; }
+.bid-seq .seq { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--bg-active); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--fs-xs); }
+.block-title { margin: 0 0 6px; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.timeline-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.timeline-list li { border-left: 3px solid var(--border); padding: 2px 0 2px 10px; }
+td.center, th.center { text-align: center; }
+
+/* Página pública de indicações e NPS por pilares */
+.refpub-row { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin: 0 0 12px; background: var(--bg-card-2); min-width: 0; }
+.refpub-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.refpub-head strong { font-family: var(--font-display); }
+.ref-note { display: block; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-muted); }
+.nps-pillar { border-top: 1px solid var(--border); padding-top: 12px; }
+.nps-pillar .pillar-tag { display: inline-block; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 2px; }
+.q.missing h2, .q.missing h3 { color: var(--danger); }
+.refpub-row legend { text-transform: none; letter-spacing: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.refpub-row.missing legend, .refpub-row fieldset.missing legend, .consents.missing { color: var(--danger); }

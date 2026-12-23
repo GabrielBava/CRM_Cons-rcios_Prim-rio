@@ -209,7 +209,7 @@ function publicSubmit(db, token, body = {}) {
     audit(db, null, 'contact', c.id, 'indicacoes_recebidas', { quantidade: clean2.length }, c.id);
     const responsible = c.postsale_owner_id || c.owner_id;
     require('./sales').addTask(db, { contact_id: c.id, type: 'pos_venda', priority: 'alta', assigned_to: responsible, title: `Cadastrar as indicações de ${c.name} (${clean2.length})`, notes: 'Abra a aba Recomendações do cliente e cadastre cada indicação como lead (botão +).', due_at: new Date(Date.now() + 86400000).toISOString() });
-    require('./notifications').notify(db, [responsible, c.owner_id], { kind: 'indicacao', level: 'ok', title: `${c.name} enviou ${clean2.length} indicação(ões)`, body: clean2.map((r) => r.name).join(', ').slice(0, 200), link: `#/leads/${c.id}/recomendacoes` });
+    require('./notifications').notify(db, [responsible, c.owner_id], { kind: 'indicacao', level: 'ok', title: `${c.name} enviou ${clean2.length} indicação(ões)`, body: clean2.map((r) => r.name).join(', ').slice(0, 200), link: `#/posvenda?aba=indicacoes&cliente=${c.id}` });
     return { ok: true, received: clean2.length };
   });
 }

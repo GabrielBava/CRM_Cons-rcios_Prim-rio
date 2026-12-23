@@ -3,7 +3,7 @@
 import { get, post } from '../api.js';
 import { html, raw, render, $, $$, on, field, formData, toast, toastError, fmtDateTime } from '../ui.js';
 import { fileToBase64, bindCepAutofill } from './record-tabs.js';
-import { bindMasks } from '../masks.js';
+import { bindMasks, maskPhone, validPhone, validEmail } from '../masks.js';
 
 const LABELS = {
   name: 'Nome completo', doc: 'CPF', rg: 'RG', rg_issuer: 'Órgão emissor do RG (ex.: SSP/SP)', phone1: 'Telefone', phone2: 'Telefone 2', whatsapp: 'WhatsApp', email: 'E-mail',
@@ -486,41 +486,209 @@ export async function showNps(app, token) {
     return;
   }
   const scale = (name, from, to) => html`<div class="scale" role="radiogroup">${Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) => html`<label class="scale-opt"><input type="radio" name="${name}" value="${n}"><span>${n}</span></label>`)}</div>`;
+  const open = d.open_questions || [];
   render(app, html`<div class="public-page">
-    <header><span class="brand-logo" role="img" aria-label="Vero Consórcios"></span><h1>Pesquisa de satisfação</h1><p class="muted">Olá, ${d.first_name}! Sua opinião nos ajuda a melhorar. Leva menos de 1 minuto.</p></header>
+    <header><span class="brand-logo" role="img" aria-label="Vero Consórcios"></span><h1>Pesquisa de satisfação</h1><p class="muted">Olá, ${d.first_name}! Sua opinião nos ajuda a melhorar cada etapa da sua jornada. São ${d.questions.length + 1} notas rápidas e uma ou duas perguntas abertas: leva cerca de 2 minutos.</p></header>
     <form class="card nps-form" id="nps" novalidate>
-      <div class="q"><h2>De 0 a 10, quanto você recomendaria ${company} a um amigo ou familiar? <span class="req">*</span></h2>
+      <div class="q" data-q="score"><h2>De 0 a 10, quanto você recomendaria ${company} a um amigo ou familiar? <span class="req">*</span></h2>
         ${scale('score', 0, 10)}<div class="scale-legend"><span>Nada provável</span><span>Muito provável</span></div></div>
-      ${d.questions.map((q) => html`<div class="q"><h3>${q.label}</h3>${scale(`q_${q.key}`, 1, 5)}<div class="scale-legend"><span>Muito ruim</span><span>Excelente</span></div></div>`)}
+      ${d.questions.map((q, i) => html`<div class="q nps-pillar" data-q="q_${q.key}">${q.pillar ? html`<span class="pillar-tag">${i + 1}. ${q.pillar}</span>` : ''}<h3>${q.label} <span class="req">*</span></h3>${scale(`q_${q.key}`, 1, 5)}<div class="scale-legend"><span>1 · Muito ruim</span><span>5 · Excelente</span></div></div>`)}
       ${d.reasons?.length ? html`<div class="q nps-reason" hidden><h3>O que mais pesou na sua nota?</h3>${field({ name: 'reason', label: 'Motivo principal', type: 'select', options: d.reasons, full: true })}</div>` : ''}
-      ${field({ name: 'comment', label: 'O que podemos melhorar? (opcional)', type: 'textarea', full: true, rows: 3 })}
+      ${open.map((o) => html`<div class="q nps-open" data-open="${o.key}" data-when="${o.when}" ${o.when === 'sempre' ? '' : raw('hidden')}>${field({ name: `open_${o.key}`, label: `${o.label}${o.when === 'sempre' ? ' (opcional)' : ''}`, type: 'textarea', full: true, rows: 3 })}</div>`)}
+      ${open.length ? '' : field({ name: 'comment', label: 'O que podemos melhorar? (opcional)', type: 'textarea', full: true, rows: 3 })}
       <div class="modal-error" hidden></div>
       <div class="form-actions"><button class="btn primary" type="submit">Enviar avaliação</button></div>
-      <p class="small muted">Pesquisa válida até ${fmtDateTime(d.expires_at)}.</p>
+      <p class="small muted">Pesquisa válida até ${fmtDateTime(d.expires_at)}. Suas respostas são usadas só para melhorar o atendimento (LGPD).</p>
     </form></div>`);
   const form = $('#nps', app);
-  // Notas até 8: pergunta o motivo principal (alimenta os motivos de insatisfação no pós-venda)
+  // Perguntas abertas por condição: "o que faltou" com nota até 8 ou algum pilar até 3; "o que funcionou" com nota 9+ ou pilar 4+
+  const sync = () => {
+    const all = formData(form);
+    const score = all.score === undefined ? null : Number(all.score);
+    const pillars = d.questions.map((q) => all[`q_${q.key}`]).filter((v) => v !== undefined).map(Number);
+    const low = (score != null && score <= 8) || pillars.some((v) => v <= 3);
+    const high = (score != null && score >= 9) || pillars.some((v) => v >= 4);
+    form.querySelectorAll('[data-open]').forEach((el) => {
+      if (el.dataset.when === 'baixo') el.hidden = !low;
+      if (el.dataset.when === 'alto') el.hidden = !high;
+    });
+    if ($('.nps-reason', form)) $('.nps-reason', form).hidden = !(score != null && score <= 8);
+  };
   form.addEventListener('change', (e) => {
-    if (e.target.name === 'score' && $('.nps-reason', form)) $('.nps-reason', form).hidden = Number(e.target.value) > 8;
+    e.target.closest('.q')?.classList.remove('missing');
+    if (!form.querySelector('.q.missing')) $('.modal-error', form).hidden = true;
+    sync();
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = $('.modal-error', form);
     err.hidden = true;
     const all = formData(form);
-    if (all.score === undefined) {
+    const missing = [...form.querySelectorAll('[data-q]')].filter((el) => all[el.dataset.q] === undefined);
+    form.querySelectorAll('.q.missing').forEach((el) => el.classList.remove('missing'));
+    if (missing.length) {
+      missing.forEach((el) => el.classList.add('missing'));
       err.hidden = false;
-      err.textContent = 'Escolha uma nota de 0 a 10.';
+      err.textContent = all.score === undefined ? 'Escolha uma nota de 0 a 10 e responda as notas de 1 a 5.' : `Responda todas as notas de 1 a 5 (falta${missing.length > 1 ? 'm' : ''} ${missing.length}).`;
+      missing[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     const answers = {};
-    for (const q of d.questions) if (all[`q_${q.key}`] !== undefined) answers[q.key] = Number(all[`q_${q.key}`]);
+    for (const q of d.questions) answers[q.key] = Number(all[`q_${q.key}`]);
+    const openAnswers = {};
+    form.querySelectorAll('[data-open]').forEach((el) => {
+      const v = String(all[`open_${el.dataset.open}`] || '').trim();
+      if (!el.hidden && v) openAnswers[el.dataset.open] = v;
+    });
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
     try {
-      await post('/api/publico/nps', { token, score: Number(all.score), answers, comment: all.comment, reason: Number(all.score) <= 8 ? all.reason || undefined : undefined });
-      render(app, html`<div class="public-page"><div class="card"><h1>Obrigado!</h1><p>Sua avaliação foi registrada. Ela é muito importante para ${company}.</p></div></div>`);
+      await post('/api/publico/nps', { token, score: Number(all.score), answers, open: openAnswers, comment: all.comment, reason: Number(all.score) <= 8 ? all.reason || undefined : undefined });
+      render(app, html`<div class="public-page"><header><span class="brand-logo" role="img" aria-label="Vero Consórcios"></span></header><div class="card"><h1>Obrigado!</h1><p>Sua avaliação foi registrada. Ela é muito importante para ${company}${Number(all.score) <= 6 ? ': nosso time vai entrar em contato para entender o que aconteceu' : ''}.</p></div></div>`);
     } catch (ex) {
       err.hidden = false;
       err.textContent = ex.message;
+      btn.disabled = false;
+    }
+  });
+}
+
+/**
+ * Indicações (link enviado pelo WhatsApp no pós-venda): o cliente cadastra várias pessoas de uma vez — nome completo,
+ * telefone, e-mail (opcional), grau de proximidade, de onde conhece, se já avisou e a melhor forma de contato.
+ */
+export async function showReferral(app, token) {
+  render(app, html`<div class="public-page"><div class="card">Carregando…</div></div>`);
+  let d;
+  try {
+    d = await get('/api/publico/indicacoes', { token });
+  } catch (e) {
+    render(app, html`<div class="public-page"><header><span class="brand-logo" role="img" aria-label="Vero Consórcios"></span></header><div class="card"><h1>Link indisponível</h1><p>${e.message}</p></div></div>`);
+    return;
+  }
+  const company = d.company || 'Vero Consórcios';
+  const page = (body) => render(app, html`<div class="public-page"><header><span class="brand-logo" role="img" aria-label="${company}"></span><h1>Indique quem você gosta</h1></header>${body}</div>`);
+  if (!d.remaining) {
+    page(html`<div class="card"><p>Você já enviou o máximo de indicações por este link. Obrigado! Se quiser indicar mais alguém, fale com ${d.consultant || 'seu especialista'}.</p></div>`);
+    return;
+  }
+  const max = Math.min(d.max_per_send, d.remaining);
+  const radios = (name, items) => html`<div class="radio-row">${items.map((o) => html`<label class="radio-pill"><input type="radio" name="${name}" value="${o.value}"> ${o.label}</label>`)}</div>`;
+  const rowTpl = (i) => html`<fieldset class="refpub-row" data-row="${i}"><div class="refpub-head"><strong>Indicação ${i}</strong>${i > 1 ? html`<button type="button" class="btn small ghost" data-remove>Remover</button>` : ''}</div>
+    <div class="grid">
+      ${field({ name: `name_${i}`, label: 'Nome completo', required: true, full: true })}
+      ${field({ name: `phone_${i}`, label: 'Telefone com DDD', type: 'tel', required: true, placeholder: '(11) 98765-4321' })}
+      ${field({ name: `email_${i}`, label: 'E-mail (opcional)', type: 'email' })}
+      ${field({ name: `proximity_${i}`, label: 'Grau de proximidade', type: 'select', options: d.proximity, required: true })}
+      ${field({ name: `known_from_${i}`, label: 'De onde vocês se conhecem', type: 'select', options: d.known_from, required: true })}
+      <fieldset class="field full" data-radio="prior_notice_${i}"><legend>Você já avisou essa pessoa que vamos entrar em contato? <span class="req">*</span></legend>${radios(`prior_notice_${i}`, [{ value: 'sim', label: 'Sim' }, { value: 'nao', label: 'Não' }])}</fieldset>
+      <fieldset class="field full" data-radio="best_contact_${i}"><legend>Melhor forma de contato <span class="req">*</span></legend>${radios(`best_contact_${i}`, d.best_contact)}</fieldset>
+    </div></fieldset>`;
+  page(html`<form class="card" id="ref" novalidate>
+      <p>Olá, ${d.first_name}! Que bom ter você com a gente. Indique pessoas que também querem conquistar um imóvel, um carro ou organizar o patrimônio com planejamento. ${d.consultant ? `${d.consultant} e o time ${company}` : `O time ${company}`} vai cuidar de cada uma com o mesmo cuidado que teve com você.</p>
+      <div data-rows>${rowTpl(1)}</div>
+      <button type="button" class="btn ghost" data-add>+ Adicionar outra indicação</button>
+      <label class="check consents"><input type="checkbox" name="consent"> As pessoas indicadas me conhecem e podem ser contatadas pela equipe ${company} sobre consórcio e planejamento patrimonial. Os dados são usados só para esse contato (LGPD).</label>
+      <div class="modal-error" hidden></div>
+      <div class="form-actions"><button class="btn primary" type="submit">Enviar indicações</button></div>
+      <p class="small muted">Você pode enviar até ${max} indicação(ões) agora. Link válido até ${fmtDateTime(d.expires_at)}.</p>
+    </form>`);
+  const form = $('#ref', app);
+  const rowsBox = $('[data-rows]', form);
+  let seq = 1;
+  const count = () => rowsBox.querySelectorAll('[data-row]').length;
+  const syncAdd = () => ($('[data-add]', form).hidden = count() >= max);
+  syncAdd();
+  on(form, 'click', '[data-add]', () => {
+    if (count() >= max) return;
+    seq += 1;
+    const tmp = document.createElement('div');
+    render(tmp, rowTpl(seq));
+    const el = tmp.firstElementChild;
+    rowsBox.appendChild(el);
+    el.querySelector('input')?.focus();
+    syncAdd();
+  });
+  on(form, 'click', '[data-remove]', (e, b) => {
+    b.closest('[data-row]').remove();
+    rowsBox.querySelectorAll('[data-row]').forEach((el, i) => (el.querySelector('.refpub-head strong').textContent = `Indicação ${i + 1}`));
+    syncAdd();
+  });
+  const fieldError = (el, msg) => {
+    const box = el.closest('.field');
+    if (!box) return;
+    let s = box.querySelector('.field-error');
+    if (!s && msg) {
+      s = document.createElement('small');
+      s.className = 'field-error';
+      box.appendChild(s);
+    }
+    if (s) s.textContent = msg || '';
+    box.classList.toggle('invalid', !!msg);
+  };
+  form.addEventListener('input', (e) => {
+    if (/^phone_/.test(e.target.name)) e.target.value = maskPhone(e.target.value);
+    if (e.target.closest('.field.invalid')) fieldError(e.target, '');
+  });
+  // O aviso geral some quando não sobra nenhum campo destacado
+  const clearErr = () => !form.querySelector('.missing, .field.invalid') && ($('.modal-error', form).hidden = true);
+  form.addEventListener('change', (e) => {
+    e.target.closest('.missing')?.classList.remove('missing');
+    clearErr();
+  });
+  form.addEventListener('input', clearErr);
+  form.addEventListener('focusout', (e) => {
+    const el = e.target;
+    if (/^phone_/.test(el.name)) fieldError(el, el.value && !validPhone(el.value) ? 'Telefone com DDD: (11) 98765-4321.' : '');
+    if (/^email_/.test(el.name)) fieldError(el, el.value && !validEmail(el.value) ? 'E-mail inválido.' : '');
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('.modal-error', form);
+    err.hidden = true;
+    const all = formData(form);
+    const rows = [];
+    let first = null;
+    const flag = (el, msg) => {
+      if (!el) return;
+      if (el.matches('fieldset')) el.classList.add('missing');
+      else fieldError(el, msg);
+      first = first || el;
+    };
+    for (const row of rowsBox.querySelectorAll('[data-row]')) {
+      const i = row.dataset.row;
+      const r = { name: all[`name_${i}`], phone: all[`phone_${i}`], email: all[`email_${i}`], proximity: all[`proximity_${i}`], known_from: all[`known_from_${i}`], prior_notice: all[`prior_notice_${i}`], best_contact: all[`best_contact_${i}`] };
+      if (String(r.name || '').trim().length < 3) flag(form.elements[`name_${i}`], 'Informe o nome completo.');
+      if (!validPhone(r.phone)) flag(form.elements[`phone_${i}`], 'Telefone com DDD: (11) 98765-4321.');
+      if (r.email && !validEmail(r.email)) flag(form.elements[`email_${i}`], 'E-mail inválido.');
+      if (!r.proximity) flag(form.elements[`proximity_${i}`], 'Escolha o grau de proximidade.');
+      if (!r.known_from) flag(form.elements[`known_from_${i}`], 'Escolha de onde vocês se conhecem.');
+      if (!r.prior_notice) flag(row.querySelector(`[data-radio="prior_notice_${i}"]`));
+      if (!r.best_contact) flag(row.querySelector(`[data-radio="best_contact_${i}"]`));
+      if (r.best_contact === 'email' && !r.email) flag(form.elements[`email_${i}`], 'Para contato por e-mail, informe o e-mail.');
+      rows.push(r);
+    }
+    if (!all.consent) flag($('.consents', form));
+    if (first) {
+      err.hidden = false;
+      err.textContent = !all.consent && first.matches('.consents') ? 'Confirme que as pessoas indicadas podem ser contatadas.' : 'Confira os campos destacados.';
+      first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const r = await post('/api/publico/indicacoes', { token, consent: true, rows });
+      page(html`<div class="card"><h2>Obrigado, ${d.first_name}!</h2><p>Recebemos ${r.received} indicação(ões). ${d.consultant || 'Nosso time'} vai entrar em contato com cada pessoa${rows.some((x) => x.prior_notice === 'nao') ? ' com todo o cuidado, já que algumas ainda não foram avisadas' : ''}.</p>
+        ${d.remaining - r.received > 0 ? html`<p><a class="btn ghost" href="${location.href}" data-again>Indicar mais pessoas</a></p>` : ''}</div>`);
+      $('[data-again]', app)?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        showReferral(app, token);
+      });
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.message;
+      btn.disabled = false;
     }
   });
 }

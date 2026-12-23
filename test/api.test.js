@@ -4733,6 +4733,12 @@ test('Tela Pós-venda: resumo da proposta na ficha, estratégia por cota com rec
   assert.equal(sent.data.received, 2);
   const recs = (await call('c2', 'GET', `/api/cadastros/${c.data.id}/recomendacoes`)).data.rows;
   assert.ok(recs.some((x) => x.name === 'Ana Indicada Silva' && x.via === 'link' && x.proximity === 'amigo' && x.prior_notice === 1));
+  // O salvamento automático da aba Recomendações (só nome e contatos) mantém os detalhes informados pelo cliente
+  const linkNote = recs.find((x) => x.name === 'Ana Indicada Silva').notes;
+  assert.match(linkNote, /Pelo link de indicações/);
+  const kept = (await call('c2', 'PUT', `/api/cadastros/${c.data.id}/recomendacoes`, { rows: recs.map((x) => ({ id: x.id, name: x.name, phone: x.phone, whatsapp: x.whatsapp, email: x.email })) })).data.rows;
+  assert.equal(kept.find((x) => x.name === 'Ana Indicada Silva').notes, linkNote);
+  assert.equal(kept.find((x) => x.name === 'Ana Indicada Silva').via, 'link');
   ir = await ref();
   assert.equal(ir.status, 'respondido');
   assert.equal(ir.received, 2);

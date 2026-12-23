@@ -804,7 +804,7 @@ function listNps(db, contactId) {
     .all(contactId)
     .map(({ token_hash, ...r }) => {
       const status = npsStatus(r, now);
-      return { ...r, token: status === 'pendente' ? r.token : null, answers: r.answers ? JSON.parse(r.answers) : null, status };
+      return { ...r, token: status === 'pendente' ? r.token : null, answers: r.answers ? JSON.parse(r.answers) : null, open_answers: r.open_answers ? JSON.parse(r.open_answers) : null, alert_reasons: r.alert_reasons ? JSON.parse(r.alert_reasons) : [], status };
     });
 }
 

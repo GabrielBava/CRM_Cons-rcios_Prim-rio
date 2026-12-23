@@ -599,7 +599,10 @@ const RENDER = {
       ${field({ name: 'formalization_sla_days', label: 'Prazo da formalização pelo especialista (dias após o pagamento)', type: 'number', value: s.formalization_sla_days, min: 1, help: 'Comprovante anexado e alocação da cota informada.' })}
       ${field({ name: 'formalization_bonus_pct', label: 'Bônus de formalização (% do crédito)', type: 'number', value: s.formalization_bonus_pct, min: 0, step: '0.01', help: '0 = sem bônus. Pago ao especialista que fez a formalização no prazo.' })}
       ${field({ name: 'postsale_referral_min_nps', label: 'Pedir indicações a partir da nota NPS', type: 'number', value: s.postsale_referral_min_nps, min: 0, help: '9 = só promotores.' })}
-      <h4 class="full">Linha do tempo do pós-venda (dias após a confirmação da venda)</h4>
+      ${field({ name: 'referral_min_score', label: 'E score dos pilares mínimo (%)', type: 'number', value: s.referral_min_score ?? 80, min: 0, help: 'Satisfação mínima para o cliente ficar apto a indicar (0 a 100).' })}
+      ${field({ name: 'nps_interval_days', label: 'Nova pesquisa de satisfação a cada (dias)', type: 'number', value: s.nps_interval_days ?? 90, min: 30, help: 'Depois da 1ª pesquisa da régua (ex.: 60 ou 90 dias).' })}
+      ${field({ name: 'nps_alert_emails', label: 'E-mails da direção para os alertas de NPS', value: (s.nps_alert_emails || []).join(', '), full: true, help: 'Separe por vírgula. Também recebem os administradores ativos e o líder do time do especialista (o especialista não recebe).' })}
+      <h4 class="full">Régua de onboarding do pós-venda (dias após a confirmação da venda)</h4>
       ${(state.meta.options.etapa_pos_venda || []).filter((o) => o.active !== 0).map((o) => field({ name: `pd.${o.value}`, label: `D+ · ${o.label}`, type: 'number', value: s.postsale_days?.[o.value] ?? 0, min: 0 }))}
     </div><button class="btn primary" type="submit">Salvar fluxo</button></form>
     <form class="card" id="docs"><h3>Documentos obrigatórios para a venda</h3>

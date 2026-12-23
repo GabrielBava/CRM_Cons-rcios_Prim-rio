@@ -132,13 +132,16 @@ function previewBackLink(show) {
 
 async function boot() {
   stopNotifications();
-  previewBackLink(/^#\/(ficha|nps)\//.test(location.hash));
+  previewBackLink(/^#\/(ficha|nps|indicar)\//.test(location.hash));
   // Link enviado ao cliente: página pública, sem login
   const pub = location.hash.match(/^#\/ficha\/([A-Za-z0-9_-]+)/);
   if (pub) return publicForm.show(app, pub[1]);
   // Pesquisa de satisfação enviada ao cliente: página pública, sem login
   const nps = location.hash.match(/^#\/nps\/([A-Za-z0-9_-]+)/);
   if (nps) return publicForm.showNps(app, nps[1]);
+  // Indicações (link do pós-venda enviado pelo WhatsApp): página pública, sem login
+  const ind = location.hash.match(/^#\/indicar\/([A-Za-z0-9_-]+)/);
+  if (ind) return publicForm.showReferral(app, ind[1]);
   // Proposta on-line enviada ao cliente (link rastreável): os links antigos (#/proposta/<código>) abrem a página nova
   const prop = location.hash.match(/^#\/proposta\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (prop) return location.replace(`${location.pathname.replace(/[^/]*$/, '')}proposta/${prop[1]}${prop[2] ? `?${prop[2]}` : ''}`);
@@ -473,7 +476,7 @@ function setupSearch() {
 
 let currentCleanup = null;
 async function route() {
-  if (/^#\/(ficha|nps|proposta)\//.test(location.hash)) return boot();
+  if (/^#\/(ficha|nps|indicar|proposta)\//.test(location.hash)) return boot();
   previewBackLink(false);
   if (!state.meta) return boot();
   if (!$('#view')) shell();

@@ -312,14 +312,16 @@ function seedDemo(db, password) {
           record.saveBidStrategy(db, owner, r.contract.id, { will_bid: true, bid_type: 'livre', bid_pct: 25, use_embedded: true, use_fgts: true, notes: 'Ofertar a partir da 6ª assembleia.' });
           const n = record.createNps(db, owner, id, { contract_id: r.contract.id });
           record.publicNpsForm(db, n.token);
-          record.publicNpsSubmit(db, n.token, { score: 9, answers: { atendimento: 5, clareza: 4, agilidade: 4, confianca: 5 }, comment: 'Atendimento muito atencioso.' });
+          record.publicNpsSubmit(db, n.token, { score: 9, answers: { marca: 5, processo: 4, venda: 5, atendimento: 5, clareza: 4, onboarding: 5, estrategia: 4 }, open: { destaque: 'Atendimento muito atencioso e a explicação das assembleias.' } });
+          // Parcelas: dia base 10, boleto; a competência passada ficou em aberto (aparece em Inadimplência)
+          require('./services/clients').updateContract(db, admin, r.contract.id, { due_day: 10, installment_value: 1480, payment_method: 'boleto' });
         } else {
           // Cancelamento dentro dos 7 dias: comissão futura cancelada e índice do especialista atualizado
           sales.registerCancellation(db, gestor, r.sale.id, { cancelled_on: dateAgo(1), reason: 'arrependimento_7_dias', description: 'Cliente desistiu no prazo de arrependimento: decidiu esperar a venda de outro imóvel.', responsible_id: owner.id });
           // Pesquisa de satisfação respondida com nota baixa (detrator sem tratativa: aparece nos alertas do pós-venda)
           const n = record.createNps(db, owner, id, {});
           record.publicNpsForm(db, n.token);
-          record.publicNpsSubmit(db, n.token, { score: 4, reason: 'expectativa_contemplacao', answers: { atendimento: 4, clareza: 2, agilidade: 3, confianca: 2 }, comment: 'Entendi que seria contemplado mais rápido.' });
+          record.publicNpsSubmit(db, n.token, { score: 4, reason: 'expectativa_contemplacao', answers: { marca: 4, processo: 3, venda: 3, atendimento: 4, clareza: 2, onboarding: 3, estrategia: 2 }, open: { gargalo: 'Entendi que seria contemplado mais rápido.' } });
         }
       }
       if (i === 15) {
