@@ -1069,7 +1069,12 @@ const DEFAULT_SETTINGS = {
   // Indicações só são pedidas para clientes com NPS a partir desta nota (promotores = 9)
   postsale_referral_min_nps: 9,
   // Linha do tempo do pós-venda: D+N (dias corridos a partir da confirmação da venda) de cada etapa
-  postsale_days: { primeira_parcela: 0, onboarding: 1, acesso_cliente: 5, recebimento_boletos: 7, estrategia_lance: 10, preferencias_contato: 15, nps: 30, indicacao: 35 },
+  postsale_days: { onboarding: 1, acesso_cliente: 5, estrategia_lance: 10, nps: 45, indicacao: 50, relacionamento: 60 },
+  // Pós-venda: nova pesquisa a cada N dias; e-mails da direção para alertas de insatisfação; indicações a partir do score de pilares
+  nps_interval_days: 90,
+  nps_alert_emails: [],
+  referral_min_score: 80,
+  referral_link_days: 30,
   roleta: { mode: 'sequencial', auto: true, participants: [], last_user_id: null, first_contact_hours: 1 },
   // Leads de formulário (Meta Ads, Instagram, Facebook, LinkedIn, TikTok, landing page e site) entram direto em "Tentativa de contato"
   auto_tentativa_origins: ['meta_ads', 'instagram', 'facebook', 'linkedin', 'tiktok', 'landing_page', 'site'],
@@ -1408,6 +1413,35 @@ function seedDefaults(db) {
     db.exec("UPDATE products SET person_type = 'ambas' WHERE person_type IS NULL");
     db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v17_planos', 'true')").run();
   }
+  // v18 (Tela Pós-venda): régua de onboarding em 6 etapas (kanban), tipos de documento do pós-venda e listas das indicações
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migr_v18_posvenda'").get()) {
+    const steps = [['onboarding', 'Onboarding (kit)'], ['acesso_cliente', 'Acessos'], ['estrategia_lance', 'Estratégia'], ['nps', 'Satisfação'], ['indicacao', 'Indicações'], ['relacionamento', 'Relacionamento']];
+    const keep = new Set(steps.map(([v]) => v));
+    steps.forEach(([value, label], i) => {
+      const cur = db.prepare("SELECT id FROM options WHERE list = 'etapa_pos_venda' AND value = ?").get(value);
+      if (cur) db.prepare('UPDATE options SET label = ?, position = ?, active = 1 WHERE id = ?').run(label, i, cur.id);
+      else db.prepare("INSERT INTO options (list, value, label, position, active, flags) VALUES ('etapa_pos_venda', ?, ?, ?, 1, '{}')").run(value, label, i);
+    });
+    let pos = steps.length;
+    for (const o of db.prepare("SELECT id, value FROM options WHERE list = 'etapa_pos_venda' ORDER BY position, id").all()) {
+      if (!keep.has(o.value)) db.prepare('UPDATE options SET active = 0, position = ? WHERE id = ?').run(pos++, o.id);
+    }
+    // Prazos D+N da nova régua (NPS oficial em D+45, como na planilha de pilares); valores alterados pelo administrador ficam
+    const days = getSetting(db, 'postsale_days') || {};
+    const next = { ...days };
+    if (next.nps == null || next.nps === 30) next.nps = 45;
+    if (next.indicacao == null || next.indicacao === 35) next.indicacao = 50;
+    if (next.relacionamento == null) next.relacionamento = 60;
+    db.prepare("INSERT INTO settings (key, value) VALUES ('postsale_days', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
+    const add = (list, items) => {
+      let p = db.prepare('SELECT COALESCE(MAX(position), -1) AS p FROM options WHERE list = ?').get(list).p;
+      for (const [value, label] of items) if (!db.prepare('SELECT 1 FROM options WHERE list = ? AND value = ?').get(list, value)) db.prepare("INSERT INTO options (list, value, label, position, flags) VALUES (?, ?, ?, ?, '{}')").run(list, value, label, ++p);
+    };
+    add('tipo_documento', [['recibo_lance', 'Comprovante ou recibo de lance'], ['comprovante_parcela', 'Comprovante de pagamento da parcela']]);
+    add('proximidade_indicacao', [['familia', 'Família'], ['amigo', 'Amigo próximo'], ['trabalho', 'Colega de trabalho'], ['negocios', 'Cliente, sócio ou fornecedor'], ['conhecido', 'Conhecido']]);
+    add('onde_conhece_indicacao', [['familia', 'Família'], ['trabalho', 'Trabalho'], ['estudos', 'Escola ou faculdade'], ['vizinhanca', 'Vizinhança ou condomínio'], ['comunidade', 'Igreja, clube ou academia'], ['redes', 'Redes sociais'], ['outro', 'Outro']]);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v18_posvenda', 'true')").run();
+  }
   // Central de documentos: pastas padrão (o administrador cria subpastas dentro delas)
   if (db.prepare('SELECT COUNT(*) AS n FROM doc_folders').get().n === 0) {
     const ins = db.prepare('INSERT INTO doc_folders (name, description, position, system, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)');
@@ -1489,8 +1523,20 @@ const ADDED_COLUMNS = {
     ['active', 'INTEGER NOT NULL DEFAULT 1'], ['inactive_reason', 'TEXT'], ['inactivated_at', 'TEXT'],
     ['assigned_at', 'TEXT'], ['assigned_by', 'INTEGER REFERENCES users(id)'],
     ['postsale_owner_id', 'INTEGER REFERENCES users(id)'], ['postsale_started_at', 'TEXT'],
+    // Ficha cadastral: órgão emissor do RG, dados bancários, preferência de pagamento e ligação de confirmação
+    ['rg_issuer', 'TEXT'], ['bank_name', 'TEXT'], ['bank_agency', 'TEXT'], ['bank_account', 'TEXT'],
+    ['pay_first_method', 'TEXT'], ['pay_method', 'TEXT'], ['confirm_call_at', 'TEXT'],
+    // Indicações do pós-venda: situação da coleta e link para o cliente enviar as indicações
+    ['referral_status', 'TEXT'], ['referral_status_at', 'TEXT'], ['referral_token_hash', 'TEXT'], ['referral_token', 'TEXT'],
+    ['referral_link_expires_at', 'TEXT'], ['referral_link_sent_at', 'TEXT'],
   ],
-  nps_surveys: [['dissatisfaction_reason', 'TEXT'], ['treated_at', 'TEXT'], ['treated_by', 'INTEGER REFERENCES users(id)'], ['treatment_notes', 'TEXT']],
+  nps_surveys: [['dissatisfaction_reason', 'TEXT'], ['treated_at', 'TEXT'], ['treated_by', 'INTEGER REFERENCES users(id)'], ['treatment_notes', 'TEXT'],
+    // NPS por pilares: score 0–100 (média ponderada × 20), respostas abertas, alerta de insatisfação e e-mail à direção
+    ['pillar_score', 'REAL'], ['open_answers', 'TEXT'], ['alert', 'INTEGER NOT NULL DEFAULT 0'], ['alert_reasons', 'TEXT'],
+    ['alert_email_at', 'TEXT'], ['alert_email_status', 'TEXT'], ['version', 'INTEGER NOT NULL DEFAULT 1'], ['treatment_feedback', 'TEXT']],
+  bid_strategies: [['embedded_pct', 'REAL'], ['attachment_id', 'INTEGER']],
+  bid_strategy_history: [['embedded_pct', 'REAL'], ['attachment_id', 'INTEGER']],
+  referrals: [['removed_at', 'TEXT'], ['via', 'TEXT'], ['proximity', 'TEXT'], ['known_from', 'TEXT'], ['prior_notice', 'INTEGER'], ['best_contact', 'TEXT'], ['consent_at', 'TEXT']],
   addresses: [['notes', 'TEXT']],
   users: [
     ['modules', "TEXT NOT NULL DEFAULT '{}'"], ['phone', 'TEXT'], ['whatsapp', 'TEXT'], ['job_title', 'TEXT'], ['birth_date', 'TEXT'],
@@ -1535,6 +1581,8 @@ const ADDED_COLUMNS = {
     ['token', 'TEXT'], ['first_used_at', 'TEXT'], ['access_count', 'INTEGER NOT NULL DEFAULT 0'], ['revoked_by', 'INTEGER'], ['revoke_reason', 'TEXT'],
     // Ficha protegida pelos 4 últimos dígitos do celular: chave de acesso temporária, tentativas e bloqueio
     ['verify_hash', 'TEXT'], ['verify_expires_at', 'TEXT'], ['verify_fails', 'INTEGER NOT NULL DEFAULT 0'], ['verify_locked_until', 'TEXT'], ['verified_at', 'TEXT'],
+    // Rascunho salvo automaticamente (sem validação), aceite da LGPD na conclusão e pedidos de suporte pela ficha
+    ['draft', 'TEXT'], ['draft_at', 'TEXT'], ['consent_at', 'TEXT'], ['consents', 'TEXT'], ['support_count', 'INTEGER NOT NULL DEFAULT 0'], ['support_last_at', 'TEXT'],
   ],
   opportunities: [
     ['triage', 'TEXT'], ['triaged_at', 'TEXT'], ['triaged_by', 'INTEGER REFERENCES users(id)'],
@@ -1554,7 +1602,6 @@ const ADDED_COLUMNS = {
   attachments: [['description', 'TEXT'], ['purpose', 'TEXT']],
   // IA Vero: cada "Nova conversa" do chat é uma conversa (thread) própria
   ai_messages: [['thread', 'TEXT']],
-  referrals: [['removed_at', 'TEXT']],
 
   diagnostics: [['pricing', 'TEXT']],
   proposals: [
@@ -1596,6 +1643,8 @@ const ADDED_COLUMNS = {
     ['seller_id', 'INTEGER REFERENCES users(id)'], ['sale_value', 'REAL'],
     ['installment_initial', 'REAL'], ['adhesion_date', 'TEXT'], ['next_readjustment_date', 'TEXT'], ['available_credit', 'REAL'],
     ['contemplation_credit', 'REAL'], ['net_to_pay', 'REAL'], ['client_choice', 'TEXT'],
+    // Meio de pagamento das parcelas (painel de inadimplência)
+    ['payment_method', 'TEXT'],
   ],
   administrators: [['portal_password_enc', 'TEXT'], ['portal_password_updated_at', 'TEXT'], ['portal_password_updated_by', 'INTEGER'],
     // Dia padrão da assembleia e limite de subida (vencimento do boleto/adesão) no mês; cada plano pode ter os seus
@@ -1988,6 +2037,39 @@ CREATE TABLE IF NOT EXISTS bid_strategy_history (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bid_hist_contract ON bid_strategy_history(contract_id, created_at);
+
+-- Inadimplência (pós-venda): situação de cada parcela por cota e competência (mês/ano) e o histórico das ações
+CREATE TABLE IF NOT EXISTS installment_records (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'aguardando_validacao',
+  amount REAL,
+  paid_at TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  first_by INTEGER REFERENCES users(id),
+  first_at TEXT,
+  validated_by INTEGER REFERENCES users(id),
+  validated_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (contract_id, competence)
+);
+CREATE TABLE IF NOT EXISTS installment_events (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT,
+  kind TEXT NOT NULL,
+  channel TEXT,
+  notes TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inst_events_contract ON installment_events(contract_id, created_at);
 
 -- =====================================================================
 -- Financeiro da empresa (contas a pagar e a receber). Não confundir com finance_entries,

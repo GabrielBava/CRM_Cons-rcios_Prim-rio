@@ -797,54 +797,87 @@ export async function prevenda(box, c, reload) {
 
 const NPS_STATUS = { pendente: ['Aguardando resposta', 'warn'], respondida: ['Respondida', 'ok'], expirada: ['Expirada', 'muted'], cancelada: ['Cancelada', 'danger'] };
 export const npsCategory = (n) => (n >= 9 ? ['Promotor', 'ok'] : n >= 7 ? ['Neutro', 'warn'] : ['Detrator', 'danger']);
-export const NPS_ANSWER_LABELS = { atendimento: 'Atendimento do consultor', clareza: 'Clareza das informações', agilidade: 'Agilidade da contratação', confianca: 'Confiança na empresa' };
-const BID_TYPES = { embutido: 'Embutido', fixo: 'Fixo', livre: 'Livre' };
+// Pilares da pesquisa (1 a 5) e rótulos das perguntas da versão anterior (pesquisas antigas)
+export const NPS_ANSWER_LABELS = {
+  marca: 'Empresa & Marca', processo: 'Processo (Jornada & CRM)', venda: 'Venda (R1 / Proposta)', atendimento: 'Especialista & Atendimento',
+  clareza: 'Clareza & Transparência', onboarding: 'Onboarding', estrategia: 'Estratégia de Cota',
+  agilidade: 'Agilidade (versão anterior)', confianca: 'Confiança na empresa (versão anterior)',
+};
+export const NPS_OPEN_LABELS = { gargalo: 'O que faltou', destaque: 'O que funcionou melhor', melhoria: 'O que mudaria' };
+export const npsAnswersText = (answers) => Object.entries(answers || {}).map(([k, v]) => `${NPS_ANSWER_LABELS[k] || k}: ${v}/5`).join(' · ');
+export const BID_TYPES = { embutido: 'Lance embutido', fixo: 'Lance fixo', livre: 'Lance livre', fidelidade: 'Lance fidelidade', retido: 'Lance retido/troca' };
+const pctBR = (v) => `${String(v).replace('.', ',')}%`;
 
-/** Histórico das estratégias de lance de uma carta: o que foi definido, por quem, data e hora. */
-export function bidHistoryList(history) {
-  return html`<details class="bid-history"><summary>Histórico (${history.length})</summary><ol>${history.map((h) => html`<li><strong>${bidSummary(h)}</strong><br><small class="muted">${fmtDateTime(h.created_at)} · ${h.created_by_name || '—'}${h.notes ? ` · ${h.notes}` : ''}</small></li>`)}</ol></details>`;
+/** Histórico das estratégias da cota, numerado (1, 2, 3…): o que foi definido, por quem, data, hora e o recibo. */
+export function bidHistoryList(history, { open = false } = {}) {
+  return html`<details class="bid-history" ${open ? raw('open') : ''}><summary>Histórico (${history.length})</summary><ol class="bid-seq">${history.map((h) => html`<li><span class="seq">${h.seq ?? ''}</span><div><strong>${bidSummary(h)}</strong>
+    <br><small class="muted">${fmtDateTime(h.created_at)} · ${h.created_by_name || '—'}${h.notes ? ` · ${h.notes}` : ''}</small>
+    ${h.attachment_id ? html`<br><button type="button" class="link small" data-att="${h.attachment_id}">📎 ${h.attachment_name || 'Recibo do lance'}</button>` : ''}</div></li>`)}</ol></details>`;
 }
 
 export function bidSummary(b) {
-  if (!b) return html`<span class="muted">Estratégia não cadastrada</span>`;
-  if (!b.will_bid) return html`${badge('Sem lance', 'muted')}`;
-  return html`${badge(`Lance ${BID_TYPES[b.bid_type].toLowerCase()}`, 'ok')}${b.bid_type === 'livre' ? html` <strong>${String(b.bid_pct).replace('.', ',')}%</strong> do crédito${b.use_embedded ? ' · usa embutido' : ''}${b.use_fgts ? ' · usa FGTS' : ''}` : ''}`;
+  if (!b || b.will_bid == null) return html`<span class="muted">Estratégia não cadastrada</span>`;
+  if (!b.will_bid) return html`${badge('Não vai ofertar lance', 'muted')}`;
+  return html`${badge(BID_TYPES[b.bid_type] || 'Lance', 'ok')}${b.bid_pct != null ? html` <strong>${pctBR(b.bid_pct)}</strong>` : ''}${b.embedded_pct != null ? html` · ${pctBR(b.embedded_pct)} embutido` : b.use_embedded ? ' · usa embutido' : ''}${b.use_fgts ? html` · ${badge('FGTS', 'info')}` : ''}`;
 }
 
-export function bidForm(k, b = {}) {
+/** Abre o anexo (recibo do lance, comprovante da parcela) ao clicar num botão [data-att]. */
+export function bindAttachmentLinks(root) {
+  on(root, 'click', '[data-att]', (e, b) => {
+    e.preventDefault();
+    openAttachmentFile(b.dataset.att);
+  });
+}
+
+/**
+ * Estratégia de contemplação da cota: identificação (administradora, segmento, grupo, cota e crédito), se vai ofertar
+ * lance, FGTS, tipo de lance, % de lance embutido, recibo/comprovante (PDF ou imagem) e observação. Cada registro entra
+ * no histórico numerado com quem registrou, data e hora.
+ */
+export function bidForm(k, b = {}, history = null) {
   return modal({
-    title: `Estratégia de lance — ${k.code}`,
-    body: html`<div class="kv">
-        ${kv('Categoria', catLabel(k))}${kv('Administradora', k.administrator)}
-        ${kv('Grupo / cota', `${k.group_code || '—'} / ${k.quota_code || '—'}`)}${kv('Crédito', fmtMoney(k.credit_value))}
+    title: `Estratégia de contemplação — ${k.code}`,
+    wide: true,
+    body: html`<h4 class="block-title">Identificação</h4>
+      <div class="kv">
+        ${kv('Cliente', k.contact_name)}${kv('Administradora', k.administrator)}${kv('Segmento', catLabel(k))}
+        ${kv('Grupo', k.group_code)}${kv('Cota', k.quota_code)}${kv('Crédito', fmtMoney(k.credit_value))}
       </div>
       <div class="grid">
         <fieldset class="field full"><legend>Vai ofertar lance?</legend>
-          <label class="check"><input type="radio" name="will_bid" value="sim" ${b.will_bid ? raw('checked') : ''}> Sim</label>
-          <label class="check"><input type="radio" name="will_bid" value="nao" ${b.id && !b.will_bid ? raw('checked') : ''}> Não, aguardar sorteio</label>
+          <div class="radio-row">
+            <label class="radio-pill"><input type="radio" name="will_bid" value="sim" ${b.will_bid ? raw('checked') : ''}> Sim</label>
+            <label class="radio-pill"><input type="radio" name="will_bid" value="nao" ${b.will_bid === 0 || b.will_bid === false ? raw('checked') : ''}> Não, aguardar sorteio</label>
+          </div>
         </fieldset>
         <div class="bid-on full" ${b.will_bid ? '' : raw('hidden')}><div class="grid">
           ${field({ name: 'bid_type', label: 'Tipo de lance', type: 'select', options: Object.entries(BID_TYPES).map(([value, label]) => ({ value, label })), value: b.bid_type })}
-          <div class="bid-free" ${b.bid_type === 'livre' ? '' : raw('hidden')}>${field({ name: 'bid_pct', label: 'Percentual do lance livre (% do crédito)', type: 'number', value: b.bid_pct, min: 0, step: '0.01' })}</div>
-          <div class="bid-free full" ${b.bid_type === 'livre' ? '' : raw('hidden')}>
-            ${field({ name: 'use_embedded', label: 'Vai usar lance embutido', type: 'checkbox', value: !!b.use_embedded })}
-            ${field({ name: 'use_fgts', label: 'Vai usar FGTS', type: 'checkbox', value: !!b.use_fgts })}
-          </div>
+          <div class="bid-pct" ${['livre', 'fixo'].includes(b.bid_type) ? '' : raw('hidden')}>${field({ name: 'bid_pct', label: 'Percentual do lance (% do crédito)', type: 'number', value: b.bid_pct, min: 0, max: 100, step: '0.01' })}</div>
+          ${field({ name: 'embedded_pct', label: '% de lance embutido', type: 'number', value: b.embedded_pct, min: 0, max: 100, step: '0.01', help: 'Parte do lance paga com a própria carta de crédito.' })}
+          <label class="check"><input type="checkbox" name="use_fgts" ${b.use_fgts ? raw('checked') : ''}> Vai usar FGTS</label>
         </div></div>
-        ${field({ name: 'notes', label: 'Observações', type: 'textarea', value: b.notes, full: true, rows: 2 })}
-      </div>`,
+        <div class="field full"><label>Recibo ou comprovante do lance (PDF ou imagem)</label><input type="file" name="receipt" accept="application/pdf,image/*">
+          ${b.attachment_id ? html`<small class="hint">Já anexado: <button type="button" class="link" data-att="${b.attachment_id}">${b.attachment_name || 'recibo'}</button>. Envie outro só para substituir.</small>` : html`<small class="hint">Opcional. Fica nos documentos do cliente, ligado a esta cota.</small>`}</div>
+        ${field({ name: 'notes', label: 'Observação', type: 'textarea', value: b.notes, full: true, rows: 2 })}
+      </div>
+      ${history?.length ? bidHistoryList(history, { open: true }) : ''}`,
     onMount(form) {
       const sync = () => {
         const yes = form.querySelector('input[name=will_bid]:checked')?.value === 'sim';
         $('.bid-on', form).hidden = !yes;
-        form.querySelectorAll('.bid-free').forEach((el) => (el.hidden = !(yes && form.bid_type.value === 'livre')));
+        $('.bid-pct', form).hidden = !(yes && ['livre', 'fixo'].includes(form.bid_type.value));
       };
       form.addEventListener('change', sync);
+      bindAttachmentLinks(form);
     },
-    async onSubmit(d) {
+    async onSubmit(d, form) {
       if (!d.will_bid) throw new Error('Informe se o cliente vai ofertar lance.');
-      await post(`/api/contratos/${k.id}/estrategia-lance`, { ...d, will_bid: d.will_bid === 'sim' });
-      toast('Estratégia de lance salva.');
+      const file = form?.receipt?.files?.[0];
+      if (file && file.size > 8 * 1024 * 1024) throw new Error('O recibo deve ter até 8 MB.');
+      const body = { will_bid: d.will_bid === 'sim', bid_type: d.bid_type, bid_pct: d.bid_pct, embedded_pct: d.embedded_pct, use_fgts: !!d.use_fgts, notes: d.notes };
+      if (file) body.receipt = { filename: file.name, mime: file.type, content_base64: await fileToBase64(file) };
+      await post(`/api/contratos/${k.id}/estrategia-lance`, body);
+      toast('Estratégia de contemplação salva.');
       return true;
     },
   });
@@ -859,13 +892,13 @@ export async function posvenda(box, c, reload) {
     <section class="card"><h3>Funil de pós-venda</h3>
       ${c.relationship !== 'cliente' ? html`<p class="hint">Começa na confirmação da venda (cota alocada).</p>` : ''}
       <div data-tl>${timelineList(c.post_sale, { w: w && c.relationship === 'cliente' })}</div>
-      <p class="hint">Prazos D+N a partir da confirmação da venda. A 1ª parcela é marcada pelo comprovante, a estratégia de lance ao salvá-la e o NPS quando o cliente responde; a indicação só é pedida para promotores.</p>
+      <p class="hint">Régua de onboarding com prazos D+N a partir da confirmação da venda: Onboarding (kit), Acessos, Estratégia, Satisfação, Indicações e Relacionamento. A estratégia é marcada ao salvá-la e o NPS quando o cliente responde; as indicações só são pedidas com a régua em dia e a satisfação acima do mínimo.</p>
     </section>
     <section class="card"><div class="section-head"><h3>Pesquisa de satisfação (NPS)</h3>
         ${w && c.active !== 0 && !pending ? html`<button class="btn primary" data-act="nps-new">Gerar link da pesquisa</button>` : ''}</div>
-      ${last ? html`<div class="nps-last"><div class="nps-score ${npsCategory(last.score)[1]}">${last.score}</div><div><strong>${npsCategory(last.score)[0]}</strong> · respondida em ${fmtDate(last.answered_at)}${last.comment ? html`<br><em>"${last.comment}"</em>` : ''}</div></div>` : html`<p class="muted">Nenhuma pesquisa respondida ainda.</p>`}
+      ${last ? html`<div class="nps-last"><div class="nps-score ${npsCategory(last.score)[1]}">${last.score}</div><div><strong>${npsCategory(last.score)[0]}</strong> · respondida em ${fmtDate(last.answered_at)}${last.pillar_score != null ? html` · pilares <strong>${String(last.pillar_score).replace('.', ',')}%</strong>` : ''}${last.alert ? html` ${badge('Alerta de insatisfação', 'danger')}` : ''}${last.comment ? html`<br><em>"${last.comment}"</em>` : ''}</div></div>` : html`<p class="muted">Nenhuma pesquisa respondida ainda.</p>`}
       ${pending ? html`<div class="alert">Pesquisa ${pending.code} aguardando resposta até ${fmtDateTime(pending.expires_at)}. ${pending.first_access_at ? `Aberta pelo cliente em ${fmtDateTime(pending.first_access_at)}.` : 'Ainda não aberta pelo cliente.'}</div>${pending.token ? copyBox(pageUrl(`nps/${pending.token}`)) : ''}` : ''}
-      <p class="hint">O cliente responde a nota de 0 a 10 e avalia atendimento, clareza, agilidade e confiança. Notas de 0 a 6 criam uma tarefa de pós-venda para o responsável. Pesquisas não são excluídas: apenas canceladas, com justificativa.</p>
+      <p class="hint">O cliente dá a nota de 0 a 10 e avalia de 1 a 5 os 7 pilares (marca, processo, venda, atendimento, clareza, onboarding e estratégia da cota). Detrator (0 a 6) ou pilar em 3 ou menos geram alerta, tarefa de tratativa e e-mail para a direção e o líder. Pesquisas não são excluídas: apenas canceladas, com justificativa.</p>
     </section>
   </div>
   <section class="card"><h3>Histórico de pesquisas</h3>${table(
@@ -874,18 +907,18 @@ export async function posvenda(box, c, reload) {
       { label: 'Gerada', render: (n) => html`${fmtDateTime(n.created_at)}<br><small>${n.created_by_name || '—'}</small>` },
       { label: 'Situação', render: (n) => badge(NPS_STATUS[n.status][0], NPS_STATUS[n.status][1]) },
       { label: 'Acesso do cliente', render: (n) => (n.first_access_at ? html`${fmtDateTime(n.first_access_at)}${n.last_access_at && n.last_access_at !== n.first_access_at ? html`<br><small>último: ${fmtDateTime(n.last_access_at)}</small>` : ''}` : 'não acessada') },
-      { label: 'Resposta', render: (n) => (n.status === 'respondida' ? html`${badge(`Nota ${n.score}`, npsCategory(n.score)[1])} <small>${fmtDateTime(n.answered_at)}</small>${n.answers ? html`<br><small>${Object.entries(n.answers).map(([k, v]) => `${NPS_ANSWER_LABELS[k] || k}: ${v}/5`).join(' · ')}</small>` : ''}${n.comment ? html`<br><small><em>${n.comment}</em></small>` : ''}` : n.status === 'cancelada' ? html`<small>${fmtDateTime(n.cancelled_at)} · ${n.cancelled_by_name || '—'}<br>${n.cancel_reason}</small>` : '—') },
+      { label: 'Resposta', render: (n) => (n.status === 'respondida' ? html`${badge(`Nota ${n.score}`, npsCategory(n.score)[1])}${n.pillar_score != null ? html` ${badge(`Pilares ${String(n.pillar_score).replace('.', ',')}%`, n.alert ? 'danger' : 'info')}` : ''} <small>${fmtDateTime(n.answered_at)}</small>${n.answers ? html`<br><small>${npsAnswersText(n.answers)}</small>` : ''}${n.open_answers ? html`${Object.entries(n.open_answers).filter(([, v]) => v).map(([k, v]) => html`<br><small><strong>${NPS_OPEN_LABELS[k] || k}:</strong> <em>${v}</em></small>`)}` : ''}${n.comment ? html`<br><small><em>${n.comment}</em></small>` : ''}${n.treated_at ? html`<br><small class="ok-text">Tratada em ${fmtDateTime(n.treated_at)}${n.treatment_feedback ? ` · retorno: ${n.treatment_feedback}` : ''}</small>` : ''}` : n.status === 'cancelada' ? html`<small>${fmtDateTime(n.cancelled_at)} · ${n.cancelled_by_name || '—'}<br>${n.cancel_reason}</small>` : '—') },
       { label: '', render: (n) => (w && n.status === 'pendente' ? html`<button class="btn small ghost" data-nps-cancel="${n.id}">Cancelar</button>` : '') },
     ],
     c.nps_surveys,
     { emptyMsg: 'Nenhuma pesquisa gerada.' },
   )}</section>
-  <section class="card"><h3>Estratégias de lance por produto</h3>
+  <section class="card"><h3>Estratégia de contemplação por cota</h3>
     ${c.contracts.length ? html`<div class="bid-grid">${c.contracts.map((k) => {
       const b = bidOf(k);
       return html`<div class="card inner">
-        <div class="section-head"><strong>${k.sale_code ? `${k.sale_code} · ` : ''}${k.code}${k.contract_number ? ` · nº ${k.contract_number}` : ''}</strong>${w ? html`<button class="btn small" data-bid="${k.id}">${b ? 'Editar' : 'Cadastrar'} estratégia</button>` : ''}</div>
-        <div class="kv">${kv('Categoria', catLabel(k))}${kv('Administradora', k.administrator)}${kv('Grupo / cota', `${k.group_code || '—'} / ${k.quota_code || '—'}`)}${kv('Crédito', fmtMoney(k.credit_value))}</div>
+        <div class="section-head"><strong>${k.sale_code ? `${k.sale_code} · ` : ''}${k.code}${k.contract_number ? ` · nº ${k.contract_number}` : ''}</strong>${w ? html`<button class="btn small" data-bid="${k.id}">${b ? 'Registrar nova' : 'Cadastrar'} estratégia</button>` : ''}</div>
+        <div class="kv">${kv('Administradora', k.administrator)}${kv('Segmento', catLabel(k))}${kv('Grupo', k.group_code)}${kv('Cota', k.quota_code)}${kv('Crédito', fmtMoney(k.credit_value))}</div>
         <p>${bidSummary(b)}</p>
         ${b ? html`<p class="small muted">Atualizada em ${fmtDateTime(b.updated_at)} · ${b.updated_by_name || '—'}${b.notes ? ` · ${b.notes}` : ''}</p>` : ''}
         ${b?.history?.length ? bidHistoryList(b.history) : ''}
@@ -893,9 +926,10 @@ export async function posvenda(box, c, reload) {
     })}</div>` : empty('Nenhum produto contratado. A estratégia de lance é cadastrada para cada produto depois da venda.')}
   </section>
   <section class="card"><h3>Indicações</h3>
-    ${c.referrals.length ? html`<ul class="opp-list">${c.referrals.map((r) => html`<li><a href="#/leads/${r.id}">${r.code} — ${r.name}</a> <small class="muted">${fmtDate(r.created_at)}</small></li>`)}</ul>` : empty('Este cliente ainda não indicou ninguém. Registre o "Indicado por" no cadastro do novo lead.')}
+    ${c.referrals.length ? html`<ul class="opp-list">${c.referrals.map((r) => html`<li><a href="#/leads/${r.id}">${r.code} — ${r.name}</a> <small class="muted">${fmtDate(r.created_at)}</small></li>`)}</ul>` : empty('Este cliente ainda não indicou ninguém. A coleta é feita pelo link de indicações (Pós-venda › Indicações) e as indicações recebidas aparecem na aba Recomendações.')}
   </section>`);
   bindCopy(box);
+  bindAttachmentLinks(box);
   bindTimeline(box, c.id, () => c.post_sale, reload);
   on(box, 'click', '[data-act=nps-new]', async () => {
     let r = null;
@@ -929,7 +963,8 @@ export async function posvenda(box, c, reload) {
   });
   on(box, 'click', '[data-bid]', async (e, b) => {
     const k = c.contracts.find((x) => x.id === Number(b.dataset.bid));
-    if (await bidForm(k, bidOf(k) || {})) reload();
+    const cur = bidOf(k);
+    if (await bidForm({ ...k, contact_name: c.name }, cur || {}, cur?.history)) reload();
   });
 }
 

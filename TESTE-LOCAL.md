@@ -325,9 +325,27 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
 4. **Conexão BI**: Configurações › Integrações › Conexão BI › Gerar token e abra
    `http://localhost:3000/api/bi/vendas?formato=csv&token=SEU_TOKEN` no navegador.
 
-### L. Demais módulos
+### L. Pós-venda (tela geral)
 
-Painel inicial (funil visual e ranking), Agenda, Metas, Comissões, Pós-venda (NPS e estratégia de lance),
+1. Menu **Pós-venda**: o topo mostra Funil, NPS, Estratégia de lance, Inadimplência e Indicações; clique em cada um para
+   abrir a aba. Na aba Funil, troque entre **Kanban** e **Lista**.
+2. **Estratégia de lance**: na cota sem estratégia, **Cadastrar** → "Vai ofertar lance? Sim", tipo Lance livre, 30%,
+   embutido 25%, FGTS e um PDF como recibo. **Histórico** mostra os registros numerados com o recibo.
+3. **NPS**: veja as barras dos pilares contra a meta, o alerta do detrator (**Registrar tratativa** com o retorno dado ao
+   cliente) e o KPI por especialista. Na ficha do cliente (aba Pós-venda), gere uma pesquisa e abra o link no celular:
+   as 7 notas de 1 a 5 são obrigatórias; com nota até 8 aparece "o que faltou" e o motivo.
+4. **Inadimplência**: na cota em atraso, engrenagem → **Registrar baixa** sem comprovante (fica aguardando a 2ª
+   validação). Tente **Validar baixa** com o mesmo usuário (é recusado); entre como `gestora@demo.local` e valide.
+   **Histórico** mostra quem registrou e quem conferiu. Teste também **Registro de contato** e **Desfazer baixa**.
+5. **Indicações**: com a estratégia de todas as cotas cadastrada, o cliente fica apto. Engrenagem → **Enviar link pelo
+   WhatsApp**, copie o link e abra numa janela anônima: cadastre duas indicações (uma com contato por e-mail) e envie.
+   De volta ao CRM, o status fica "Respondido", o número de indicações abre a aba Recomendações do cliente e o
+   responsável recebe a tarefa e o aviso no sino.
+6. Configurações › Geral: nota mínima e score mínimo para indicar, intervalo entre pesquisas e e-mails dos alertas.
+
+### M. Demais módulos
+
+Painel inicial (funil visual e ranking), Agenda, Metas, Comissões, Pós-venda (seção L),
 Financeiro (contas a pagar e a receber), Administradoras (senha do portal), Relatórios, Usuários e Configurações.
 
 ## 3. Para colocar no ar (oficial)

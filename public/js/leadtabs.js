@@ -472,10 +472,11 @@ export async function renderReferralsTab(box, ctx) {
 function refRow(x, i, w) {
   const done = !!x.lead_contact_id;
   return html`<fieldset class="ref-row ${done ? 'done' : ''}" data-ref-row="${i}" ${x.id ? raw(`data-id="${x.id}"`) : ''}>
-    <legend><span class="ref-n">${i + 1}</span> Recomendação ${i + 1}${x.source === 'diagnostico' ? html` <span class="badge info">do diagnóstico</span>` : ''}
+    <legend><span class="ref-n">${i + 1}</span> Recomendação ${i + 1}${x.source === 'diagnostico' ? html` <span class="badge info">do diagnóstico</span>` : ''}${x.via === 'link' ? html` <span class="badge info">pelo link do cliente</span>` : ''}
       ${done ? html`<a class="badge ok ref-ok" href="#/leads/${x.lead_contact_id}" data-drawer="${x.lead_contact_id}">✓ Cadastrado no CRM · ${x.lead_code}</a>` : ''}</legend>
     <div class="ref-fields">${REF_FIELDS.map(([k, label]) => html`<input name="${k}" value="${x[k] || ''}" placeholder="${label}" aria-label="${label} da recomendação ${i + 1}" ${!w || done ? raw('readonly') : ''} ${k === 'phone' || k === 'whatsapp' ? raw('inputmode="tel"') : k === 'email' ? raw('type="email"') : ''}>`)}
       ${w && !done ? html`<button type="button" class="ref-plus" data-ref-register="${i}" title="Cadastrar esta indicação no pipeline" aria-label="Cadastrar a recomendação ${i + 1} no pipeline">${icon('adicionar', 16)}</button>` : html`<span class="ref-plus-placeholder"></span>`}</div>
+    ${x.via === 'link' && x.notes ? html`<small class="ref-note">${x.notes.replace(/^Pelo link de indicações · /, '')}</small>` : ''}
   </fieldset>`;
 }
 

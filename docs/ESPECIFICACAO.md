@@ -22,7 +22,7 @@ O menu lateral segue a estrutura de ERP do consórcio, com 17 itens. Os itens 14
 | **8. Metas** | Metas mensais de crédito e de número de vendas por especialista e por equipe, com realizado, quanto falta e ritmo por dia útil. |
 | **9. Pré-venda** | Do aceite da proposta até o boleto: link de cadastro, acompanhamento (gerada, enviada, acessada, concluída), alertas de pré-venda parada e etapas da adesão. |
 | **10. Vendas** | Vendas com ID único (`VD-`), aguardando pagamento até a confirmação com comprovante. |
-| **11. Pós-venda** | Depois do pagamento: checklist de cada cliente, satisfação (NPS) com alertas, histórico e motivos de insatisfação, e estratégias de lance com histórico (seção 14). |
+| **11. Pós-venda** | Depois do pagamento: tela geral com o topo (Funil, NPS, Estratégia de lance, Inadimplência e Indicações), régua de onboarding em kanban, NPS por pilares com alertas, estratégia de contemplação por cota, inadimplência com dupla validação e coleta de indicações por link (seção 26). |
 | **12. Comissões e cancelamentos** | Comissões do mês (o especialista vê só as suas), cancelamentos com motivo e responsável, e o índice de cancelamento por especialista. |
 | **13. Treinamentos** | Materiais em PDF, vídeo, link ou texto por tema, com questionário e acompanhamento da equipe. |
 | **14. Administradoras** | Somente administrador: identificação, contatos, portal, política de repasse e tabela de comissão. |
@@ -556,6 +556,8 @@ Vendas sem alocação depois do prazo avisam o especialista e o líder.
 
 O pedido de indicações só é feito para promotores (nota mínima configurável). Com nota abaixo, a etapa é dispensada automaticamente para tratar a satisfação primeiro.
 
+> Régua atualizada na seção 26: D+1 onboarding (kit), D+5 acessos, D+10 estratégia, D+45 satisfação, D+50 indicações e D+60 relacionamento.
+
 - **Tarefas:** a próxima etapa vira tarefa na agenda do responsável pós-venda; ao concluir uma etapa, a seguinte é criada.
 - **Alertas:** etapas atrasadas geram aviso (uma vez) e aparecem em vermelho no funil.
 - **Telas:** o funil mostra os clientes por etapa atual (com a lista como alternativa). Cada etapa pode ser marcada como feita, reaberta ou "não se aplica" (com motivo).
@@ -808,3 +810,48 @@ Regras: tipo de pessoa padrão "ambas"; um plano só PF (ou só PJ) não aceita 
 
 **Simulador com todos os dados do plano.** No simulador do CRM (Gerar proposta e menu Simulador), o especialista escolhe a administradora e o plano; o simulador preenche e trava taxa de administração, fundo de reserva, seguro, adesão, índice (pré-fixado com a taxa do plano), base do lance e base do redutor, mostra só as modalidades do plano (com o redutor de exceção), liga ou desliga o lance embutido, o fixo e a fidelidade conforme o plano e confere a faixa e o incremento do crédito (o motivo aparece embaixo do campo). O especialista informa o **crédito** e a **estratégia** (lista do CRM, obrigatória para gerar a proposta). A proposta volta ao CRM com o plano, a modalidade da lista (Redutor 50%/25% ou parcela reduzida com o %), a estratégia e o reajuste. O plano **Outros** libera todos os campos. O Simulador Vero v1 (Ferramentas) é um arquivo protegido por senha e não recebe os planos.
 
+## 26. Tela Pós-venda: topo, régua de onboarding, NPS por pilares, estratégia por cota, inadimplência e indicações
+
+**Topo da tela.** Cinco indicadores clicáveis, cada um abre a sua aba: **Funil** (clientes em andamento, com etapa atrasada e com a régua concluída), **NPS** (NPS de 12 meses, score dos pilares, alertas sem tratativa e pesquisas a enviar), **Estratégia de lance** (cotas com estratégia, sem estratégia e com recibo), **Inadimplência** (cotas em atraso e valor, vencimentos em 7 dias, baixas aguardando a 2ª validação e adimplência da competência) e **Indicações** (recebidas, clientes aptos, links aguardando e respostas). O especialista vê os seus clientes e os que tem como responsável pós-venda; o líder e o administrador veem o time e filtram por responsável.
+
+**Régua de onboarding (aba Funil).** Kanban por etapa, a partir da confirmação da venda (prazos em Configurações › Geral):
+
+| Etapa | Prazo | O que é |
+|---|---|---|
+| Onboarding (kit) | D+1 | Agenda do onboarding e kit de boas-vindas |
+| Acessos | D+5 | Acesso à cota (aplicativo) e onboarding |
+| Estratégia | D+10 | Estratégia de contemplação e preferência de contato |
+| Satisfação | D+45 | Pesquisa de satisfação (1ª da régua) |
+| Indicações | D+50 | Conhecimento do ecossistema e coleta de indicações |
+| Relacionamento | D+60 | Cadência de relacionamento, lances e suporte |
+
+Cada coluna mostra o prazo, a descrição e quantos estão atrasados; o cartão traz as vendas, a próxima etapa e o botão **Linha do tempo**. A visão **Lista** continua disponível, com a troca do responsável pós-venda.
+
+**Estratégia de contemplação por cota (aba Estratégia de lance).** Uma linha por cota: administradora e segmento, grupo, cota e código, crédito, cliente e responsável, se vai ofertar lance, FGTS, tipo de lance (embutido, fixo, livre, fidelidade ou retido/troca) com o % do crédito (livre e fixo), % de embutido, recibo, observação e o último registro. **Cadastrar/Novo registro** abre o formulário com a identificação da cota e aceita o recibo (PDF ou imagem, até 8 MB). Cada registro entra no histórico numerado (1, 2, 3…) com quem registrou, data, hora e o recibo. Filtros: busca, situação, tipo de lance, FGTS e responsável.
+
+**NPS por pilares (aba NPS).** A pesquisa (`#/nps/<token>`) tem a nota de 0 a 10 e sete pilares de 1 a 5, todos obrigatórios:
+
+| Pilar | Peso | Meta | Responsável | Ação quando fica abaixo |
+|---|---|---|---|---|
+| Empresa & Marca | 15% | 4,2 | Liderança / Marca | Ticket de reputação e revisão da comunicação |
+| Processo (Jornada & CRM) | 15% | 4,2 | Ops / Pós-venda | Auditar o SLA de handoff e os gargalos no CRM |
+| Venda (R1 / Proposta) | 15% | 4,3 | Comercial / Gestão | Revisar a gravação e a proposta com o closer |
+| Especialista & Atendimento | 15% | 4,4 | Coordenação do pós-venda | Coaching individual e plano de retorno |
+| Clareza & Transparência | 15% | 4,5 | Pós-venda / Compliance | Reunião de alinhamento de regras (obrigatória) |
+| Onboarding | 10% | 4,3 | Onboarding | Checklist de ativação e contato em 24 h |
+| Estratégia de Cota | 15% | 4,2 | Especialista de cota | Reunião de reavaliação estratégica |
+
+Perguntas abertas por condição: "o que faltou" aparece com nota até 8 ou algum pilar até 3; "o que funcionou melhor" com nota 9 ou mais ou algum pilar 4 ou mais; "o que mudaria" sempre (opcional). O **score dos pilares** é a média ponderada × 20 (0 a 100%). **Alerta** quando a nota é de detrator (0 a 6) ou algum pilar fica em 3 ou menos: tarefa de tratativa para o responsável e e-mail (texto e HTML) para os e-mails da direção configurados, os administradores ativos e o líder do time do especialista; o especialista não recebe o e-mail. A aba mostra os KPIs, as barras de cada pilar contra a meta, os alertas (registrar tratativa ou enviar pesquisa), os motivos, o **KPI por especialista** e o histórico com as respostas, a situação do e-mail e a tratativa com o **retorno dado ao cliente**. A 1ª pesquisa sai na régua e as seguintes a cada período configurado (30 a 365 dias; padrão 90).
+
+**Inadimplência (aba Inadimplência).** Uma linha por cota ativa na competência escolhida: cliente, administradora, segmento, grupo/cota, crédito, meio de pagamento (Pix, boleto, cartão ou débito), status (pago, aguardando validação, em atraso com os dias, vence hoje, a vencer, sem vencimento), competências anteriores em aberto, meses ativos, competência, vencimento (dia base da cota ou o dia da 1ª parcela) e valor da parcela. Filtros: competência, busca, vencimentos próximos (3, 7, 15 ou 30 dias), status (inadimplentes, não pagas e os demais), meio de pagamento, administradora, responsável e faixas de parcela e crédito. A engrenagem de cada linha tem:
+
+- **Registrar baixa:** com comprovante a parcela fica paga na hora; sem comprovante fica aguardando a 2ª validação, que precisa ser feita por outra pessoa do time (dupla validação). Aceita competências anteriores em aberto.
+- **Validar baixa**, **Anexar comprovante** (confirma a baixa pendente), **Registro de contato** (ligação, WhatsApp ou e-mail, com o que foi combinado; atalhos para o WhatsApp, a ligação e o e-mail), **Observação** e **Meio de pagamento**.
+- **Histórico:** baixas por competência (quem registrou, data da confirmação e quem conferiu, comprovante) e todos os registros.
+- **Desfazer baixa:** só líder ou administrador, com motivo; fica no histórico.
+
+A parcela paga aqui também baixa o lançamento da mesma competência no Financeiro do cliente.
+
+**Indicações (aba Indicações).** Checklist por cliente com três bolinhas (verde = concluída, amarela = em andamento, sem cor = não realizada): onboarding, estratégia e pesquisa. O cliente fica **apto** com as três concluídas, NPS a partir da nota mínima (padrão 9) e score dos pilares a partir do mínimo (padrão 80%); o motivo aparece quando não está apto. Status da coleta: não iniciada, link enviado, respondido, sem retorno e concluída ("concluída" marca a etapa Indicações da régua). A engrenagem tem **Enviar link pelo WhatsApp** (mensagem com o nome do cliente, editável, botão para abrir o WhatsApp e copiar), **Liberar coleta antes da régua** (líder ou administrador, com justificativa), **Alterar status** e **Ver indicações recebidas**. A página do cliente (`#/indicar/<token>`, validade configurável, padrão 30 dias) recebe várias indicações por envio (até 10, e 50 por link): nome completo, telefone com DDD, e-mail opcional (obrigatório se a melhor forma de contato for e-mail), grau de proximidade, de onde se conhecem, se o cliente já avisou a pessoa e a melhor forma de contato, com o consentimento (LGPD). As indicações entram na aba Recomendações do cliente (com o selo "pelo link do cliente" e os detalhes informados), geram a tarefa "Cadastrar as indicações" para o responsável e um aviso no sino que abre a aba.
+
+**Configurações › Geral.** Nota mínima e score mínimo para indicar, intervalo entre pesquisas, e-mails da direção para os alertas e os prazos da régua.
