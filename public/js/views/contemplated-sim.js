@@ -33,8 +33,7 @@ export async function show(view, { cfg, params = {} }) {
     <ol class="ct-steps">
       <li class="ct-step" data-step-client></li>
       <li class="ct-step" data-step-cards></li>
-      <li class="ct-step"><header><span class="ct-step-n">3</span><h2>Resumo e proposta</h2></header>
-        ${commissionRuler(cfg, ctx.commission(), { compact: true })}
+      <li class="ct-step"><header><span class="ct-step-n">3</span><h2>Resumo e proposta</h2>${commissionRuler(cfg, ctx.commission(), { inline: true })}</header>
         <div data-step-sum></div></li>
     </ol>
   </div>`);

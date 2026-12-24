@@ -435,24 +435,153 @@ async function sendToChat(db, instId, chat, text) {
     if (cfg.sandbox) return { simulated: true, wamid: null };
     throw badRequest('O servidor do WhatsApp Lite não está configurado.');
   }
-  const r = await evo(cfg, 'POST', `/message/sendText/${inst.instance_key}`, { number: to, text }, 20000);
+  let r;
+  try {
+    r = await evo(cfg, 'POST', `/message/sendText/${inst.instance_key}`, { number: to, text }, 20000);
+  } catch (e) {
+    if (to.endsWith('@g.us') && /group not found|not-authorized|forbidden|item-not-found/i.test(e.message)) {
+      throw badRequest(`O número "${inst.name}" não participa deste grupo (ou saiu dele). Em Contemplada › Parceiros › Configuração do módulo, cole o link de convite da comunidade e clique em Reconhecer.`);
+    }
+    throw e;
+  }
   return { wamid: r?.key?.id || null };
 }
 
-/** Grupos e comunidades do número (sem os participantes), para escolher onde publicar. */
+// Modo de teste: uma comunidade com o grupo de avisos (o número participa e é administrador)
+const SANDBOX_GROUPS = [
+  { id: '120363000000000002@g.us', subject: 'Comunidade Vero (teste)', announce: true, isCommunity: true, size: 40 },
+  { id: '120363000000000001@g.us', subject: 'Comunidade Vero (teste)', announce: true, isCommunityAnnounce: true, linkedParent: '120363000000000002@g.us', size: 40 },
+  { id: '120363000000000003@g.us', subject: 'Cartas contempladas · conversa (teste)', announce: false, linkedParent: '120363000000000002@g.us', size: 12 },
+];
+
+async function rawGroups(cfg, inst) {
+  if (!cfg.configured) return SANDBOX_GROUPS;
+  const r = await evo(cfg, 'GET', `/group/fetchAllGroups/${inst.instance_key}?getParticipants=false`, null, 30000);
+  const list = Array.isArray(r) ? r : Array.isArray(r?.groups) ? r.groups : [];
+  return list.filter((g) => /@g\.us$/.test(String(g?.id || '')));
+}
+
+/**
+ * Grupo como a tela mostra: a comunidade em si (parent) não recebe mensagens; o grupo de avisos dela (announcement) só aceita
+ * mensagens dos administradores; os outros grupos da comunidade são grupos comuns.
+ */
+function groupView(g, all = []) {
+  const parent = g.linkedParent ? all.find((x) => x.id === g.linkedParent) : null;
+  const kind = g.isCommunity ? 'comunidade' : g.isCommunityAnnounce ? 'avisos' : 'grupo';
+  const name = String(g.subject || g.name || g.id).slice(0, 120);
+  return {
+    id: g.id, subject: name, kind, announce: !!g.announce, community: !!(g.isCommunity || g.isCommunityAnnounce || g.linkedParent),
+    community_name: g.isCommunity ? name : parent ? String(parent.subject || '').slice(0, 120) || null : null,
+    label: kind === 'avisos' ? `${parent?.subject || name} › Avisos` : kind === 'comunidade' ? `${name} (comunidade)` : parent ? `${parent.subject} › ${name}` : name,
+    sendable: kind !== 'comunidade', size: g.size ?? null,
+  };
+}
+
+/** Grupos e comunidades do número (sem os participantes), para escolher onde publicar: os grupos de avisos primeiro. */
 async function listGroups(db, instId) {
   const cfg = liteConfig(db);
   const inst = await readyInstance(db, cfg, instId);
+  if (!cfg.configured && !cfg.sandbox) throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+  const all = await rawGroups(cfg, inst);
+  const order = { avisos: 0, grupo: 1, comunidade: 2 };
+  return all.map((g) => groupView(g, all)).sort((a, b) => order[a.kind] - order[b.kind] || Number(b.community) - Number(a.community) || a.label.localeCompare(b.label, 'pt-BR'));
+}
+
+/** Grupo de avisos de uma comunidade (o ligado a ela; na falta, o de avisos com o mesmo nome). */
+function announceOf(all, parent) {
+  const name = String(parent.subject || '').trim().toLowerCase();
+  return all.find((g) => g.linkedParent === parent.id && g.isCommunityAnnounce)
+    || all.find((g) => g.isCommunityAnnounce && name && String(g.subject || '').trim().toLowerCase() === name) || null;
+}
+
+/**
+ * Para onde vai a mensagem de um grupo escolhido: a comunidade em si não recebe mensagens, então ela é trocada pelo grupo de
+ * avisos dela. Devolve o grupo como a tela mostra ou null quando o número não participa do grupo.
+ */
+async function groupTarget(db, instId, jid) {
+  const cfg = liteConfig(db);
+  const inst = await readyInstance(db, cfg, instId);
+  if (!cfg.configured && !cfg.sandbox) throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+  const all = await rawGroups(cfg, inst);
+  let g = all.find((x) => x.id === jid);
+  if (!g) return null;
+  if (g.isCommunity) g = announceOf(all, g);
+  return g ? groupView(g, all) : null;
+}
+
+/** Código do convite de um link do WhatsApp (https://chat.whatsapp.com/CODIGO) ou o próprio código. */
+function inviteCode(link) {
+  const s = String(link || '').trim();
+  const m = s.match(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9]{12,40})/i) || s.match(/^([A-Za-z0-9]{12,40})$/);
+  return m ? m[1] : null;
+}
+
+/** O número participa do grupo? É administrador? (null quando o WhatsApp não mostra o número dos participantes) */
+async function membership(cfg, inst, jid) {
+  if (!cfg.configured) return { member: true, admin: true };
+  const g = await evo(cfg, 'GET', `/group/findGroupInfos/${inst.instance_key}?groupJid=${encodeURIComponent(jid)}`, null, 20000).catch(() => null);
+  if (!g || !Array.isArray(g.participants)) return { member: false, admin: false };
+  const me = digits(inst.phone);
+  const nums = (p) => [p.id, p.jid, p.phoneNumber, p.phone_number].filter((v) => /@s\.whatsapp\.net$|@c\.us$/.test(String(v || ''))).map((v) => digits(String(v).split('@')[0].split(':')[0]));
+  const mine = me ? g.participants.find((p) => nums(p).includes(me)) : null;
+  if (mine) return { member: true, admin: mine.admin === 'admin' || mine.admin === 'superadmin' || mine.isAdmin === true };
+  // Participantes só com LID (WhatsApp novo): o número está no grupo (o servidor leu o grupo), mas não dá para saber se é administrador
+  return { member: true, admin: null };
+}
+
+/**
+ * Grupo pelo link de convite (copiado no WhatsApp): lê o convite no servidor sem entrar e devolve o grupo que recebe as mensagens.
+ * Link da comunidade: o grupo de avisos dela (a comunidade em si não recebe mensagens). Confere se o número participa e se é
+ * administrador (no grupo de avisos só os administradores mandam mensagem). join: entra com o número pelo link quando ainda não
+ * participa (só quando o administrador pede).
+ */
+async function groupFromInvite(db, instId, link, { join = false } = {}) {
+  const code = inviteCode(link);
+  if (!code) throw badRequest('Link de convite inválido: no WhatsApp, abra a comunidade (ou o grupo) › Convidar via link › Copiar link, e cole aqui (https://chat.whatsapp.com/…).');
+  const cfg = liteConfig(db);
+  const inst = await readyInstance(db, cfg, instId);
+  if (!cfg.configured && !cfg.sandbox) throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+  let info;
   if (!cfg.configured) {
-    if (cfg.sandbox) return [{ id: '120363000000000001@g.us', subject: 'Comunidade Vero · Cartas contempladas (teste)', announce: true, community: true, size: null }];
-    throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+    info = SANDBOX_GROUPS[0];
+  } else {
+    try {
+      info = await evo(cfg, 'GET', `/group/inviteInfo/${inst.instance_key}?inviteCode=${encodeURIComponent(code)}`, null, 20000);
+    } catch {
+      throw badRequest('O WhatsApp não reconheceu o convite (link expirado ou redefinido?). Copie o link de novo no WhatsApp e cole aqui.');
+    }
   }
-  const r = await evo(cfg, 'GET', `/group/fetchAllGroups/${inst.instance_key}?getParticipants=false`, null, 30000);
-  const list = Array.isArray(r) ? r : Array.isArray(r?.groups) ? r.groups : [];
-  return list
-    .filter((g) => /@g\.us$/.test(String(g?.id || '')))
-    .map((g) => ({ id: g.id, subject: String(g.subject || g.name || g.id).slice(0, 120), announce: !!g.announce, community: !!(g.isCommunity || g.isCommunityAnnounce), size: g.size ?? null }))
-    .sort((a, b) => Number(b.community) - Number(a.community) || a.subject.localeCompare(b.subject, 'pt-BR'));
+  if (!info?.id) throw badRequest('O WhatsApp não reconheceu o convite. Copie o link de novo no WhatsApp e cole aqui.');
+  const linkInfo = { id: info.id, subject: String(info.subject || '').slice(0, 120), community: !!info.isCommunity, size: info.size ?? null };
+  let all = await rawGroups(cfg, inst);
+  const pick = () => (info.isCommunity ? announceOf(all, info) : all.find((g) => g.id === info.id));
+  let target = pick();
+  let joined = false;
+  if (!target && join && cfg.configured) {
+    await evo(cfg, 'GET', `/group/acceptInviteCode/${inst.instance_key}?inviteCode=${encodeURIComponent(code)}`, null, 30000);
+    joined = true;
+    // O WhatsApp pode levar alguns segundos para listar os grupos novos
+    for (let i = 0; i < 4 && !target; i += 1) {
+      if (i) await new Promise((r) => setTimeout(r, 1500));
+      all = await rawGroups(cfg, inst);
+      target = pick();
+    }
+  }
+  if (!target) {
+    return {
+      ok: false, need_join: true, link: linkInfo, instance: inst.name,
+      message: info.isCommunity
+        ? `O número "${inst.name}" ainda não está na comunidade "${linkInfo.subject}". Entre com ele pelo link (botão abaixo) ou adicione o número pelo celular; depois peça para um administrador torná-lo administrador.`
+        : `O número "${inst.name}" ainda não está no grupo "${linkInfo.subject}". Entre com ele pelo link (botão abaixo) ou adicione o número pelo celular.`,
+    };
+  }
+  const view = groupView(target, all);
+  const m = await membership(cfg, inst, target.id);
+  const needsAdmin = !!target.announce || view.kind === 'avisos';
+  const warnings = [];
+  if (needsAdmin && m.admin === false) warnings.push(`O número "${inst.name}" não é administrador do grupo de avisos: no WhatsApp, só os administradores mandam mensagem nele. Peça para um administrador da comunidade promover o número.`);
+  if (needsAdmin && m.admin === null) warnings.push('Não deu para confirmar se o número é administrador (o WhatsApp esconde o número dos participantes). Confira no celular: só os administradores mandam mensagem no grupo de avisos.');
+  return { ok: true, joined, link: linkInfo, group: view, member: m.member, admin: m.admin, warnings, instance: inst.name };
 }
 
 /** Modo de teste: simula a leitura do QR Code. */
@@ -874,6 +1003,7 @@ function startConversation(db, user, contact, instanceId) {
 
 module.exports = {
   liteConfig, saveConfig, overview, createInstance, instanceStatus, reconnect, checkReceiving, syncInstance, syncAll, syncConversation, sendSystemText, sendToChat, listGroups, simulateConnect, disconnect, removeInstance, updateInstance,
+  inviteCode, groupFromInvite, groupTarget,
   members, setMemberAccess, accessOf, convAccess, visibleInstanceIds, send, mediaFor, receiveWebhook, startConversation, parseMessage, initials, LEVEL_LABEL, MAX_FILE,
   // Mensagem repassada pelo n8n (o mesmo corpo do aviso do conector)
   ingest: inbound,

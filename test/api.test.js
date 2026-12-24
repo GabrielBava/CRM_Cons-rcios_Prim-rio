@@ -3311,6 +3311,12 @@ test('WhatsApp Lite (QR Code): instância no servidor Evolution, conexão, mensa
   let state = 'connecting';
   let hookFound = null;
   let findRecords = [];
+  // Grupos: uma comunidade (o número entra pelo link) com o grupo de avisos; o número só vira administrador depois
+  const COMM = '120363111111111111@g.us';
+  const AVISOS = '120363222222222222@g.us';
+  let joined = false;
+  let adminInAvisos = false;
+  let myPhone = '';
   const fake = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
@@ -3327,6 +3333,20 @@ test('WhatsApp Lite (QR Code): instância no servidor Evolution, conexão, mensa
       if (u.startsWith('/instance/connect/')) return send({ base64: 'data:image/png;base64,QkJC', code: '2@y' });
       if (u.startsWith('/instance/connectionState/')) return send({ instance: { state } });
       if (u.startsWith('/instance/fetchInstances')) return send([{ ownerJid: '5551988887777@s.whatsapp.net', profileName: 'Vero Teste' }]);
+      if (u.startsWith('/group/inviteInfo/')) {
+        if (!u.endsWith('inviteCode=ConviteComunidade01')) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"status":404,"error":"Not Found","response":{"message":["No invite info"]}}'); }
+        return send({ id: COMM, subject: 'Comunidade Teste', isCommunity: true, size: 30 });
+      }
+      if (u.startsWith('/group/fetchAllGroups/')) {
+        const family = { id: '5511999999999-1600000000@g.us', subject: 'Família', announce: false, size: 5 };
+        return send(joined ? [family, { id: COMM, subject: 'Comunidade Teste', isCommunity: true, announce: true, size: 30 }, { id: AVISOS, subject: 'Comunidade Teste', isCommunityAnnounce: true, linkedParent: COMM, announce: true, size: 30 }] : [family]);
+      }
+      if (u.startsWith('/group/acceptInviteCode/')) {
+        joined = true;
+        return send({ accepted: true, groupJid: COMM });
+      }
+      if (u.startsWith('/group/findGroupInfos/')) return send({ id: AVISOS, participants: [{ id: '99887766@lid', phoneNumber: `${myPhone}@s.whatsapp.net`, admin: adminInAvisos ? 'admin' : null }, { id: '5511900000000@s.whatsapp.net', admin: 'superadmin' }] });
+      if (u.startsWith('/message/sendText/') && body.number === '120363999999999999@g.us') { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"status":404,"error":"Not Found","response":{"message":["Group not found"]}}'); }
       if (u.startsWith('/message/sendText/')) return send({ key: { id: `EVO-T-${calls.length}` }, status: 'PENDING' });
       if (u.startsWith('/message/sendMedia/')) return send({ key: { id: `EVO-M-${calls.length}` } });
       if (u.startsWith('/message/sendWhatsAppAudio/')) return send({ key: { id: `EVO-A-${calls.length}` } });
@@ -3536,6 +3556,30 @@ test('WhatsApp Lite (QR Code): instância no servidor Evolution, conexão, mensa
     await call('c1', 'PATCH', `/api/whatsapp/lite/instancias/${inst.data.id}`, { only_known: false });
     assert.equal((await call('c1', 'GET', '/api/whatsapp/lite')).data.instances.find((i) => i.id === inst.data.id).ignored_count, 0);
     assert.equal((await up('IN-5', '5521977776666', { conversation: 'número novo' })).data.mensagens, 1);
+    // Comunidade das contempladas pelo link de convite: número fora da comunidade → entra pelo link → grupo de avisos;
+    // enquanto não é administrador do grupo de avisos, o CRM avisa (lá só os administradores mandam mensagem)
+    myPhone = appDb.prepare('SELECT phone FROM wa_instances WHERE id = ?').get(inst.data.id).phone;
+    const bad = await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: 'https://chat.whatsapp.com/ConviteExpirado99' });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error, /não reconheceu o convite/);
+    const out = (await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: 'https://chat.whatsapp.com/ConviteComunidade01?mode=r' })).data;
+    assert.equal(out.ok, false);
+    assert.equal(out.need_join, true);
+    assert.match(out.message, /ainda não está na comunidade "Comunidade Teste"/);
+    assert.equal(calls.filter((c) => c.url.startsWith('/group/acceptInviteCode/')).length, 0, 'só entra quando o administrador pede');
+    const inn = (await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: 'https://chat.whatsapp.com/ConviteComunidade01', entrar: true })).data;
+    assert.equal(inn.ok, true);
+    assert.equal(inn.joined, true);
+    assert.deepEqual([inn.group.id, inn.group.kind, inn.group.label], [AVISOS, 'avisos', 'Comunidade Teste › Avisos']);
+    assert.equal(inn.admin, false);
+    assert.match(inn.warnings[0], /não é administrador do grupo de avisos/);
+    adminInAvisos = true;
+    const okAdm = (await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: 'ConviteComunidade01' })).data;
+    assert.deepEqual([okAdm.ok, okAdm.joined, okAdm.admin, okAdm.warnings.length], [true, false, true, 0]);
+    const lst = (await call('admin', 'GET', `/api/contempladas/comunidade/grupos?instancia=${inst.data.id}`)).data.groups;
+    assert.deepEqual(lst.map((g) => `${g.kind}:${g.label}`), ['avisos:Comunidade Teste › Avisos', 'grupo:Família', 'comunidade:Comunidade Teste (comunidade)']);
+    // Grupo de onde o número saiu: erro claro (não um 404 do conector)
+    await assert.rejects(require('../server/services/walite').sendToChat(appDb, inst.data.id, '120363999999999999@g.us', 'Teste'), /não participa deste grupo/);
     // Tela Integrações: especialista vê as de uso pessoal; administrador vê todas
     const pc = await call('c1', 'GET', '/api/integracoes/painel');
     const keys = pc.data.groups.flatMap((g) => g.cards.map((c) => c.key));
@@ -4764,7 +4808,7 @@ test('Tela Pós-venda: resumo da proposta na ficha, estratégia por cota com rec
 /** Site de parceiro simulado: login por formulário (com token escondido), estoque em páginas e API JSON com token. */
 async function contPartnerSite() {
   const http = require('node:http');
-  const st = { page1: ['A1', 'A2', 'A3', 'X'], page2: ['B0', 'B1', 'X'], a1Parcela: '2.100,00', down: false, hits: 0 };
+  const st = { page1: ['A1', 'A2', 'A3', 'X'], page2: ['B0', 'B1', 'X'], a1Parcela: '2.100,00', down: false, hits: 0, custom: {} };
   const card = (id, adm, seg, cred, ent, n, parc, status = 'Disponível') => `<div class="carta destaque" data-id="${id}"><span class="adm">${adm}</span><span class="seg">${seg}</span>`
     + `<p class="credito">Crédito: R$ ${cred}</p><p class="entrada">Entrada: R$ ${ent}</p><p class="parcelas">${n} x R$ ${parc}</p><span class="status">${status}</span><a href="/carta/${id}">ver</a></div>`;
   const cards = {
@@ -4796,7 +4840,7 @@ async function contPartnerSite() {
         if (!/sess=ok/.test(req.headers.cookie || '')) return send(302, 'text/html', '', { Location: '/login' });
         const p = Number(u.searchParams.get('pagina') || 1);
         const list = p === 1 ? st.page1 : p === 2 ? st.page2 : [];
-        return send(200, 'text/html', `<html><body><h1>Estoque</h1>${list.map((k) => cards[k]()).join('')}${list.length ? '' : '<p>fim</p>'}</body></html>`);
+        return send(200, 'text/html', `<html><body><h1>Estoque</h1>${list.map((k) => (cards[k] ? cards[k]() : st.custom[k] || '')).join('')}${list.length ? '' : '<p>fim</p>'}</body></html>`);
       }
       if (u.pathname === '/api/login') {
         const j = JSON.parse(body || '{}');
@@ -4815,7 +4859,7 @@ async function contPartnerSite() {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { st, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return { st, card, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
 /** Texto das mensagens recebidas pelo SMTP simulado (as partes em base64 já decodificadas). */
@@ -4849,7 +4893,7 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     assert.equal(cfgC1.can_manage, false);
     assert.equal(cfgC1.can_buy, false);
     assert.equal(cfgC1.settings, undefined, 'configuração só para o administrador');
-    assert.deepEqual(cfgC1.commission, { pct: 3, options: [2, 3, 5, 10], base: 'entrada' });
+    assert.deepEqual(cfgC1.commission, { pct: 3, max: 10, base: 'entrada' });
     const cfgG = (await call('gestor', 'GET', '/api/contempladas/config')).data;
     assert.equal(cfgG.can_manage, true);
     assert.equal(cfgG.can_buy, true);
@@ -4896,7 +4940,7 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
       [t1.sample[0].letter.administrator_name, t1.sample[0].letter.segment, t1.sample[0].letter.credit, t1.sample[0].letter.down_payment, t1.sample[0].letter.term, t1.sample[0].letter.installment],
       ['Porto Seguro', 'imovel', 300000, 90000, 150, 2100],
     );
-    assert.equal(t1.sample[2].letter.administrator_name, 'Itaú Consórcios');
+    assert.equal(t1.sample[2].letter.administrator_name, 'Itaú', 'nome padronizado (sem "Consórcios"), ligado à administradora cadastrada');
     assert.equal(t1.sample[2].letter.administrator_id, itau.data.id);
     assert.ok(t1.log.length > 0 && t1.sample_html.includes('carta'));
     assert.equal((await call('gestor', 'GET', '/api/contempladas')).data.total, 0, 'o teste não grava cartas');
@@ -4938,7 +4982,7 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     const all = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=0')).data;
     assert.equal(all.total, 7);
     assert.deepEqual([all.counts.imovel, all.counts.veiculo, all.counts.reservada], [4, 3, 1]);
-    assert.ok(all.administradoras.includes('Itaú Consórcios') && all.administradoras.includes('Bradesco'));
+    assert.ok(all.administradoras.includes('Itaú') && all.administradoras.includes('Bradesco'));
     const byExt = (k) => all.rows.find((r) => r.external_key === `c:${k}`);
     const a2 = all.rows.find((r) => r.credit === 200000);
     assert.deepEqual([a2.partner_name, ...a2.also_in].sort(), ['API Parceira', 'Parceiro Formulário']);
@@ -4961,7 +5005,13 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     near(c3.entry_pct, 30.9);
     const c10 = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=10')).data.rows.find((r) => r.id === a1.id);
     assert.equal(c10.down_payment, 99000);
-    assert.equal((await call('c1', 'GET', '/api/contempladas?comissao=50')).data.commission.pct, 20, 'comissão limitada a 20%');
+    assert.equal((await call('c1', 'GET', '/api/contempladas?comissao=50')).data.commission.pct, 10, 'régua limitada a 10%');
+    assert.equal((await call('c1', 'GET', '/api/contempladas?comissao=2.345')).data.commission.pct, 2.3, 'régua de 0,1 em 0,1');
+    const c37 = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=3.7')).data.rows.find((r) => r.id === a1.id);
+    assert.equal(c37.commission_value, 3330, '3,7% de R$ 90.000');
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comissao_pct: 12 })).status, 400, 'comissão padrão até 10%');
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comissao_pct: 2.5 })).data.commission.pct, 2.5);
+    await call('admin', 'PUT', '/api/contempladas/config', { comissao_pct: 3 });
 
     // Filtros: crédito ou entrada desejada (com tolerância), segmento, administradora, status, parcela, CET e busca
     const q = async (s) => (await call('c1', 'GET', `/api/contempladas?limit=200&comissao=0&${s}`)).data.rows;
@@ -5172,6 +5222,23 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     assert.equal((await call('gestor', 'GET', `/api/contempladas/comunidade/grupos?instancia=${inst.data.id}`)).status, 403);
     const groups = (await call('admin', 'GET', `/api/contempladas/comunidade/grupos?instancia=${inst.data.id}`)).data.groups;
     assert.equal(groups[0].id, '120363000000000001@g.us');
+    // A lista separa o grupo de avisos (recebe as cartas) da comunidade em si (não recebe mensagens)
+    assert.deepEqual(groups.map((g) => g.kind), ['avisos', 'grupo', 'comunidade']);
+    assert.equal(groups[0].label, 'Comunidade Vero (teste) › Avisos');
+    assert.equal(groups[2].sendable, false);
+    // Pelo link de convite da comunidade: o CRM acha o grupo de avisos e confere se o número participa e é administrador
+    const fakeLink = 'https://chat.whatsapp.com/TesteConviteVero01';
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: fakeLink })).status, 403);
+    assert.equal((await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: 'https://exemplo.com/grupo' })).status, 400);
+    const byLink = (await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: fakeLink })).data;
+    assert.equal(byLink.ok, true);
+    assert.equal(byLink.link.community, true);
+    assert.equal(byLink.group.id, '120363000000000001@g.us');
+    assert.equal(byLink.group.kind, 'avisos');
+    assert.equal(byLink.admin, true);
+    assert.deepEqual(byLink.warnings, []);
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { group_jid: '120363000000000002@g.us', group_kind: 'comunidade' } })).status, 400, 'a comunidade em si não recebe mensagens');
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { group_link: 'link-quebrado' } })).status, 400);
     assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { group_jid: 'grupo-invalido' } })).status, 400);
     const saved = (await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { instance_id: inst.data.id, group_jid: groups[0].id, group_name: 'Comunidade Vero', modelo: 'Oferta {codigo}: {credito} com entrada de {entrada}' } })).data;
     assert.equal(saved.community.configured, true);
@@ -5183,6 +5250,14 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     assert.equal((await call('c1', 'GET', `/api/contempladas/${L.A1}`)).data.events[0].kind, 'comunidade');
     assert.equal((await call('c1', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: 'curto' })).status, 400);
     assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { modelo: '' } })).data.templates.modelo.includes('{credito}'), true, 'modelo padrão de volta');
+    // Grupo escolhido antes do link (sem o tipo): no envio, o CRM confere uma vez; a comunidade em si vira o grupo de avisos dela
+    const cfgKind = (await call('admin', 'GET', '/api/contempladas/config')).data.settings.comunidade;
+    assert.equal(cfgKind.group_kind, 'avisos', 'o tipo do grupo fica salvo depois do primeiro envio');
+    await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { group_jid: '120363000000000002@g.us', group_name: 'Comunidade Vero', group_link: fakeLink } });
+    const sentFix = (await call('c1', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: tx3.text })).data;
+    assert.deepEqual(sentFix, { sent: true, simulated: true, group: 'Comunidade Vero (teste) › Avisos' });
+    const cfgFix = (await call('admin', 'GET', '/api/contempladas/config')).data.settings.comunidade;
+    assert.deepEqual([cfgFix.group_jid, cfgFix.group_kind, cfgFix.group_link], ['120363000000000001@g.us', 'avisos', fakeLink]);
 
     // Compras: LP → aprovação por e-mail (link pessoal de cada aprovador) → painel de compras
     await call('admin', 'PUT', '/api/email/config', { host: '127.0.0.1', port: smtp.port, security: 'none', user: 'noreply@veroconsorciosbr.com.br', password: 'segredo' });
@@ -5322,5 +5397,112 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     ct.site?.close();
     delete process.env.CONT_ALLOW_LOCAL;
     delete process.env.CONT_PACE;
+  }
+});
+
+test('Tela Contemplada: base de termos padroniza administradora e segmento (gerais e do parceiro), refaz o estoque e a coleta seguinte reconhece as mesmas cartas', async () => {
+  const T = require('../server/services/contemplated-terms');
+  // Regra fixa: "Consórcio(s)" sai do começo ou do fim do nome (e "Administradora de Consórcios", "S.A.", "Ltda.")
+  assert.deepEqual(['Consórcio Magalu', 'HS Consórcios', 'Consórcio Banco do Brasil', 'Bradesco Administradora de Consórcios Ltda.', 'Itaú Consórcios S.A.', 'Consórcio', 'Embracon'].map(T.cleanAdminName),
+    ['Magalu', 'HS', 'Banco do Brasil', 'Bradesco', 'Itaú', 'Consórcio', 'Embracon']);
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const site = await contPartnerSite();
+  const P = site.url;
+  try {
+    Object.assign(site.st.custom, {
+      T1: site.card('T1', 'Consórcio Magalu', 'Bens Imóveis', '150.000,00', '45.000,00', 100, '1.500,00'),
+      T2: site.card('T2', 'Magazine Luiza', 'bens móveis', '60.000,00', '15.000,00', 50, '1.300,00'),
+      T3: site.card('T3', 'HS Consórcios', 'Imóvel', '120.000,00', '30.000,00', 80, '1.600,00'),
+      T4: site.card('T4', 'Consórcio Banco do Brasil', 'Imóvel', '90.000,00', '25.000,00', 70, '1.400,00'),
+      T5: site.card('T5', 'Embracon', 'Linha amarela', '200.000,00', '60.000,00', 90, '2.400,00'),
+    });
+    site.st.page1 = ['T1', 'T2', 'T3', 'T4', 'T5'];
+    site.st.page2 = [];
+    const pt = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Termos', site: P, auth_mode: 'form', login_url: `${P}/login`, username: 'parceiro@x.com', password: 'segredo' });
+    assert.equal(pt.status, 200, JSON.stringify(pt.data));
+    // Sem código nem link na página: a carta é reconhecida pela assinatura (que usa o nome da administradora)
+    const fields = {
+      administradora: { path: './/span[@class="adm"]' }, segmento: { path: './/span[@class="seg"]' }, credito: { path: './/p[@class="credito"]' },
+      entrada: { path: './/p[@class="entrada"]' }, parcelas: { path: './/p[@class="parcelas"]' },
+    };
+    const src = await call('gestor', 'POST', `/api/contempladas/parceiros/${pt.data.id}/fontes`, { name: 'Estoque termos', url: `${P}/estoque?pagina={pagina}`, item_path: '//div[contains(@class,"carta")]', fields, max_pages: 2 });
+    assert.equal(src.status, 200, JSON.stringify(src.data));
+    const collect = async () => (await call('gestor', 'POST', `/api/contempladas/fontes/${src.data.id}/coletar`, {})).data;
+    const first = await collect();
+    assert.equal(first.done, true, JSON.stringify(first).slice(0, 400));
+    const rows = async () => (await call('c1', 'GET', `/api/contempladas?parceiro=${pt.data.id}&limit=50&comissao=0&status=todas`)).data.rows;
+    const byCredit = async () => Object.fromEntries((await rows()).map((r) => [r.credit, r]));
+    let r = await byCredit();
+    assert.equal(Object.keys(r).length, 5);
+    assert.deepEqual([r[150000].administrator_name, r[60000].administrator_name, r[120000].administrator_name, r[90000].administrator_name], ['Magalu', 'Magazine Luiza', 'HS', 'Banco do Brasil']);
+    assert.deepEqual([r[150000].segment, r[60000].segment, r[200000].segment], ['imovel', 'veiculo', 'imovel'], '"bens móveis" é veículo; "linha amarela" ainda não é conhecido');
+    assert.ok(r[60000].external_key.startsWith('h:'));
+
+    // Acesso: só líder e administrador
+    assert.equal((await call('c1', 'GET', '/api/contempladas/termos')).status, 403);
+    assert.equal((await call('c1', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'X', replacement: 'Y' })).status, 403);
+    // O que os parceiros escreveram (lido do site → como ficou no CRM)
+    const ov = (await call('gestor', 'GET', '/api/contempladas/termos')).data;
+    assert.deepEqual(ov.terms, []);
+    const seenML = ov.seen.find((x) => x.kind === 'administradora' && x.value === 'Magazine Luiza');
+    assert.deepEqual([seenML.partner_name, seenML.result, seenML.count], ['Parceiro Termos', 'Magazine Luiza', 1]);
+    assert.ok(ov.seen.some((x) => x.kind === 'segmento' && x.value === 'Linha amarela' && x.result === 'Imóvel'));
+
+    // Termo geral: "Magazine Luiza" → "Magalu"; o estoque é refeito na hora (com o evento no histórico da carta)
+    const t1 = await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'magazine  luiza', replacement: 'Magalu' });
+    assert.equal(t1.status, 200, JSON.stringify(t1.data));
+    assert.equal(t1.data.applied.changed, 1);
+    r = await byCredit();
+    assert.equal(r[60000].administrator_name, 'Magalu');
+    const ev = (await call('c1', 'GET', `/api/contempladas/${r[60000].id}`)).data.events[0];
+    assert.equal(ev.kind, 'padronizada');
+    assert.deepEqual(ev.changes.administrator_name, { de: 'Magazine Luiza', para: 'Magalu' });
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'Magazine Luiza', replacement: 'Outra' })).status, 400, 'termo repetido');
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'segmento', term: 'Pesados', replacement: 'Barcos' })).status, 400, 'segmento padrão: imóvel, veículo ou serviços');
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'cor', term: 'X', replacement: 'Y' })).status, 400);
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'Y', replacement: 'Z', partner_id: 999999 })).status, 400);
+
+    // Termo do parceiro: "Linha amarela" → Veículo (só para este parceiro); "contém" acha a palavra dentro do nome
+    const t2 = await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'segmento', term: 'Linha amarela', replacement: 'Veículo', partner_id: pt.data.id });
+    assert.equal(t2.status, 200, JSON.stringify(t2.data));
+    const t3 = await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'Banco do Brasil', mode: 'contem', replacement: 'BB', partner_id: pt.data.id });
+    assert.equal(t3.status, 200, JSON.stringify(t3.data));
+    r = await byCredit();
+    assert.deepEqual([r[200000].segment, r[90000].administrator_name], ['veiculo', 'BB']);
+    const terms = (await call('gestor', 'GET', '/api/contempladas/termos')).data.terms;
+    assert.deepEqual(terms.map((t) => [t.kind, t.term, t.replacement_label, t.partner_name, t.mode]).sort(), [
+      ['administradora', 'Banco do Brasil', 'BB', 'Parceiro Termos', 'contem'],
+      ['administradora', 'magazine luiza', 'Magalu', null, 'igual'],
+      ['segmento', 'Linha amarela', 'Veículo', 'Parceiro Termos', 'igual'],
+    ]);
+    // Painel e junção: "Magalu" uma vez só na lista de administradoras
+    const list = (await call('c1', 'GET', `/api/contempladas?parceiro=${pt.data.id}&limit=50&comissao=0`)).data;
+    assert.equal(list.administradoras.filter((a) => a === 'Magalu').length, 1);
+    assert.equal((await call('c1', 'GET', `/api/contempladas?parceiro=${pt.data.id}&administradora=Magalu&comissao=0`)).data.rows.length, 2);
+
+    // Coleta seguinte: as mesmas cartas (nenhuma nova, nenhuma sumiu) mesmo com os nomes padronizados
+    const again = await collect();
+    assert.equal(again.done, true);
+    const run = (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${src.data.id}`)).data.runs[0];
+    assert.deepEqual([run.inserted, run.found], [0, 5], JSON.stringify(run));
+    assert.equal((await rows()).length, 5);
+
+    // Carta manual digitada com o nome do parceiro: o termo geral vale também
+    const man = await call('gestor', 'POST', '/api/contempladas', { segment: 'veiculo', administrator_name: 'Consórcio Magazine Luiza', credit: 40000, down_payment: 9000, term: 40, installment: 1100 });
+    assert.equal(man.status, 200, JSON.stringify(man.data));
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${man.data.id}`)).data.administrator_name, 'Magalu');
+
+    // Sem o termo, volta o nome lido do site (o original fica guardado)
+    assert.equal((await call('gestor', 'DELETE', `/api/contempladas/termos/${t1.data.id}`)).data.applied.changed, 1);
+    r = await byCredit();
+    assert.equal(r[60000].administrator_name, 'Magazine Luiza');
+    const ap = await call('gestor', 'POST', '/api/contempladas/termos/aplicar', {});
+    assert.deepEqual([ap.status, ap.data.changed], [200, 0], 'já padronizado');
+    await call('gestor', 'DELETE', `/api/contempladas/termos/${t2.data.id}`);
+    await call('gestor', 'DELETE', `/api/contempladas/termos/${t3.data.id}`);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/${man.data.id}`, { status: 'indisponivel' })).status, 200);
+  } finally {
+    site.close();
   }
 });

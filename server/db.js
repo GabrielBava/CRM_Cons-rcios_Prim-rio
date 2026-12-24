@@ -2805,6 +2805,22 @@ CREATE TABLE IF NOT EXISTS cont_purchase_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cont_purchase_events ON cont_purchase_events(purchase_id, id);
+
+-- Base de termos das contempladas: como o parceiro escreve a administradora ou o segmento → o padrão do CRM
+-- (partner_id vazio: vale para todos os parceiros; term_key: o termo sem acento e em minúsculas, para comparar)
+CREATE TABLE IF NOT EXISTS cont_terms (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER REFERENCES cont_partners(id),
+  kind TEXT NOT NULL CHECK (kind IN ('administradora','segmento')),
+  term TEXT NOT NULL,
+  term_key TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'igual' CHECK (mode IN ('igual','contem')),
+  replacement TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
 `;
 
 /**

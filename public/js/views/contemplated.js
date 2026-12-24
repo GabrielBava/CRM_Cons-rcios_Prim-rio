@@ -4,7 +4,7 @@ import { get, post } from '../api.js';
 import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, relTime, selectOptions, empty, subnav, formData, parseMoneyBR } from '../ui.js';
 import { icon } from '../icons.js';
 import {
-  BRL, BRL0, pct, pctN, parcelText, segBadge, statusBadge, staleBadge, sourceCell, loadConfig, getCommission, commissionRuler, bindRuler,
+  BRL, BRL0, pct, pctN, parcelText, segLine, segIcon, sourceMini, loadConfig, getCommission, commissionRuler, bindRuler,
   cart, syncChecks, pickButton, mountCart, openSummary, openLetter, letterForm, openCommunity,
 } from './contemplated-shared.js';
 import * as partnersView from './contemplated-partners.js';
@@ -67,6 +67,7 @@ async function panelPage(view, cfg, params) {
   };
   const ctx = { cfg, commission: () => getCommission(cfg), reload: () => loadAll() };
   render(view, html`<div class="page wide ct-page">
+    ${commissionRuler(cfg, ctx.commission())}
     <div class="page-head"><div><h1>Cartas contempladas</h1><p class="muted">Estoque dos parceiros, atualizado todo dia antes das 8h. Selecione cartas para a junção manual, use a junção automática e leve ao simulador ou à comunidade.</p><p data-lc>${collectionLine(cfg.last_collection)}</p></div>
       <div class="actions">
         <button class="btn" data-auto>${icon('ia', 15)} Junção automática</button>
@@ -74,7 +75,6 @@ async function panelPage(view, cfg, params) {
         <a class="btn primary" href="#/contemplada/simulador">${icon('simulador', 15)} Simulador</a>
       </div></div>
     ${tabs(cfg, 'painel')}
-    ${commissionRuler(cfg, ctx.commission())}
     <div class="ct-hl" data-hl><div class="loading">Carregando os destaques…</div></div>
     <form class="filters ct-filters" data-filters>
       <label>Segmento<select name="segmento">${selectOptions(Object.entries(cfg.segments).map(([value, label]) => ({ value, label })), state.q.segmento, { placeholder: 'Todos' })}</select></label>
@@ -142,7 +142,7 @@ async function panelPage(view, cfg, params) {
       const tab = state.hlTab[seg];
       const rows = d[tab] || [];
       return html`<section class="ct-hl-col" data-seg="${seg}">
-        <header><h2>${icon(seg === 'imovel' ? 'consorcio' : 'vendas', 18)} ${label}</h2><span class="muted small">${d.total} disponível(is)</span><a class="small" href="#/contemplada/ranking?segmento=${seg}">Ranking ${icon('avancar', 12)}</a></header>
+        <header><h2>${segIcon(seg, 18)} ${label}</h2><span class="muted small">${d.total} disponível(is)</span><a class="small" href="#/contemplada/ranking?segmento=${seg}">Ranking ${icon('avancar', 12)}</a></header>
         <div class="seg ct-hl-tabs" role="tablist">${HL_TABS.map(([k, t]) => html`<button type="button" class="btn small ${k === tab ? 'active' : ''}" role="tab" aria-selected="${k === tab ? 'true' : 'false'}" data-hl-tab="${k}" data-hl-seg="${seg}">${t}</button>`)}</div>
         ${rows.length ? html`<div class="ct-cards">${rows.map((l) => miniCard(l, tab))}</div>` : html`<p class="muted small">Nenhuma carta ${tab === 'novas' ? 'nova nas últimas 36 horas' : 'para mostrar'}.</p>`}
       </section>`;
@@ -226,21 +226,24 @@ function pagerHtml(r) {
     <button class="btn small ghost" data-page="${r.offset + r.limit}" ${page >= pages ? 'disabled' : ''}>Próxima</button></div>`;
 }
 
-/** Tabela do painel: o resumo de cada cota (com a comissão na entrada), a fonte e a data/hora da extração. */
+/**
+ * Tabela do painel: o resumo de cada cota (com a comissão na entrada), a fonte e a data/hora da extração.
+ * Cada linha ocupa duas linhas de texto: o valor e, embaixo, o detalhe (segmento, %, taxa, data da extração).
+ */
 export function lettersTable(rows, { source = true } = {}) {
   return html`<div class="table-wrap ct-table"><table>
     <thead><tr><th class="center" aria-label="Selecionar"></th><th>Carta</th><th>Administradora</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th class="num">Saldo devedor</th><th class="num">CET</th>${source ? html`<th>Fonte</th>` : ''}<th></th></tr></thead>
     <tbody>${rows.map((l) => html`<tr data-letter-row="${l.id}" class="ct-row ${l.stale ? 'stale' : ''}" tabindex="0">
       <td data-label="" class="center"><input type="checkbox" data-pick-letter="${l.id}" aria-label="Selecionar ${l.code}"></td>
-      <td data-label="Carta"><strong>${l.code}</strong><br>${segBadge(l)} ${l.status !== 'disponivel' ? statusBadge(l) : ''}</td>
-      <td data-label="Administradora">${l.administrator_name}${l.group_code ? html`<small class="ct-sub">grupo ${l.group_code}${l.quota ? ` · cota ${l.quota}` : ''}</small>` : ''}</td>
+      <td data-label="Carta" class="ct-c-letter"><strong>${l.code}</strong><small class="ct-sub">${segLine(l)}${l.status !== 'disponivel' ? html` · <span class="ct-st st-${l.status}">${l.status_label || l.status}</span>` : ''}</small></td>
+      <td data-label="Administradora" class="ct-c-adm">${l.administrator_name}${l.group_code ? html`<small class="ct-sub">grupo ${l.group_code}${l.quota ? ` · cota ${l.quota}` : ''}</small>` : ''}</td>
       <td data-label="Crédito" class="num"><strong>${BRL(l.credit)}</strong></td>
       <td data-label="Entrada" class="num">${BRL(l.down_payment)}<small class="ct-sub">${pct(l.entry_pct, 1)}${l.commission_value ? ` · +${BRL0(l.commission_value)} comissão` : ''}</small></td>
       <td data-label="Prazo" class="num">${l.term ? `${l.term}x` : '—'}</td>
       <td data-label="Parcela" class="num">${BRL(l.installment)}<small class="ct-sub">taxa ${pct(l.installment_rate)}</small></td>
       <td data-label="Saldo devedor" class="num">${BRL(l.balance)}<small class="ct-sub">${pct(l.balance_pct, 1)} do crédito</small></td>
       <td data-label="CET" class="num">${l.cet_month != null ? html`${pct(l.cet_month)}<small class="ct-sub">a.m. · ${pct(l.cet_year, 1)} a.a.</small>` : '—'}</td>
-      ${source ? html`<td data-label="Fonte">${sourceCell(l)}</td>` : ''}
+      ${source ? html`<td data-label="Fonte" class="ct-c-src">${sourceMini(l)}</td>` : ''}
       <td data-label=""><button type="button" class="icon-btn" data-wa-letter="${l.id}" title="Encaminhar para a comunidade" aria-label="Encaminhar ${l.code} para a comunidade">${icon('whatsapp', 16)}</button></td>
     </tr>`)}</tbody></table></div>`;
 }
@@ -346,11 +349,11 @@ async function rankingPage(view, cfg, params) {
   let segment = cfg.segments[params.segmento] ? params.segmento : 'imovel';
   const ctx = { cfg, commission: () => getCommission(cfg), reload: () => load() };
   render(view, html`<div class="page wide ct-page">
+    ${commissionRuler(cfg, ctx.commission())}
     <div class="page-head"><div><h1>Ranking das cotas</h1><p class="muted">As 10 melhores cartas disponíveis em cada característica, por segmento. A comissão da régua entra na entrada e no CET.</p></div></div>
     ${tabs(cfg, 'ranking')}
     <div class="ct-rank-bar">
       <div class="seg" role="group" aria-label="Segmento">${Object.entries(cfg.segments).map(([k, label]) => html`<button type="button" class="btn ${k === segment ? 'active' : ''}" data-rank-seg="${k}">${label}</button>`)}</div>
-      ${commissionRuler(cfg, ctx.commission(), { compact: true })}
     </div>
     <div data-rank><div class="loading">Carregando…</div></div>
   </div>`);

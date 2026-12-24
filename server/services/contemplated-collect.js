@@ -18,6 +18,7 @@ const { audit, isManager } = require('../core');
 const perms = require('../permissions');
 const hx = require('./htmlxpath');
 const cont = require('./contemplated');
+const terms = require('./contemplated-terms');
 
 const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
 const FIELDS = {
@@ -165,6 +166,7 @@ function removePartner(db, user, id) {
   }
   tx(db, () => {
     db.prepare('DELETE FROM cont_runs WHERE partner_id = ?').run(p.id);
+    db.prepare('DELETE FROM cont_terms WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_sources WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_partners WHERE id = ?').run(p.id);
   });
@@ -477,7 +479,8 @@ function parseSegment(s) {
   const f = cont.fold(s);
   if (!f) return null;
   if (/imov|imobil|casa|apart|terreno|predio|residenc/.test(f)) return 'imovel';
-  if (/veic|auto|carro|moto|caminh|pesad|frota|onibus|trator/.test(f)) return 'veiculo';
+  // "Bens móveis" (como alguns parceiros chamam os veículos) vem depois de "imóveis", que também contém "móveis"
+  if (/veic|auto|carro|moto|caminh|pesad|frota|onibus|trator|\bmove(l|is)\b/.test(f)) return 'veiculo';
   if (/serv/.test(f)) return 'servico';
   return null;
 }
@@ -493,9 +496,11 @@ function parseStatus(s) {
 
 /**
  * Bruto → carta: números, segmento, status e administradora; confiança de 0 a 100 conforme o que veio completo.
+ * Administradora e segmento passam pela base de termos (do parceiro e gerais) para ficarem no padrão do CRM.
  * Sem crédito ou entrada (ou entrada maior que o crédito), a carta é rejeitada.
  */
 function normalizeItem(db, raw, src, adminCache) {
+  if (!adminCache.rules) adminCache.rules = terms.load(db);
   const credit = parseMoney(raw.credito);
   const entry = parseMoney(raw.entrada);
   let term = raw.prazo ? parseIntLoose(raw.prazo) : null;
@@ -516,7 +521,7 @@ function normalizeItem(db, raw, src, adminCache) {
   if (entry > credit) return { ok: false, reason: 'entrada maior que o crédito' };
   let confidence = 100;
   const notes = [];
-  let segment = parseSegment(raw.segmento);
+  let segment = terms.standardSegment(adminCache.rules, src.partner_id, raw.segmento)?.segment || parseSegment(raw.segmento);
   if (!segment) {
     segment = src.segment || null;
     confidence -= segment ? 5 : 25;
@@ -527,9 +532,14 @@ function normalizeItem(db, raw, src, adminCache) {
   }
   const adminRaw = hx.squash(raw.administradora || '');
   let admin = null;
+  let adminStd = null;
   if (adminRaw) {
-    if (!adminCache.has(adminRaw)) adminCache.set(adminRaw, cont.matchAdministrator(db, adminRaw));
-    admin = adminCache.get(adminRaw);
+    const ck = `${src.partner_id}|${adminRaw}`;
+    if (!adminCache.has(ck)) {
+      const std = terms.standardAdmin(adminCache.rules, src.partner_id, adminRaw).name;
+      adminCache.set(ck, { std, admin: cont.matchAdministrator(db, std) });
+    }
+    ({ std: adminStd, admin } = adminCache.get(ck));
   } else {
     confidence -= 15;
     notes.push('sem administradora');
@@ -553,7 +563,7 @@ function normalizeItem(db, raw, src, adminCache) {
   }
   const status = parseStatus(raw.status);
   const letter = {
-    administrator_name: admin?.name || adminRaw || null, administrator_id: admin?.id ?? null, segment, credit, down_payment: entry, term: t, installment: inst,
+    administrator_name: adminStd || null, administrator_id: admin?.id ?? null, segment, credit, down_payment: entry, term: t, installment: inst,
     balance, group_code: raw.grupo || null, quota: raw.cota || null, page_status: status,
   };
   const sig = [cont.fold(letter.administrator_name), segment, credit, entry, t ?? '', inst ?? '', balance ?? '', raw.grupo || '', raw.cota || ''].join('|');
@@ -613,6 +623,84 @@ function upsert(db, src, n, raw, { runId, now, pageUrl: url }) {
   db.prepare(`UPDATE cont_letters SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), ex.id);
   if (kind) cont.letterEvent(db, ex.id, kind, changes, { runId });
   return kind ? 'updated' : 'unchanged';
+}
+
+/* ------------------------- Base de termos: padronizar o estoque ------------------------- */
+
+// Sobe quando a padronização muda (nome da administradora sem "Consórcio", base de termos): o estoque é refeito uma vez
+const STANDARD_VERSION = 1;
+
+/**
+ * Passa o estoque pela base de termos de novo (depois de mudar um termo ou de uma atualização da padronização): administradora,
+ * segmento e a chave das cartas sem código no site (que usa o nome) ficam como a coleta gravaria hoje, para a próxima coleta
+ * reconhecer as mesmas cartas. Cartas manuais: só o nome digitado da administradora. Cada carta alterada ganha o evento
+ * "padronizada" no histórico.
+ */
+function reapplyTerms(db, { userId = null } = {}) {
+  const cache = new Map();
+  cache.rules = terms.load(db);
+  const sources = new Map(db.prepare('SELECT * FROM cont_sources').all().map((x) => [x.id, x]));
+  const letters = db.prepare('SELECT id, source_id, origin, external_key, administrator_name, administrator_id, segment, raw FROM cont_letters ORDER BY id').all();
+  const out = { checked: letters.length, changed: 0, kept_key: 0 };
+  tx(db, () => {
+    for (const l of letters) {
+      const set = {};
+      if (l.origin === 'coleta' && l.raw && sources.has(l.source_id)) {
+        const raw = parseJson(l.raw, null);
+        if (!raw || typeof raw !== 'object') continue;
+        const n = normalizeItem(db, raw, sources.get(l.source_id), cache);
+        if (!n.ok) continue;
+        for (const k of ['administrator_name', 'administrator_id', 'segment']) {
+          if ((l[k] ?? null) !== (n.letter[k] ?? null)) set[k] = n.letter[k] ?? null;
+        }
+        if (String(l.external_key || '').startsWith('h:') && n.key !== l.external_key) {
+          // Duas cartas que ficaram iguais na mesma fonte: a segunda mantém a chave antiga (sai do estoque se não voltar ao site)
+          if (db.prepare('SELECT 1 FROM cont_letters WHERE source_id = ? AND external_key = ? AND id <> ?').get(l.source_id, n.key, l.id)) out.kept_key += 1;
+          else set.external_key = n.key;
+        }
+        if (Object.keys(set).length) set.hash = n.hash;
+      } else if (l.origin === 'manual' && l.administrator_name && !l.administrator_id) {
+        const std = terms.standardAdmin(cache.rules, null, l.administrator_name).name;
+        if (std && std !== l.administrator_name) {
+          set.administrator_name = std;
+          const a = cont.matchAdministrator(db, std);
+          if (a) set.administrator_id = a.id;
+        }
+      }
+      const keys = Object.keys(set);
+      if (!keys.length) continue;
+      db.prepare(`UPDATE cont_letters SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), l.id);
+      const changes = Object.fromEntries(['administrator_name', 'segment'].filter((k) => k in set).map((k) => [k, { de: l[k] ?? null, para: set[k] }]));
+      if (Object.keys(changes).length) cont.letterEvent(db, l.id, 'padronizada', changes, { userId });
+      out.changed += 1;
+    }
+  });
+  setSetting(db, 'cont_padrao_versao', STANDARD_VERSION);
+  return out;
+}
+
+/** Na primeira vez depois de uma atualização da padronização, refaz o estoque (barato quando já está em dia). */
+function ensureStandard(db) {
+  if (Number(getSetting(db, 'cont_padrao_versao')) === STANDARD_VERSION) return null;
+  return reapplyTerms(db);
+}
+
+/* ------------------------- Base de termos (tela) ------------------------- */
+
+const termsOverview = (db, user) => terms.overview(db, user);
+function saveTerm(db, user, id, data) {
+  const r = terms.save(db, user, id, data);
+  return { ...r, applied: reapplyTerms(db, { userId: user.id }) };
+}
+function removeTerm(db, user, id) {
+  const r = terms.remove(db, user, id);
+  return { ...r, applied: reapplyTerms(db, { userId: user.id }) };
+}
+function applyTermsNow(db, user) {
+  terms.requireManage(user);
+  const r = reapplyTerms(db, { userId: user.id });
+  audit(db, user, 'cont_term', null, 'estoque_padronizado', { cartas: r.changed });
+  return r;
 }
 
 /* ------------------------- Execuções e fila ------------------------- */
@@ -817,6 +905,7 @@ async function work(db, { budgetMs = 45000 } = {}) {
   try {
     const q = getSetting(db, QKEY);
     if (!q || q.finished_at) return { idle: true, queue: queueStatus(db) };
+    ensureStandard(db);
     q.invocations = (q.invocations || 0) + 1;
     while (Date.now() < deadline - 6000) {
       if (!q.current) {
@@ -986,4 +1075,5 @@ function listRuns(db, user, q = {}) {
 module.exports = {
   FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, testSource, collectNow, continueNow, cronTick, work, runs, queueStatus,
   parseMoney, parseParcelas, parseSegment, parseStatus, normalizeItem, extractItems, checkUrl,
+  reapplyTerms, ensureStandard, termsOverview, saveTerm, removeTerm, applyTermsNow,
 };

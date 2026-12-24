@@ -556,6 +556,7 @@ function createRouter(db) {
   add('POST', '/api/contempladas/comunidade/texto', ({ user, body }) => contemp.communityText(db, user, body));
   add('POST', '/api/contempladas/comunidade/enviar', ({ user, body }) => contemp.sendCommunity(db, user, body));
   add('GET', '/api/contempladas/comunidade/grupos', ({ user, query }) => contemp.communityGroups(db, user, query.instancia));
+  add('POST', '/api/contempladas/comunidade/convite', ({ user, body }) => contemp.communityFromLink(db, user, body));
   add('GET', '/api/contempladas/parceiros', ({ user }) => contColl.overview(db, user));
   add('POST', '/api/contempladas/parceiros', ({ user, body }) => contColl.savePartner(db, user, null, body));
   add('PATCH', '/api/contempladas/parceiros/:id', ({ user, params, body }) => contColl.savePartner(db, user, params.id, body));
@@ -567,6 +568,11 @@ function createRouter(db) {
   add('POST', '/api/contempladas/fontes/:id/coletar', ({ user, params }) => contColl.collectNow(db, user, { sourceId: params.id }));
   add('POST', '/api/contempladas/coletar', ({ user, body }) => (body.continuar ? contColl.continueNow(db, user) : contColl.collectNow(db, user)));
   add('GET', '/api/contempladas/coletas', ({ user, query }) => contColl.listRuns(db, user, query));
+  add('GET', '/api/contempladas/termos', ({ user }) => contColl.termsOverview(db, user));
+  add('POST', '/api/contempladas/termos', ({ user, body }) => contColl.saveTerm(db, user, null, body));
+  add('POST', '/api/contempladas/termos/aplicar', ({ user }) => contColl.applyTermsNow(db, user));
+  add('PATCH', '/api/contempladas/termos/:id', ({ user, params, body }) => contColl.saveTerm(db, user, params.id, body));
+  add('DELETE', '/api/contempladas/termos/:id', ({ user, params }) => contColl.removeTerm(db, user, params.id));
   add('GET', '/api/contempladas/compras', ({ user, query }) => contBuy.list(db, user, query));
   add('POST', '/api/contempladas/compras', ({ user, body }) => contBuy.create(db, user, body), { bodyLimit: 4.4e6 });
   add('GET', '/api/contempladas/compras/:id', ({ user, params, req }) => contBuy.get(db, user, params.id, { req }));
