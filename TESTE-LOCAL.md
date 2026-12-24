@@ -349,8 +349,10 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
 
 1. Menu **Contemplada › Painel**: o topo mostra o estoque e a última coleta (a fonte "Ofertas da semana" falhou de
    propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo, use os
-   filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. Mude a **régua de comissão**
-   (2, 3, 5 ou 10%): a entrada e o CET de todas as cartas mudam.
+   filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. A tabela é enxuta: a coluna
+   Carta traz o segmento e o status embaixo do código, e a Fonte só o parceiro com a data e a hora da extração (o resto
+   no balão). Arraste a **régua de comissão** discreta no canto superior direito (0 a 10%, de 0,1 em 0,1; as setas do
+   teclado também mudam): a entrada e o CET de todas as cartas mudam, e o Ranking usa a mesma régua.
 2. **Junção manual:** marque duas cartas de imóvel e abra o carrinho: somas, fluxo "do mês X ao Y" e os avisos.
    **Junção automática:** crédito 500.000, entrada disponível e parcela máxima: as opções saem ordenadas por CET.
 3. **Simulador** (do carrinho ou em Ferramentas): escolha o cliente, confirme as cartas e **Gerar proposta**. Abra o link
@@ -361,6 +363,15 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    o histórico das execuções. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
    (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
    **Configuração do módulo** (comissão padrão, coleta diária, aprovadores, e-mails de alerta e comunidade).
+   **Base de termos** (na mesma tela): em "Como os parceiros escrevem hoje", clique em **Criar termo** numa linha (ex.:
+   "Gama Adm. (fictícia)" → "Administradora Gama (fictícia)") e salve: o aviso conta as cartas padronizadas e o filtro de
+   administradora do Painel junta os nomes. No cartão de um parceiro, **+ Termo** cria um termo só dele (ex.: segmento
+   "Linha amarela" → Veículo). Remover o termo devolve as cartas ao nome lido do site.
+   **Comunidade pelo link** (administrador, em Configuração do módulo): escolha o número, cole um link de convite
+   qualquer no formato `https://chat.whatsapp.com/…` e clique em **Reconhecer**: no modo de teste, o CRM acha o grupo de
+   avisos da comunidade de teste. **Escolher na lista** mostra "Comunidade › Avisos" primeiro e a comunidade em si
+   desabilitada (não recebe mensagens). Com o WhatsApp Lite de verdade, um número fora da comunidade recebe a opção
+   **Entrar com o número pelo link**, e o CRM avisa se ele não for administrador do grupo de avisos.
 6. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
    o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
    página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".

@@ -207,7 +207,7 @@ export function field(f) {
       input = html`<div class="money-input"><span aria-hidden="true">R$</span><input type="text" inputmode="decimal" autocomplete="off" data-money ${common} value="${fmtMoneyInput(f.value)}"></div>`;
       break;
     case 'number':
-      input = html`<input type="number" step="${f.step || 'any'}" min="${f.min ?? ''}" ${common} value="${f.value ?? ''}">`;
+      input = html`<input type="number" step="${f.step || 'any'}" min="${f.min ?? ''}" ${f.max != null ? html`max="${f.max}"` : ''} ${common} value="${f.value ?? ''}">`;
       break;
     default:
       input = html`<input type="${f.type || 'text'}" ${common} value="${f.value ?? ''}" ${f.maxlength ? html`maxlength="${f.maxlength}"` : ''}>`;

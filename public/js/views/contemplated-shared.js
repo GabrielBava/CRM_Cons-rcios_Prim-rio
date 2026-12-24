@@ -14,11 +14,23 @@ export const pct = (v, d = 2) => (isNum(v) ? `${Number(v).toLocaleString('pt-BR'
 export const pctN = (v) => pct(v, Number(v) % 1 ? 1 : 0);
 export const parcelText = (l) => (l.term && isNum(l.installment) ? `${l.term}x ${BRL(l.installment)}` : l.term ? `${l.term} meses` : '—');
 export const rangeLabel = (r) => (r.from === r.to ? `Mês ${r.from}` : `Meses ${r.from} a ${r.to}`);
-const SEG_ICON = { imovel: 'consorcio', veiculo: 'vendas', servico: 'ferramentas' };
+const SEG_ICON = { imovel: 'consorcio', veiculo: 'carro', servico: 'ferramentas' };
+export const segIcon = (seg, size = 14) => icon(SEG_ICON[seg] || 'consorcio', size);
 export const segBadge = (l) => html`<span class="badge ct-seg seg-${l.segment}">${l.segment_label || l.segment}</span>`;
 const STATUS_KIND = { disponivel: 'ok', reservada: 'warn', vendida: 'muted', indisponivel: 'muted' };
 export const statusBadge = (l) => badge(l.status_label || l.status, STATUS_KIND[l.status] || '');
 export const staleBadge = (l) => (l.stale ? html`<span class="badge warn" title="A última coleta deste parceiro falhou: confirme a disponibilidade antes de oferecer.">dado desatualizado</span>` : '');
+/** Segmento em texto curto com ícone (linha de baixo da carta, na tabela do painel). */
+export const segLine = (l) => html`<span class="ct-segtxt seg-${l.segment}">${segIcon(l.segment, 12)}${l.segment_label || l.segment}</span>`;
+/**
+ * Fonte na tabela do painel: só o parceiro de onde a carta foi extraída e, embaixo, a data e a hora da extração.
+ * A configuração e os outros parceiros com a mesma carta ficam no título (passando o mouse) e na ficha da carta.
+ */
+export const sourceMini = (l) => {
+  const name = l.partner_name || (l.origin === 'manual' ? 'Cadastro manual' : '—');
+  const tip = [name, l.source_name, l.also_in?.length ? `também em ${l.also_in.join(', ')}` : '', l.stale ? 'dado desatualizado: a última coleta deste parceiro falhou' : ''].filter(Boolean).join(' · ');
+  return html`<div class="ct-src-mini" title="${tip}"><span class="ct-src-name">${name}</span><small>${fmtDateTime(l.extracted_at)}${l.stale ? html` <span class="ct-stale-dot">desatualizado</span>` : ''}</small></div>`;
+};
 /** Fonte da carta (só para a equipe): parceiro, outros parceiros com a mesma carta e data/hora da extração. */
 export const sourceCell = (l) => html`<div class="ct-src"><strong>${l.partner_name || (l.origin === 'manual' ? 'Cadastro manual' : '—')}</strong>${l.source_name ? html`<small>${l.source_name}</small>` : ''}${l.also_in?.length ? html`<small title="A mesma carta aparece nestes parceiros">também em ${l.also_in.join(', ')}</small>` : ''}<small title="${fmtDateTime(l.extracted_at)}">${l.origin === 'manual' ? 'cadastrada' : 'extraída'} ${fmtDateTime(l.extracted_at)}</small>${staleBadge(l)}</div>`;
 
@@ -39,13 +51,18 @@ export const resetConfig = () => {
 /* ------------------------- Régua de comissão ------------------------- */
 
 const COMM_KEY = 'vero_cont_comissao';
+/** Régua de comissão: de 0 a 10%, de 0,1 em 0,1. */
+export const COMM_MAX = 10;
+const clampComm = (v) => Math.round(Math.max(0, Math.min(COMM_MAX, Number(v) || 0)) * 10) / 10;
+/** Percentual com uma casa (3,0%), como na régua. */
+export const pct1 = (v) => `${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 /** Comissão escolhida na régua (vale para o painel, o ranking, a junção e o simulador até fechar a aba). */
 export function getCommission(cfg) {
   const raw0 = sessionStorage.getItem(COMM_KEY);
   const n = raw0 === null ? NaN : Number(raw0);
-  return Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : Number(cfg?.commission?.pct) || 0;
+  return clampComm(Number.isFinite(n) ? n : Number(cfg?.commission?.pct) || 0);
 }
-export const setCommission = (v) => sessionStorage.setItem(COMM_KEY, String(v));
+export const setCommission = (v) => sessionStorage.setItem(COMM_KEY, String(clampComm(v)));
 const baseWord = (cfg) => (cfg.commission.base === 'credito' ? 'crédito' : 'entrada');
 
 /** Linha da comissão: "entrada de R$ 100.000 + 3% → vende por R$ 103.000 e ganha R$ 3.000". */
@@ -62,34 +79,35 @@ export function commissionLine(cfg, value, { entry = null, credit = null } = {})
   return `Comissão de ${pctN(value)} sobre ${onCredit ? `o crédito de ${BRL(credit)}` : `a entrada de ${BRL(entry)}`}: a entrada vai para ${BRL(entry + gain)} e a Vero ganha ${BRL(gain)}.`;
 }
 
-export function commissionRuler(cfg, value, { compact = false } = {}) {
-  const opts = cfg.commission.options?.length ? cfg.commission.options : [2, 3, 5, 10];
-  return html`<section class="ct-comm ${compact ? 'compact' : ''}" data-comm>
-    <div class="ct-comm-title">${icon('comissoes', 16)}<strong>Comissão</strong><small class="muted">somada à entrada de todas as cartas e junções (calculada sobre ${cfg.commission.base === 'credito' ? 'o crédito' : 'a entrada'})</small></div>
-    <div class="ct-comm-row">
-      <input type="range" min="0" max="20" step="0.5" value="${value}" data-comm-range aria-label="Comissão em porcentagem">
-      <output data-comm-out>${pctN(value)}</output>
-      <div class="ct-comm-opts" role="group" aria-label="Atalhos de comissão">${opts.map((o) => html`<button type="button" class="chip ${Number(o) === Number(value) ? 'active' : ''}" data-comm-set="${o}">${pctN(o)}</button>`)}</div>
-    </div>
-    <p class="ct-comm-line" data-comm-line>${commissionLine(cfg, value)}</p>
-  </section>`;
+/**
+ * Régua de comissão discreta: um controle curto no canto direito do topo da tela (no simulador, ao lado do resumo).
+ * O objetivo é o painel, não a régua: o texto de explicação fica no título (passando o mouse).
+ */
+export function commissionRuler(cfg, value, { inline = false } = {}) {
+  const tip = `Comissão somada à entrada de todas as cartas e junções (calculada sobre ${cfg.commission.base === 'credito' ? 'o crédito' : 'a entrada'}). ${commissionLine(cfg, value)}`;
+  return html`<div class="ct-comm-mini ${inline ? 'inline' : ''}" data-comm title="${tip}">
+    <label for="ct-comm-range">Comissão</label>
+    <input id="ct-comm-range" type="range" min="0" max="${COMM_MAX}" step="0.1" value="${clampComm(value)}" data-comm-range aria-label="Comissão em porcentagem, de 0 a ${COMM_MAX}%">
+    <output data-comm-out for="ct-comm-range">${pct1(value)}</output>
+  </div>`;
 }
 
-/** Liga a régua: atualiza o texto na hora e chama onChange (com uma pequena espera enquanto arrasta). */
+/** Liga a régua: atualiza o número na hora e chama onChange (com uma pequena espera enquanto arrasta). */
 export function bindRuler(root, cfg, onChange) {
   let t;
   const apply = (v, now) => {
-    const n = Math.max(0, Math.min(20, Number(v) || 0));
+    const n = clampComm(v);
     setCommission(n);
-    $$('[data-comm-out]', root).forEach((o) => (o.textContent = pctN(n)));
-    $$('[data-comm-line]', root).forEach((p) => (p.textContent = commissionLine(cfg, n)));
-    $$('[data-comm-range]', root).forEach((r) => (r.value = String(n)));
-    $$('[data-comm-set]', root).forEach((b) => b.classList.toggle('active', Number(b.dataset.commSet) === n));
+    $$('[data-comm-out]', root).forEach((o) => (o.textContent = pct1(n)));
+    $$('[data-comm]', root).forEach((b) => (b.title = `Comissão somada à entrada de todas as cartas e junções (calculada sobre ${cfg.commission.base === 'credito' ? 'o crédito' : 'a entrada'}). ${commissionLine(cfg, n)}`));
+    $$('[data-comm-range]', root).forEach((r) => {
+      if (Number(r.value) !== n) r.value = String(n);
+    });
     clearTimeout(t);
     t = setTimeout(() => onChange(n), now ? 0 : 350);
   };
   on(root, 'input', '[data-comm-range]', (e, el) => apply(el.value, false));
-  on(root, 'click', '[data-comm-set]', (e, b) => apply(b.dataset.commSet, true));
+  on(root, 'change', '[data-comm-range]', (e, el) => apply(el.value, true));
 }
 
 /* ------------------------- Carrinho da junção manual ------------------------- */

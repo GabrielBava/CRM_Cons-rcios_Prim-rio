@@ -13,6 +13,7 @@ const { getSetting, setSetting, tx, nextCode } = require('../db');
 const { nowIso, badRequest, notFound, forbidden, clean, toNumber, isValidEmail } = require('../util');
 const { audit, loadContact, isManager, requireWrite } = require('../core');
 const perms = require('../permissions');
+const terms = require('./contemplated-terms');
 
 const SEGMENTS = { imovel: 'Imóvel', veiculo: 'Veículo', servico: 'Serviços' };
 const STATUS = { disponivel: 'Disponível', reservada: 'Reservada', vendida: 'Vendida', indisponivel: 'Indisponível' };
@@ -46,14 +47,13 @@ Tem interesse? Chame a Vero Consórcios no privado. 📲`;
 
 const DEFAULTS = {
   comissao_pct: 3,
-  comissao_opcoes: [2, 3, 5, 10],
   comissao_base: 'entrada',
   coleta_ativa: true,
   queda_alerta_pct: 50,
   aprovadores: [],
   alerta_emails: [],
   compras_responsavel: null,
-  comunidade: { instance_id: null, group_jid: '', group_name: '', modelo: DEFAULT_TEMPLATE, modelo_juncao: DEFAULT_TEMPLATE_JUNCAO },
+  comunidade: { instance_id: null, group_jid: '', group_name: '', group_kind: '', group_link: '', modelo: DEFAULT_TEMPLATE, modelo_juncao: DEFAULT_TEMPLATE_JUNCAO },
 };
 
 /** Configuração do módulo (comissão, comunidade, aprovadores das compras e alertas da coleta). */
@@ -114,12 +114,16 @@ function annuityRate(financed, p, n) {
   return (lo + hi) / 2;
 }
 
-/** Comissão da régua: percentual (0 a 20) e base (entrada ou crédito). */
+/** Teto da régua de comissão (de 0 a 10%, de 0,1 em 0,1). */
+const COMMISSION_MAX = 10;
+const clampCommission = (v) => Math.round(Math.max(0, Math.min(COMMISSION_MAX, Number(v) || 0)) * 10) / 10;
+
+/** Comissão da régua: percentual (0 a 10, uma casa) e base (entrada ou crédito). */
 function commissionFrom(db, q = {}) {
   const cfg = config(db);
   let pct = num(q.comissao ?? q.commission_pct);
   if (pct == null) pct = Number(cfg.comissao_pct) || 0;
-  pct = Math.max(0, Math.min(20, pct));
+  pct = clampCommission(pct);
   const base = (q.comissao_base || cfg.comissao_base) === 'credito' ? 'credito' : 'entrada';
   return { pct, base };
 }
@@ -163,7 +167,8 @@ const LETTER_SELECT = `SELECT l.*, p.name AS partner_name, s.name AS source_name
   FROM cont_letters l LEFT JOIN cont_partners p ON p.id = l.partner_id LEFT JOIN cont_sources s ON s.id = l.source_id
   LEFT JOIN administrators a ON a.id = l.administrator_id`;
 
-const adminName = (l) => l.administrator_official || l.administrator_name || 'Administradora não informada';
+/** Nome da administradora na tela: o da administradora cadastrada no CRM (sem "Consórcio"), senão o nome padronizado da carta. */
+const adminName = (l) => (l.administrator_official ? terms.cleanAdminName(l.administrator_official) : null) || l.administrator_name || 'Administradora não informada';
 
 /** Carta como a equipe vê (com a fonte); a versão para o cliente sai de publicLetter. */
 function present(l, commission) {
@@ -303,14 +308,19 @@ function letterEvent(db, letterId, kind, changes, { userId = null, runId = null 
     .run(letterId, runId, kind, changes ? JSON.stringify(changes) : null, userId, nowIso());
 }
 
-/** Administradora cadastrada com o nome parecido (para ligar a carta à administradora do CRM). */
+/**
+ * Administradora cadastrada com o nome parecido (para ligar a carta à administradora do CRM). Compara também com o nome
+ * cadastrado sem "Consórcio" (cadastro "HS Consórcios" ↔ carta "HS").
+ */
 function matchAdministrator(db, name) {
   const f = fold(name);
+  if (f.length < 2) return null;
+  const list = db.prepare('SELECT id, name FROM administrators WHERE active = 1').all().map((a) => ({ id: a.id, name: a.name, f: fold(a.name), c: fold(terms.cleanAdminName(a.name)) }));
+  const pick = (a) => (a ? { id: a.id, name: a.name } : null);
+  const exact = list.find((a) => a.f === f || a.c === f);
+  if (exact) return pick(exact);
   if (f.length < 3) return null;
-  const list = db.prepare('SELECT id, name FROM administrators WHERE active = 1').all();
-  const exact = list.find((a) => fold(a.name) === f);
-  if (exact) return exact;
-  return list.find((a) => fold(a.name).length >= 3 && (f.includes(fold(a.name)) || fold(a.name).includes(f))) || null;
+  return pick(list.find((a) => a.c.length >= 3 && (f.includes(a.c) || a.c.includes(f))));
 }
 
 const requireManage = (user) => {
@@ -324,9 +334,10 @@ function letterInput(db, data, before = null) {
     const a = db.prepare('SELECT id, name FROM administrators WHERE id = ?').get(Number(data.administrator_id));
     if (!a) throw badRequest('Administradora não encontrada.');
     o.administrator_id = a.id;
-    o.administrator_name = a.name;
+    o.administrator_name = terms.cleanAdminName(a.name);
   } else if (data.administrator_name !== undefined) {
-    o.administrator_name = clean(data.administrator_name);
+    // Nome digitado: passa pela base de termos (os termos gerais) antes de ligar à administradora cadastrada
+    o.administrator_name = terms.standardAdmin(terms.load(db), null, clean(data.administrator_name)).name;
     o.administrator_id = matchAdministrator(db, o.administrator_name)?.id ?? null;
   }
   if (data.segment !== undefined) {
@@ -722,6 +733,17 @@ async function sendCommunity(db, user, body = {}) {
   const walite = require('./walite');
   let r;
   try {
+    // Grupo escolhido antes do reconhecimento pelo link: confere uma vez se é a comunidade em si (que não recebe mensagens)
+    // e passa a usar o grupo de avisos dela
+    if (!cfg.group_kind) {
+      const g = await walite.groupTarget(db, cfg.instance_id, cfg.group_jid);
+      if (!g) throw badRequest('O número escolhido não participa do grupo configurado. Em Contemplada › Parceiros › Configuração do módulo, cole o link de convite da comunidade e clique em Reconhecer.');
+      const all = config(db);
+      Object.assign(all.comunidade, { group_jid: g.id, group_name: g.id === cfg.group_jid ? cfg.group_name || g.label : g.label, group_kind: g.kind });
+      setSetting(db, 'contemplada', all);
+      if (g.id !== cfg.group_jid) audit(db, user, 'contemplada_config', null, 'grupo_corrigido', { de: cfg.group_jid, para: g.id, grupo: g.label });
+      Object.assign(cfg, all.comunidade);
+    }
     r = await walite.sendToChat(db, cfg.instance_id, cfg.group_jid, text);
   } catch (e) {
     return { sent: false, reason: e.message, text };
@@ -738,27 +760,42 @@ async function communityGroups(db, user, instanceId) {
   return { groups: await require('./walite').listGroups(db, Number(instanceId)) };
 }
 
+/**
+ * Comunidade pelo link de convite (copiado no WhatsApp): o CRM reconhece a comunidade, acha o grupo de avisos dela e confere se o
+ * número participa e é administrador. entrar: o número entra pelo link quando ainda não participa.
+ */
+async function communityFromLink(db, user, body = {}) {
+  if (user.role !== 'admin') throw forbidden('Só o administrador configura a comunidade.');
+  if (!body.instance_id) throw badRequest('Escolha o número do WhatsApp Lite.');
+  const walite = require('./walite');
+  const r = await walite.groupFromInvite(db, Number(body.instance_id), body.link, { join: !!body.entrar });
+  audit(db, user, 'contemplada_config', null, r.ok ? 'comunidade_reconhecida' : 'comunidade_sem_participar', { grupo: r.group?.label || r.link?.subject, entrou: !!r.joined });
+  return r;
+}
+
 /* ------------------------- Configuração (tela) ------------------------- */
 
 /** O que a tela precisa: régua de comissão, listas e, para o administrador, a configuração completa. */
 function uiConfig(db, user) {
   perms.requireModule(user, 'contemplada');
+  // Primeira abertura depois de uma atualização da padronização: passa o estoque pela base de termos (uma vez)
+  require('./contemplated-collect').ensureStandard(db);
   const cfg = config(db);
   const inst = cfg.comunidade.instance_id ? db.prepare('SELECT id, name, status FROM wa_instances WHERE id = ?').get(Number(cfg.comunidade.instance_id)) : null;
   const out = {
-    commission: { pct: Number(cfg.comissao_pct) || 0, options: cfg.comissao_opcoes, base: cfg.comissao_base },
+    commission: { pct: clampCommission(cfg.comissao_pct), max: COMMISSION_MAX, base: cfg.comissao_base },
     segments: SEGMENTS, status: STATUS, order: ORDER,
     can_manage: isManager(user), can_buy: perms.hasModule(user, 'contemplada_compras'), is_admin: user.role === 'admin',
     community: { configured: !!(cfg.comunidade.instance_id && cfg.comunidade.group_jid), group_name: cfg.comunidade.group_name || null, instance_name: inst?.name || null, instance_connected: inst?.status === 'conectado' },
     templates: { modelo: cfg.comunidade.modelo, modelo_juncao: cfg.comunidade.modelo_juncao },
-    administrators: db.prepare('SELECT id, name FROM administrators WHERE active = 1 ORDER BY name').all(),
+    administrators: db.prepare('SELECT id, name FROM administrators WHERE active = 1 ORDER BY name').all().map((a) => ({ id: a.id, name: terms.cleanAdminName(a.name) })),
     last_collection: getSetting(db, 'cont_ultima_coleta') || null,
   };
   if (user.role === 'admin') {
     out.settings = {
-      comissao_pct: cfg.comissao_pct, comissao_opcoes: cfg.comissao_opcoes, comissao_base: cfg.comissao_base, coleta_ativa: cfg.coleta_ativa !== false,
+      comissao_pct: clampCommission(cfg.comissao_pct), comissao_base: cfg.comissao_base, coleta_ativa: cfg.coleta_ativa !== false,
       queda_alerta_pct: cfg.queda_alerta_pct, aprovadores: cfg.aprovadores, alerta_emails: cfg.alerta_emails, compras_responsavel: cfg.compras_responsavel,
-      comunidade: { instance_id: cfg.comunidade.instance_id, group_jid: cfg.comunidade.group_jid, group_name: cfg.comunidade.group_name },
+      comunidade: { instance_id: cfg.comunidade.instance_id, group_jid: cfg.comunidade.group_jid, group_name: cfg.comunidade.group_name, group_kind: cfg.comunidade.group_kind || '', group_link: cfg.comunidade.group_link || '' },
     };
     out.instances = db.prepare('SELECT id, name, status FROM wa_instances ORDER BY name').all();
     out.users = db.prepare("SELECT id, name FROM users WHERE active = 1 AND role IN ('admin','gestor') ORDER BY name").all();
@@ -778,15 +815,11 @@ function saveConfig(db, user, data = {}) {
   if (user.role !== 'admin') throw forbidden('Só o administrador altera a configuração das contempladas.');
   const cur = config(db);
   const next = { ...cur, comunidade: { ...cur.comunidade } };
+  delete next.comissao_opcoes; // atalhos da régua antiga: a régua agora vai de 0,1 em 0,1
   if (data.comissao_pct !== undefined) {
     const p = toNumber(data.comissao_pct);
-    if (p == null || p < 0 || p > 20) throw badRequest('Comissão padrão: de 0% a 20%.');
-    next.comissao_pct = p;
-  }
-  if (data.comissao_opcoes !== undefined) {
-    const o = (Array.isArray(data.comissao_opcoes) ? data.comissao_opcoes : String(data.comissao_opcoes).split(/[\s,;]+/)).map((x) => toNumber(x)).filter((x) => x != null && x >= 0 && x <= 20);
-    if (!o.length) throw badRequest('Informe ao menos uma opção de comissão.');
-    next.comissao_opcoes = [...new Set(o)].sort((a, b) => a - b).slice(0, 8);
+    if (p == null || p < 0 || p > COMMISSION_MAX) throw badRequest(`Comissão padrão: de 0% a ${COMMISSION_MAX}%.`);
+    next.comissao_pct = clampCommission(p);
   }
   if (data.comissao_base !== undefined) next.comissao_base = data.comissao_base === 'credito' ? 'credito' : 'entrada';
   if (data.coleta_ativa !== undefined) next.coleta_ativa = data.coleta_ativa === true || data.coleta_ativa === 'true' || data.coleta_ativa === 'on';
@@ -811,9 +844,16 @@ function saveConfig(db, user, data = {}) {
   if (c.group_jid !== undefined) {
     const jid = String(c.group_jid || '').trim();
     if (jid && !/^[\d-]+@g\.us$/.test(jid)) throw badRequest('Grupo inválido: escolha o grupo de avisos da comunidade na lista.');
+    if (c.group_kind === 'comunidade') throw badRequest('A comunidade em si não recebe mensagens: escolha o grupo de avisos dela (o que aparece como "› Avisos") ou use o link de convite.');
+    if (jid !== next.comunidade.group_jid || c.group_kind !== undefined) next.comunidade.group_kind = ['avisos', 'grupo'].includes(c.group_kind) ? c.group_kind : '';
     next.comunidade.group_jid = jid;
   }
   if (c.group_name !== undefined) next.comunidade.group_name = String(c.group_name || '').slice(0, 120);
+  if (c.group_link !== undefined) {
+    const link = String(c.group_link || '').trim();
+    if (link && !require('./walite').inviteCode(link)) throw badRequest('Link de convite inválido (https://chat.whatsapp.com/…).');
+    next.comunidade.group_link = link.slice(0, 200);
+  }
   for (const k of ['modelo', 'modelo_juncao']) {
     if (c[k] === undefined) continue;
     const t = String(c[k] || '').trim();
@@ -828,5 +868,5 @@ function saveConfig(db, user, data = {}) {
 module.exports = {
   SEGMENTS, STATUS, ORDER, DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_JUNCAO, config, fold, BRL, PCT, metrics, monthlyRate, annuityRate, commissionFrom,
   present, list, getLetter, createLetter, updateLetter, letterEvent, matchAdministrator, highlights, ranking, flowRanges, summarize, combine,
-  autoCombine, toProposal, communityText, sendCommunity, communityGroups, uiConfig, saveConfig,
+  autoCombine, toProposal, communityText, sendCommunity, communityGroups, communityFromLink, uiConfig, saveConfig,
 };

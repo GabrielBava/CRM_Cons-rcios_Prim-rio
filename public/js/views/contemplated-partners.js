@@ -1,6 +1,7 @@
 // Contemplada › Parceiros e coleta: cadastro dos sites parceiros (com o login, quando o site pede), as configurações de
 // coleta de cada um (uma por página ou segmento: endereço, paginação, XPath ou caminho JSON de cada campo), o teste da
-// configuração, a coleta manual, o histórico das execuções e a configuração do módulo (administrador).
+// configuração, a coleta manual, a base de termos (padroniza administradora e segmento), o histórico das execuções e a
+// configuração do módulo (administrador).
 import { get, post, patch, put, del } from '../api.js';
 import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, relTime, selectOptions, empty, badge, confirmDialog, formData } from '../ui.js';
 import { icon } from '../icons.js';
@@ -27,23 +28,101 @@ export async function show(view, { cfg }) {
     ${tabs(cfg, 'parceiros')}
     <div data-status></div>
     <div data-partners><div class="loading">Carregando…</div></div>
+    <section class="card ct-terms" data-terms-card>
+      <header class="section-head"><div><h2>Base de termos</h2><small class="muted">Cada parceiro escreve de um jeito ("Consórcio Magalu", "Magazine Luiza", "bens móveis"). Aqui fica o padrão do CRM, para a junção e os filtros juntarem tudo. A palavra "Consórcio" no começo ou no fim do nome já sai sozinha.</small></div>
+        <div class="actions"><button type="button" class="btn small" data-apply-terms>${icon('confirmar', 14)} Aplicar no estoque</button><button type="button" class="btn small primary" data-new-term>${icon('adicionar', 14)} Termo</button></div></header>
+      <div data-terms><div class="loading">Carregando…</div></div>
+    </section>
     <section class="card"><header class="section-head"><h2>Histórico das coletas</h2></header><div data-runs></div></section>
     ${cfg.is_admin ? html`<section class="card" data-config-card><header class="section-head"><h2>Configuração do módulo</h2><small class="muted">Comissão padrão da régua, coleta automática e alertas, aprovadores das compras e comunidade no WhatsApp.</small></header><div data-config></div></section>` : ''}
   </div>`);
   let data = null;
+  let termsData = null;
   let running = false;
 
   const load = async () => {
     try {
-      data = await get('/api/contempladas/parceiros');
+      [data, termsData] = await Promise.all([get('/api/contempladas/parceiros'), get('/api/contempladas/termos')]);
     } catch (e) {
       render($('[data-partners]', view), html`<div class="alert danger">${e.message}</div>`);
       return;
     }
     drawStatus();
     drawPartners();
+    drawTerms();
     drawRuns();
   };
+
+  /* ----- Base de termos ----- */
+  const termChip = (t) => html`<button type="button" class="ct-term-chip" data-edit-term="${t.id}" title="${t.mode === 'contem' ? 'Contém' : 'Igual'} · clique para editar"><span>${t.term}</span>${icon('avancar', 11)}<strong>${t.replacement_label}</strong></button>`;
+  const drawTerms = () => {
+    const box = $('[data-terms]', view);
+    const t = termsData;
+    const termRows = t.terms.map((x) => html`<tr>
+      <td data-label="Tipo">${x.kind_label}</td>
+      <td data-label="Como o parceiro escreve"><strong>${x.term}</strong><small class="ct-sub">${x.mode === 'contem' ? 'contém (a palavra dentro do nome)' : 'igual (o nome inteiro)'}</small></td>
+      <td data-label="Fica no CRM"><strong>${x.replacement_label}</strong></td>
+      <td data-label="Parceiro">${x.partner_name || html`<span class="muted">Todos os parceiros</span>`}</td>
+      <td data-label="" class="ct-acts"><button type="button" class="btn small ghost" data-edit-term="${x.id}">Editar</button><button type="button" class="btn small ghost" data-del-term="${x.id}" aria-label="Remover o termo ${x.term}">${icon('lixeira', 14)}</button></td>
+    </tr>`);
+    const seen = t.seen;
+    render(box, html`
+      ${t.terms.length ? html`<div class="table-wrap"><table class="compact ct-terms-table"><thead><tr><th>Tipo</th><th>Como o parceiro escreve</th><th>Fica no CRM</th><th>Parceiro</th><th></th></tr></thead><tbody>${termRows}</tbody></table></div>`
+        : html`<p class="muted small">Nenhum termo cadastrado ainda. Veja abaixo como os parceiros escrevem hoje e clique em "Criar termo" no que precisa ficar igual.</p>`}
+      <details class="ct-seen" ${t.terms.length ? '' : 'open'}><summary>Como os parceiros escrevem hoje (${t.seen.length})</summary>
+        <p class="small muted">O texto lido do site e como ele aparece no painel, em ordem do nome no CRM: nomes parecidos que ficaram diferentes pedem um termo.</p>
+        ${seen.length ? html`<div class="table-wrap"><table class="compact ct-seen-table"><thead><tr><th>Tipo</th><th>Parceiro</th><th>Lido do site</th><th>No CRM</th><th class="num">Cartas</th><th></th></tr></thead><tbody>
+          ${seen.map((x, i) => html`<tr><td data-label="Tipo">${t.kinds[x.kind]}</td><td data-label="Parceiro">${x.partner_name || '—'}</td><td data-label="Lido do site">${x.value}</td>
+            <td data-label="No CRM"><strong>${x.result || '—'}</strong>${x.linked ? html`<small class="ct-sub">administradora cadastrada</small>` : x.value === x.result ? html`<small class="ct-sub">igual ao site</small>` : ''}</td><td data-label="Cartas" class="num">${x.count}</td>
+            <td data-label="" class="ct-acts"><button type="button" class="btn small" data-term-from="${i}">Criar termo</button></td></tr>`)}
+        </tbody></table></div>` : empty('Nenhuma carta coletada ainda.')}
+      </details>`);
+    box.seen = seen;
+  };
+  const termById = (id) => termsData.terms.find((x) => x.id === Number(id));
+  const afterTerm = (r, msg) => {
+    const n = r?.applied?.changed ?? r?.changed ?? 0;
+    toast(`${msg}${n ? ` ${n} carta(s) padronizada(s) no estoque.` : ''}`);
+    load();
+  };
+  on(view, 'click', '[data-new-term]', async () => {
+    const r = await termForm(termsData);
+    if (r) afterTerm(r, 'Termo salvo.');
+  });
+  on(view, 'click', '[data-new-term-partner]', async (e, b) => {
+    const r = await termForm(termsData, { partner_id: Number(b.dataset.newTermPartner) });
+    if (r) afterTerm(r, 'Termo salvo.');
+  });
+  on(view, 'click', '[data-term-from]', async (e, b) => {
+    const x = $('[data-terms]', view).seen[Number(b.dataset.termFrom)];
+    const r = await termForm(termsData, { kind: x.kind, partner_id: null, term: x.value, from_partner: x.partner_id });
+    if (r) afterTerm(r, 'Termo salvo.');
+  });
+  on(view, 'click', '[data-edit-term]', async (e, b) => {
+    const r = await termForm(termsData, termById(b.dataset.editTerm));
+    if (r) afterTerm(r, 'Termo atualizado.');
+  });
+  on(view, 'click', '[data-del-term]', async (e, b) => {
+    const x = termById(b.dataset.delTerm);
+    if (!(await confirmDialog('Remover termo', `Remover "${x.term} → ${x.replacement_label}"? As cartas voltam para o nome lido do site (sem "Consórcio").`, { danger: true, confirmLabel: 'Remover' }))) return;
+    try {
+      afterTerm(await del(`/api/contempladas/termos/${x.id}`), 'Termo removido.');
+    } catch (err) {
+      toastError(err);
+    }
+  });
+  on(view, 'click', '[data-apply-terms]', async (e, b) => {
+    b.disabled = true;
+    try {
+      const r = await post('/api/contempladas/termos/aplicar', {});
+      toast(r.changed ? `${r.changed} carta(s) padronizada(s).` : 'O estoque já está no padrão.');
+      load();
+    } catch (err) {
+      toastError(err);
+    } finally {
+      b.disabled = false;
+    }
+  });
 
   const drawStatus = (progress = null) => {
     const q = data.queue;
@@ -83,6 +162,10 @@ export async function show(view, { cfg }) {
       </header>
       ${p.sources.length ? html`<div class="table-wrap"><table class="compact ct-src-table"><thead><tr><th>Configuração</th><th>Endereço</th><th>Última coleta</th><th class="num">Cartas</th><th></th></tr></thead><tbody>${p.sources.map(sourceRow)}</tbody></table></div>`
         : html`<p class="muted small">Sem configuração de coleta. Clique em "Configuração" para informar a página da lista de cartas e o XPath de cada campo.</p>`}
+      ${(() => {
+        const mine = (termsData?.terms || []).filter((t) => t.partner_id === p.id);
+        return html`<div class="ct-partner-terms"><span class="small muted">Termos deste parceiro:</span>${mine.length ? mine.map(termChip) : html`<span class="small muted">nenhum (valem os gerais)</span>`}<button type="button" class="btn small ghost" data-new-term-partner="${p.id}">${icon('adicionar', 13)} Termo</button></div>`;
+      })()}
     </article>`)}`);
   };
 
@@ -241,6 +324,45 @@ function partnerForm(p = null) {
   });
 }
 
+/* ------------------------- Termo da base ------------------------- */
+
+/**
+ * Termo da base: como o parceiro escreve → o padrão do CRM. Administradora: nome livre (com sugestões das cadastradas e das que
+ * já estão no estoque); segmento: imóvel, veículo ou serviços. Sem parceiro, vale para todos.
+ */
+function termForm(t, x = null) {
+  const editing = !!x?.id;
+  const kind = x?.kind || 'administradora';
+  const names = [...new Set([...(t.administrators || []), ...t.seen.filter((s) => s.kind === 'administradora').map((s) => s.result).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const partners = [{ value: '', label: 'Todos os parceiros' }, ...t.partners.map((p) => ({ value: p.id, label: p.name }))];
+  const fromPartner = x?.from_partner ? t.partners.find((p) => p.id === x.from_partner) : null;
+  return modal({
+    title: editing ? 'Termo da base' : 'Novo termo',
+    submitLabel: editing ? 'Salvar e aplicar' : 'Criar e aplicar',
+    body: html`<div class="grid two">
+        ${field({ name: 'kind', label: 'Tipo', type: 'select', options: Object.entries(t.kinds).map(([value, label]) => ({ value, label })), value: kind, allowEmpty: false })}
+        ${field({ name: 'partner_id', label: 'Vale para', type: 'select', options: partners, value: x?.partner_id ?? '', allowEmpty: false, help: fromPartner ? `Lido em ${fromPartner.name}. Escolha o parceiro se só ele escreve assim.` : 'Sem parceiro: vale para todos.' })}
+        ${field({ name: 'term', label: 'Como o parceiro escreve', value: x?.term, required: true, placeholder: 'Ex.: Magazine Luiza' })}
+        ${field({ name: 'mode', label: 'Comparação', type: 'select', options: [{ value: 'igual', label: 'Igual (o nome inteiro)' }, { value: 'contem', label: 'Contém (a palavra dentro do nome)' }], value: x?.mode || 'igual', allowEmpty: false })}
+        <div class="field" data-for="administradora"><label for="ct-term-adm">Fica no CRM como</label><input id="ct-term-adm" name="replacement_admin" list="ct-term-names" value="${kind === 'administradora' ? x?.replacement || '' : ''}" placeholder="Ex.: Magalu" autocomplete="off"><datalist id="ct-term-names">${names.map((n) => html`<option value="${n}"></option>`)}</datalist><small>O nome padrão (sugestões: administradoras cadastradas e as do estoque).</small></div>
+        <div data-for="segmento">${field({ name: 'replacement_seg', label: 'Fica no CRM como', type: 'select', options: Object.entries(t.segments).map(([value, label]) => ({ value, label })), value: kind === 'segmento' ? x?.replacement : 'veiculo', allowEmpty: false })}</div>
+      </div>
+      <p class="small muted">Acento, maiúsculas e espaços não contam. Os termos do parceiro valem antes dos gerais. Ao salvar, as cartas do estoque são padronizadas na hora (o texto original do site fica guardado).</p>`,
+    onMount(form) {
+      const sync = () => {
+        $$('[data-for]', form).forEach((el) => (el.hidden = el.dataset.for !== form.kind.value));
+        form.term.placeholder = form.kind.value === 'segmento' ? 'Ex.: Bens móveis' : 'Ex.: Magazine Luiza';
+      };
+      form.kind.addEventListener('change', sync);
+      sync();
+    },
+    async onSubmit(d) {
+      const body = { kind: d.kind, partner_id: d.partner_id || null, term: d.term, mode: d.mode, replacement: d.kind === 'segmento' ? d.replacement_seg : d.replacement_admin };
+      return editing ? patch(`/api/contempladas/termos/${x.id}`, body) : post('/api/contempladas/termos', body);
+    },
+  });
+}
+
 /* ------------------------- Configuração de coleta ------------------------- */
 
 const FIELD_HELP = {
@@ -351,8 +473,7 @@ function configSection(box, cfg) {
   const insts = (cfg.instances || []).map((i) => ({ value: i.id, label: `${i.name}${i.status === 'conectado' ? '' : ' (desconectado)'}` }));
   render(box, html`<form class="ct-config" data-cfg-form novalidate>
     <fieldset class="ct-fieldset"><legend>Comissão (régua do painel)</legend><div class="grid three">
-      ${field({ name: 'comissao_pct', label: 'Comissão padrão (%)', type: 'number', step: '0.5', min: 0, value: s.comissao_pct })}
-      ${field({ name: 'comissao_opcoes', label: 'Atalhos da régua (%)', value: (s.comissao_opcoes || []).join(', '), help: 'Ex.: 2, 3, 5, 10' })}
+      ${field({ name: 'comissao_pct', label: 'Comissão padrão (%)', type: 'number', step: '0.1', min: 0, max: 10, value: s.comissao_pct, help: 'Onde a régua começa (de 0% a 10%, de 0,1 em 0,1). Cada pessoa ajusta a sua no canto da tela.' })}
       ${field({ name: 'comissao_base', label: 'Calcular sobre', type: 'select', options: [{ value: 'entrada', label: 'a entrada' }, { value: 'credito', label: 'o crédito' }], value: s.comissao_base, allowEmpty: false, help: 'O valor é sempre somado à entrada.' })}
     </div></fieldset>
     <fieldset class="ct-fieldset"><legend>Coleta e alertas</legend><div class="grid three">
@@ -365,13 +486,20 @@ function configSection(box, cfg) {
       ${field({ name: 'compras_responsavel', label: 'Responsável pelas compras aprovadas', type: 'select', options: users, value: s.compras_responsavel || '', placeholder: 'Quem aprovou' })}
     </div></fieldset>
     <fieldset class="ct-fieldset"><legend>Comunidade no WhatsApp</legend>
-      <p class="small muted">O disparo usa um número conectado no WhatsApp Lite (Integrações › WhatsApp Lite) e manda para o grupo de avisos da comunidade. O número precisa ser administrador do grupo de avisos.</p>
-      <div class="grid three">
+      <p class="small muted">O disparo usa um número conectado no WhatsApp Lite (Integrações › WhatsApp Lite) e manda no grupo de avisos da comunidade. No grupo de avisos só os administradores mandam mensagem: o número precisa ser administrador da comunidade.</p>
+      <div class="grid three ct-comm-cfg">
         ${field({ name: 'instance_id', label: 'Número (WhatsApp Lite)', type: 'select', options: insts, value: s.comunidade.instance_id || '', placeholder: insts.length ? 'Escolha o número' : 'Nenhum número conectado' })}
-        <div class="field"><label>Grupo de avisos</label><select name="group_jid" data-groups>${s.comunidade.group_jid ? html`<option value="${s.comunidade.group_jid}" selected>${s.comunidade.group_name || s.comunidade.group_jid}</option>` : html`<option value="">Carregue os grupos do número</option>`}</select></div>
-        <div class="field"><label>&nbsp;</label><button type="button" class="btn" data-load-groups>Carregar grupos</button></div>
+        <div class="field ct-span2"><label for="ct-group-link">Link de convite da comunidade</label>
+          <div class="ct-inline"><input id="ct-group-link" name="group_link" value="${s.comunidade.group_link || ''}" placeholder="https://chat.whatsapp.com/…" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-invite>Reconhecer</button></div>
+          <small>No WhatsApp: abra a comunidade › Convidar via link › Copiar link. O CRM acha o grupo de avisos dela e confere o número.</small></div>
+      </div>
+      <div data-invite-out></div>
+      <div class="grid three">
+        <div class="field ct-span2"><label>Grupo que recebe as cartas</label><select name="group_jid" data-groups>${s.comunidade.group_jid ? html`<option value="${s.comunidade.group_jid}" data-kind="${s.comunidade.group_kind || ''}" selected>${s.comunidade.group_name || s.comunidade.group_jid}</option>` : html`<option value="">Reconheça pelo link ou escolha na lista</option>`}</select></div>
+        <div class="field"><label>&nbsp;</label><button type="button" class="btn ghost" data-load-groups>Escolher na lista</button></div>
       </div>
       <input type="hidden" name="group_name" value="${s.comunidade.group_name || ''}">
+      <input type="hidden" name="group_kind" value="${s.comunidade.group_kind || ''}">
       <div class="grid">
         ${field({ name: 'modelo', label: 'Modelo: uma carta', type: 'textarea', rows: 9, value: cfg.templates.modelo })}
         ${field({ name: 'modelo_juncao', label: 'Modelo: junção', type: 'textarea', rows: 9, value: cfg.templates.modelo_juncao })}
@@ -381,14 +509,24 @@ function configSection(box, cfg) {
     <div class="form-actions"><button type="submit" class="btn primary">Salvar configuração</button></div>
   </form>`);
   const form = $('[data-cfg-form]', box);
+  const pickGroup = () => {
+    const o = form.group_jid.selectedOptions[0];
+    form.group_name.value = o?.value ? o.dataset.name || o.textContent.trim() : '';
+    form.group_kind.value = o?.value ? o.dataset.kind || '' : '';
+  };
+  const groupOption = (g, cur) => html`<option value="${g.id}" ${g.id === cur && g.sendable !== false ? 'selected' : ''} ${g.sendable === false ? 'disabled' : ''} data-name="${g.label}" data-kind="${g.kind}">${g.label}${g.kind === 'avisos' ? ' (grupo de avisos)' : g.kind === 'comunidade' ? ' · não recebe mensagens' : ''}${g.size ? ` · ${g.size} pessoas` : ''}</option>`;
   on(form, 'click', '[data-load-groups]', async (e, b) => {
     if (!form.instance_id.value) return toast('Escolha o número do WhatsApp Lite.', 'error');
     b.disabled = true;
     try {
       const r = await get('/api/contempladas/comunidade/grupos', { instancia: form.instance_id.value });
-      const cur = form.group_jid.value;
-      render($('[data-groups]', form), html`<option value="">Escolha o grupo</option>${r.groups.map((g) => html`<option value="${g.id}" ${g.id === cur ? 'selected' : ''} data-name="${g.subject}">${g.subject}${g.announce ? ' (avisos)' : ''}${g.size ? ` · ${g.size} pessoas` : ''}</option>`)}`);
-      toast(`${r.groups.length} grupo(s) encontrado(s).`);
+      // Configuração antiga apontando para a comunidade em si: já marca o grupo de avisos dela
+      const was = r.groups.find((g) => g.id === form.group_jid.value);
+      const fix = was?.kind === 'comunidade' ? r.groups.find((g) => g.kind === 'avisos' && g.community_name === was.community_name) : null;
+      const cur = fix ? fix.id : form.group_jid.value;
+      render($('[data-groups]', form), html`<option value="">Escolha o grupo</option>${r.groups.map((g) => groupOption(g, cur))}`);
+      pickGroup();
+      toast(`${r.groups.length} grupo(s) encontrado(s). Os grupos de avisos das comunidades vêm primeiro.`);
     } catch (err) {
       toastError(err);
     } finally {
@@ -396,8 +534,35 @@ function configSection(box, cfg) {
     }
     return undefined;
   });
-  form.group_jid.addEventListener('change', () => {
-    form.group_name.value = form.group_jid.selectedOptions[0]?.dataset.name || form.group_jid.selectedOptions[0]?.textContent || '';
+  form.group_jid.addEventListener('change', pickGroup);
+  // Link de convite: reconhece a comunidade e o grupo de avisos; se o número não participa, oferece entrar pelo link
+  const recognize = async (b, entrar = false) => {
+    if (!form.instance_id.value) return toast('Escolha o número do WhatsApp Lite.', 'error');
+    if (!form.group_link.value.trim()) return toast('Cole o link de convite da comunidade.', 'error');
+    const out = $('[data-invite-out]', form);
+    b.disabled = true;
+    try {
+      const r = await post('/api/contempladas/comunidade/convite', { instance_id: form.instance_id.value, link: form.group_link.value.trim(), entrar });
+      if (!r.ok) {
+        render(out, html`<div class="alert warn ct-invite-msg"><span>${r.message}</span><button type="button" class="btn small" data-join>Entrar com o número pelo link</button></div>`);
+        return undefined;
+      }
+      render($('[data-groups]', form), groupOption(r.group, r.group.id));
+      pickGroup();
+      render(out, html`<div class="alert ok-alert ct-invite-msg"><span>${r.link.community ? `Comunidade "${r.link.subject}" reconhecida: as cartas vão para o grupo de avisos dela` : `Grupo "${r.link.subject}" reconhecido`}${r.joined ? ' (o número entrou pelo link)' : ''}. Clique em Salvar configuração.</span></div>
+        ${r.warnings.map((w) => html`<div class="alert warn ct-invite-msg"><span>${w}</span></div>`)}`);
+    } catch (err) {
+      render(out, html`<div class="alert danger ct-invite-msg"><span>${err.message}</span></div>`);
+    } finally {
+      b.disabled = false;
+    }
+    return undefined;
+  };
+  on(form, 'click', '[data-invite]', (e, b) => recognize(b));
+  on(form, 'click', '[data-join]', async (e, b) => {
+    const num = form.instance_id.selectedOptions[0]?.textContent.trim() || 'escolhido';
+    if (!(await confirmDialog('Entrar pelo link', `O número ${num} vai entrar na comunidade pelo link de convite (como qualquer pessoa que recebe o link). Depois, um administrador da comunidade precisa torná-lo administrador para ele poder mandar no grupo de avisos.`, { confirmLabel: 'Entrar' }))) return;
+    recognize(b, true);
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -406,9 +571,9 @@ function configSection(box, cfg) {
     btn.disabled = true;
     try {
       const r = await put('/api/contempladas/config', {
-        comissao_pct: d.comissao_pct, comissao_opcoes: d.comissao_opcoes, comissao_base: d.comissao_base, coleta_ativa: !!d.coleta_ativa, queda_alerta_pct: d.queda_alerta_pct,
+        comissao_pct: d.comissao_pct, comissao_base: d.comissao_base, coleta_ativa: !!d.coleta_ativa, queda_alerta_pct: d.queda_alerta_pct,
         alerta_emails: d.alerta_emails, aprovadores: d.aprovadores, compras_responsavel: d.compras_responsavel || null,
-        comunidade: { instance_id: d.instance_id || null, group_jid: d.group_jid || '', group_name: d.group_name || '', modelo: d.modelo, modelo_juncao: d.modelo_juncao },
+        comunidade: { instance_id: d.instance_id || null, group_jid: d.group_jid || '', group_name: d.group_name || '', group_kind: d.group_kind || '', group_link: d.group_link || '', modelo: d.modelo, modelo_juncao: d.modelo_juncao },
       });
       Object.assign(cfg, r);
       resetConfig();
