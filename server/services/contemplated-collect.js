@@ -17,6 +17,7 @@ const { nowIso, badRequest, notFound, forbidden, clean, sealSecret, openSecret, 
 const { audit, isManager } = require('../core');
 const perms = require('../permissions');
 const hx = require('./htmlxpath');
+const scrape = require('./contemplated-scrape');
 const cont = require('./contemplated');
 const terms = require('./contemplated-terms');
 
@@ -74,7 +75,7 @@ const publicPartner = (p) => ({
   login_extra: p.login_extra, login_token_path: p.login_token_path, login_token_header: p.login_token_header, login_token_prefix: p.login_token_prefix,
   login_steps: p.login_steps, headers: p.headers, active: !!p.active, created_at: p.created_at, updated_at: p.updated_at,
 });
-const publicSource = (s) => ({ ...s, fields: parseJson(s.fields, {}), active: !!s.active });
+const publicSource = (s) => ({ ...s, fields: parseJson(s.fields, {}), active: !!s.active, nav_mode: s.nav_mode || 'nenhuma' });
 
 /** Parceiros com as configurações, a última coleta de cada uma e a fila (a senha nunca volta para a tela). */
 function overview(db, user) {
@@ -85,11 +86,12 @@ function overview(db, user) {
   const stale = db.prepare("SELECT source_id, COUNT(*) AS n FROM cont_letters WHERE stale = 1 AND status IN ('disponivel','reservada') GROUP BY source_id").all();
   const nOf = (list, id) => list.find((c) => c.source_id === id)?.n || 0;
   const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'manual' AND status IN ('disponivel','reservada')").get().n;
+  const htmls = db.prepare('SELECT source_id, name, size, created_at FROM cont_source_html').all();
   return {
-    fields: FIELDS, required: REQUIRED,
+    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES,
     partners: partners.map((p) => ({
       ...publicPartner(p),
-      sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id) })),
+      sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id), html: htmls.find((h) => h.source_id === s.id) || null })),
     })),
     manual_letters: manual,
     queue: queueStatus(db),
@@ -167,6 +169,7 @@ function removePartner(db, user, id) {
   tx(db, () => {
     db.prepare('DELETE FROM cont_runs WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_terms WHERE partner_id = ?').run(p.id);
+    db.prepare('DELETE FROM cont_source_html WHERE source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?)').run(p.id);
     db.prepare('DELETE FROM cont_sources WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_partners WHERE id = ?').run(p.id);
   });
@@ -198,7 +201,15 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
     o.headers = t;
   }
   if (data.page_start !== undefined) o.page_start = Math.max(0, Math.min(1000, Number(data.page_start) || 0));
-  if (data.max_pages !== undefined) o.max_pages = Math.max(1, Math.min(50, Number(data.max_pages) || 1));
+  if (data.max_pages !== undefined) o.max_pages = Math.max(1, Math.min(100, Number(data.max_pages) || 1));
+  if (data.nav_mode !== undefined) {
+    const nav = data.nav_mode || 'nenhuma';
+    if (!scrape.NAV_MODES[nav]) throw badRequest('Navegação: sem nenhuma ação, rolar para baixo, botão de próxima página ou botão de carregar mais.');
+    o.nav_mode = nav;
+  }
+  if (data.nav_xpath !== undefined) o.nav_xpath = clean(data.nav_xpath);
+  // Navegação ligada sem o máximo informado: 10 páginas (com 1, a coleta não sairia da primeira página)
+  if (o.nav_mode && o.nav_mode !== 'nenhuma' && o.max_pages === undefined && (before?.max_pages ?? 1) <= 1) o.max_pages = 10;
   if (data.fields !== undefined) {
     const f = parseJson(data.fields, null);
     if (!f || typeof f !== 'object' || Array.isArray(f)) throw badRequest('Campos inválidos.');
@@ -228,6 +239,13 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
   if (!m.item_path && !lenient) throw badRequest(m.mode === 'json' ? 'Informe o caminho da lista no JSON (ex.: data.cartas).' : 'Informe o XPath de cada carta na página (ex.: //div[contains(@class,"carta")]).');
   const fields = parseJson(m.fields, {});
   if (!lenient) for (const k of REQUIRED) if (!fields[k]) throw badRequest(`Informe o caminho do campo "${FIELDS[k]}".`);
+  const nav = m.nav_mode || 'nenhuma';
+  if (nav === 'proxima' || nav === 'carregar_mais') {
+    if (m.mode === 'json') throw badRequest('Os botões de próxima página e de carregar mais valem para a página HTML. Na API JSON, use a numeração ({pagina}) no endereço.');
+    if (!m.nav_xpath && !lenient) throw badRequest(`Informe o XPath do botão de ${nav === 'proxima' ? 'próxima página' : 'carregar mais'}.`);
+    const e = m.nav_xpath ? hx.checkXPath(m.nav_xpath) : null;
+    if (e) throw badRequest(`XPath do botão: ${e}`);
+  }
   if (m.mode === 'html') {
     const err = m.item_path ? hx.checkXPath(m.item_path) : null;
     if (err) throw badRequest(`XPath da carta: ${err}`);
@@ -240,25 +258,50 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
   return o;
 }
 
+/**
+ * HTML da página anexado à configuração (salvo do navegador): limpo de scripts e estilos, até 3 MB. Devolve o que
+ * gravar ({ html, name } · { remove: true } · null quando não veio nada).
+ */
+function htmlInput(data) {
+  if (data.remove_html === true || data.page_html === null) return { remove: true };
+  if (typeof data.page_html !== 'string' || !data.page_html.trim()) return null;
+  const html = scrape.cleanHtml(data.page_html);
+  if (!/<[a-z][^>]*>/i.test(html)) throw badRequest('O conteúdo anexado não parece uma página HTML.');
+  if (Buffer.byteLength(html) > scrape.HTML_MAX) throw badRequest('HTML grande demais (mais de 3 MB mesmo sem scripts e estilos). Anexe só a parte da página com as cartas.');
+  return { html, name: String(clean(data.page_html_name) || 'pagina.html').slice(0, 120) };
+}
+function storeHtml(db, user, sourceId, h) {
+  if (!h) return;
+  tx(db, () => {
+    db.prepare('DELETE FROM cont_source_html WHERE source_id = ?').run(sourceId);
+    if (!h.remove) db.prepare('INSERT INTO cont_source_html (source_id, name, html, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(sourceId, h.name, h.html, Buffer.byteLength(h.html), user.id, nowIso());
+  });
+  audit(db, user, 'cont_source', sourceId, h.remove ? 'html_removido' : 'html_anexado', h.remove ? {} : { name: h.name, size: Buffer.byteLength(h.html) });
+}
+
 function saveSource(db, user, partnerId, id, data) {
   requireManage(user);
   const now = nowIso();
+  const h = htmlInput(data);
   if (!id) {
     const p = db.prepare('SELECT id FROM cont_partners WHERE id = ?').get(Number(partnerId));
     if (!p) throw notFound('Parceiro não encontrado.');
     const o = sourceInput(db, data);
-    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
+    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
     const cols = Object.keys(full);
     const r = db.prepare(`INSERT INTO cont_sources (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
-    audit(db, user, 'cont_source', Number(r.lastInsertRowid), 'criada', { partner_id: p.id, name: o.name });
-    return { id: Number(r.lastInsertRowid) };
+    const newId = Number(r.lastInsertRowid);
+    audit(db, user, 'cont_source', newId, 'criada', { partner_id: p.id, name: o.name });
+    if (h && !h.remove) storeHtml(db, user, newId, h);
+    return { id: newId };
   }
   const before = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
   if (!before) throw notFound('Configuração não encontrada.');
   const o = sourceInput(db, data, before);
   const keys = Object.keys(o);
   if (keys.length) db.prepare(`UPDATE cont_sources SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
-  audit(db, user, 'cont_source', before.id, 'alterada', { campos: keys });
+  if (keys.length) audit(db, user, 'cont_source', before.id, 'alterada', { campos: keys });
+  storeHtml(db, user, before.id, h);
   return { id: before.id };
 }
 
@@ -272,6 +315,7 @@ function removeSource(db, user, id) {
   }
   tx(db, () => {
     db.prepare('DELETE FROM cont_runs WHERE source_id = ?').run(s.id);
+    db.prepare('DELETE FROM cont_source_html WHERE source_id = ?').run(s.id);
     db.prepare('DELETE FROM cont_sources WHERE id = ?').run(s.id);
   });
   audit(db, user, 'cont_source', s.id, 'removida', { name: s.name });
@@ -399,53 +443,50 @@ function pageUrl(src, page) {
   return src.url;
 }
 
-/** Lê as cartas da página: lista por XPath (HTML) ou caminho (JSON) e cada campo relativo à carta. */
-function extractItems(src, text) {
+/**
+ * Lê as cartas da página: lista por XPath (HTML) ou caminho (JSON) e cada campo relativo à carta. No HTML, os caminhos
+ * copiados do navegador são ajustados (todas as linhas da tabela, campos lidos dentro de cada carta; ver
+ * contemplated-scrape.js). prevPlan: o modelo da primeira página, para a continuação que vem só com o trecho das cartas.
+ */
+function extractItems(src, text, { prevPlan = null, contentType = '' } = {}) {
   const fields = parseJson(src.fields, {});
-  const read = (get) => {
-    const raw = {};
-    for (const [k, f] of Object.entries(fields)) {
-      let v = f.path ? get(f.path) : f.value || '';
-      v = hx.squash(String(v ?? '').slice(0, 2000));
-      if (f.regex && v) {
-        const mm = new RegExp(f.regex, 'i').exec(v);
-        v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
-      }
-      raw[k] = v;
-    }
-    return raw;
-  };
   if (src.mode === 'json') {
     const data = parseJson(text, undefined);
     if (data === undefined) throw new CollectError('a resposta não é JSON');
     let items = hx.jsonPath(data, src.item_path);
     if (!Array.isArray(items)) items = items == null ? [] : [items];
+    const read = (get) => {
+      const raw = {};
+      for (const [k, f] of Object.entries(fields)) {
+        let v = f.path ? get(f.path) : f.value || '';
+        v = hx.squash(String(v ?? '').slice(0, 2000));
+        if (f.regex && v) {
+          const mm = new RegExp(f.regex, 'i').exec(v);
+          v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
+        }
+        raw[k] = v;
+      }
+      return raw;
+    };
     return {
       items: items.slice(0, 2000).map((it) => read((p) => {
         const v = hx.jsonPath(it, p);
         return v == null ? '' : Array.isArray(v) ? v.join(' ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
       })),
-      doc: null,
+      doc: null, notes: [], adjusted: false,
     };
   }
-  const doc = hx.parseHtml(text);
-  let nodes;
+  let body = text;
+  // Continuação em JSON com o HTML das cartas dentro (ex.: {"html": "<tr>…</tr>"})
+  if (prevPlan && (/json/i.test(contentType) || /^\s*[[{]/.test(text))) body = scrape.htmlFromJson(text) || text;
+  const doc = hx.parseHtml(body);
+  let r;
   try {
-    nodes = hx.xpathNodes(src.item_path, doc);
+    r = scrape.readHtml(doc, src.item_path, fields, { prevPlan, labels: FIELDS });
   } catch (e) {
     throw new CollectError(`XPath da carta: ${e.message}`);
   }
-  return {
-    items: nodes.slice(0, 2000).map((n) => read((p) => {
-      try {
-        return hx.xpathText(p, n);
-      } catch {
-        return '';
-      }
-    })),
-    doc,
-    nodes,
-  };
+  return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: scrape.effective(r.plan, fields) };
 }
 
 /** "R$ 250.000,00", "250000", "250 mil", "1,2 mi" → número. */
@@ -751,7 +792,53 @@ function sourceRequest(session, src, page) {
   return request(session, pageUrl(src, page), { method: src.method || 'GET', headers, body });
 }
 
-/** Lê as páginas de uma configuração até terminar ou acabar o tempo (a fila guarda a página seguinte). */
+/** Pedido da continuação (link do botão, envio do formulário, rel="next"), com os cabeçalhos da configuração. */
+function followRequest(session, src, nx) {
+  const headers = parseJson(src.headers, {}) || {};
+  return request(session, nx.url, { method: nx.method || 'GET', headers, form: nx.method === 'POST' ? nx.form || [] : null });
+}
+
+/**
+ * Navegação efetiva da configuração: a numeração ({pagina} ou parâmetro da página) vale em "sem nenhuma ação" e em
+ * "rolar para baixo"; os botões (próxima página, carregar mais) só na página HTML.
+ */
+function navigation(src) {
+  const nav = src.nav_mode || 'nenhuma';
+  const numbering = hasPaging(src);
+  const buttons = src.mode !== 'json' && (nav === 'proxima' || nav === 'carregar_mais');
+  const scroll = src.mode !== 'json' && nav === 'rolar' && !numbering;
+  const limit = buttons || numbering || scroll ? Math.max(1, src.max_pages || 1) : 1;
+  return { nav, numbering: numbering && !buttons, buttons, scroll, follow: buttons || scroll, limit };
+}
+
+/**
+ * Pedido da página seguinte pelo botão ou pela rolagem: { url, method, form?, how } ou { end }. Quando a resposta do
+ * "carregar mais" vem só com as cartas novas (sem o botão), segue pelo endereço que ela informa ou pela página seguinte
+ * do mesmo pedido.
+ */
+function nextOf(src, nav, ex, res, last, n) {
+  const nx = ex.doc ? scrape.nextPage(ex.doc, res.url, nav.nav, src.nav_xpath) : { end: 'resposta sem HTML' };
+  if (nx && !nx.end) return nx;
+  if (n > 1 && (!nx || nx.missing || nx.js)) {
+    // Trecho sem a página em volta (o "carregar mais" devolve só as cartas): segue pelo que a resposta indica
+    const fragment = /json/i.test(res.type || '') || /^\s*[[{]/.test(res.text) || !/<body[\s>]/i.test(res.text);
+    if (fragment && nav.nav !== 'proxima' && last) {
+      const c = scrape.continueFrom(res.text, res.type, last, ex.items.length);
+      if (c) return c;
+    }
+    return { end: nav.nav === 'proxima' ? 'botão de próxima página não aparece mais: fim da listagem' : 'a página não indica mais cartas: fim da listagem' };
+  }
+  return nx || { end: 'fim da listagem' };
+}
+
+/** Chave curta de uma carta lida (para não contar duas vezes a carta que reaparece na página seguinte). */
+const seenKey = (n, raw) => sha256(n.ok ? `k:${n.key}` : `r:${JSON.stringify(raw)}`).slice(0, 12);
+
+/**
+ * Lê as páginas de uma configuração até terminar ou acabar o tempo (a fila guarda onde parou: a página seguinte, o
+ * pedido do botão, as cartas já lidas e o modelo da primeira página). Para quando a página não traz carta nova, quando
+ * o botão some ou fica desativado, quando aponta para uma página já lida ou no máximo de páginas da configuração.
+ */
 async function stepSource(db, cur, deadline, sessions) {
   const src = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(cur.source_id);
   const partner = src && db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(src.partner_id);
@@ -766,51 +853,90 @@ async function stepSource(db, cur, deadline, sessions) {
       return { finished: true, error: `Login: ${e.message}` };
     }
   }
-  const last = (src.page_start ?? 1) + Math.max(1, src.max_pages || 1) - 1;
-  const paging = hasPaging(src);
+  const first = src.page_start ?? 1;
+  const nav = navigation(src);
   const adminCache = new Map();
-  while (cur.page <= (paging ? last : src.page_start ?? 1)) {
-    if (Date.now() > deadline - 6000) return { finished: false };
+  const seen = new Set(cur.seen || []);
+  const keep = () => {
+    cur.seen = [...seen].slice(-5000);
+  };
+  while (cur.page < first + nav.limit) {
+    if (Date.now() > deadline - 6000) {
+      keep();
+      return { finished: false };
+    }
+    const n = cur.page - first + 1;
     let res;
     try {
-      res = await sourceRequest(session, src, cur.page);
+      res = cur.next ? await followRequest(session, src, cur.next) : await sourceRequest(session, src, cur.page);
     } catch (e) {
-      return { finished: true, error: `Página ${cur.page}: ${e.message}` };
+      return { finished: true, error: `Página ${n}: ${e.message}` };
     }
-    if (res.status >= 400) return { finished: true, error: `Página ${cur.page}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
-    let items;
+    if (res.status >= 400) return { finished: true, error: `Página ${n}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
+    let ex;
     try {
-      ({ items } = extractItems(src, res.text));
+      ex = extractItems(src, res.text, { prevPlan: n > 1 ? cur.plan || null : null, contentType: res.type });
     } catch (e) {
-      return { finished: true, error: `Página ${cur.page}: ${e.message}` };
+      return { finished: true, error: `Página ${n}: ${e.message}` };
     }
-    // Página repetida (o site ignora o número da página): para aqui
-    const sig = sha256(JSON.stringify(items.slice(0, 5))).slice(0, 16);
-    if (cur.page > (src.page_start ?? 1) && items.length && sig === cur.last_sig) {
-      log(`página ${cur.page} igual à anterior: fim da paginação`);
+    if (ex.plan) cur.plan = ex.plan;
+    if (n === 1 && ex.notes && ex.notes.length) log(`ajustes automáticos: ${ex.notes.join(' ')}`.slice(0, 700));
+    // Cartas já lidas nesta coleta (o "carregar mais" e a rolagem devolvem as anteriores junto) não contam de novo
+    const read = ex.items.map((raw) => {
+      const nn = normalizeItem(db, raw, src, adminCache);
+      return { raw, nn, key: seenKey(nn, raw) };
+    });
+    if (n > 1 && read.length && read.every((x) => seen.has(x.key))) {
+      log(`página ${n}: só cartas já lidas: fim da listagem`);
       break;
     }
-    cur.last_sig = sig;
     const now = nowIso();
-    const counts = { inserted: 0, updated: 0, unchanged: 0, rejected: 0 };
+    const counts = { inserted: 0, updated: 0, unchanged: 0, rejected: 0, repeated: 0 };
     const rejected = {};
     tx(db, () => {
-      for (const raw of items) {
-        const n = normalizeItem(db, raw, src, adminCache);
-        if (!n.ok) {
-          counts.rejected++;
-          rejected[n.reason] = (rejected[n.reason] || 0) + 1;
+      for (const { raw, nn, key } of read) {
+        if (seen.has(key)) {
+          counts.repeated++;
           continue;
         }
-        counts[upsert(db, src, n, raw, { runId: cur.run_id, now, pageUrl: res.url })]++;
+        seen.add(key);
+        if (!nn.ok) {
+          counts.rejected++;
+          rejected[nn.reason] = (rejected[nn.reason] || 0) + 1;
+          continue;
+        }
+        counts[upsert(db, src, nn, raw, { runId: cur.run_id, now, pageUrl: res.url })]++;
       }
-      db.prepare(`UPDATE cont_runs SET pages = pages + 1, found = found + ?, inserted = inserted + ?, updated = updated + ?, unchanged = unchanged + ?, rejected = rejected + ? WHERE id = ?`)
-        .run(items.length - counts.rejected, counts.inserted, counts.updated, counts.unchanged, counts.rejected, cur.run_id);
+      const found = counts.inserted + counts.updated + counts.unchanged;
+      db.prepare('UPDATE cont_runs SET pages = pages + 1, found = found + ?, inserted = inserted + ?, updated = updated + ?, unchanged = unchanged + ?, rejected = rejected + ? WHERE id = ?')
+        .run(found, counts.inserted, counts.updated, counts.unchanged, counts.rejected, cur.run_id);
     });
-    log(`página ${cur.page}: ${items.length} carta(s) · ${counts.inserted} nova(s) · ${counts.updated} alterada(s)${counts.rejected ? ` · ${counts.rejected} rejeitada(s) (${Object.entries(rejected).map(([k, v]) => `${k}: ${v}`).join(', ')})` : ''}`);
-    if (!items.length) break;
+    log(`página ${n}: ${ex.items.length} carta(s)${counts.repeated ? ` (${counts.repeated} já lida(s) nesta coleta)` : ''} · ${counts.inserted} nova(s) · ${counts.updated} alterada(s)${counts.rejected ? ` · ${counts.rejected} rejeitada(s) (${Object.entries(rejected).map(([k, v]) => `${k}: ${v}`).join(', ')})` : ''}`);
     cur.page++;
-    if (paging && cur.page <= last) await sleep(jitter(400, 1000));
+    keep();
+    if (!ex.items.length) break;
+    if (cur.page >= first + nav.limit) {
+      if (nav.limit > 1) log(`parou no máximo de ${nav.limit} página(s) da configuração`);
+      break;
+    }
+    if (nav.follow) {
+      const nx = nextOf(src, nav, ex, res, cur.next, n);
+      if (nx.end) {
+        log(`navegação: ${nx.end}`);
+        break;
+      }
+      const sig = sha256(`${nx.method}|${nx.url}|${JSON.stringify(nx.form || [])}`).slice(0, 12);
+      cur.visited = cur.visited || [];
+      if (cur.visited.includes(sig)) {
+        log('navegação: o botão aponta para uma página já lida: fim da listagem');
+        break;
+      }
+      cur.visited.push(sig);
+      cur.next = { url: nx.url, method: nx.method || 'GET', form: nx.form || null };
+      if (n === 1 || nx.how !== cur.how) log(`navegação (${scrape.NAV_MODES[nav.nav]}): ${nx.how}`);
+      cur.how = nx.how;
+    } else if (!nav.numbering) break;
+    await sleep(jitter(400, 1000));
   }
   return { finished: true };
 }
@@ -921,7 +1047,7 @@ async function work(db, { budgetMs = 45000 } = {}) {
         if (!src || !src.active || !src.partner_active) continue;
         const r = db.prepare("INSERT INTO cont_runs (source_id, partner_id, trigger, status, user_id, started_at, log) VALUES (?, ?, ?, 'rodando', ?, ?, '[]')")
           .run(src.id, src.partner_id, q.trigger, q.user_id || null, nowIso());
-        q.current = { source_id: src.id, run_id: Number(r.lastInsertRowid), page: src.page_start ?? 1, last_sig: null };
+        q.current = { source_id: src.id, run_id: Number(r.lastInsertRowid), page: src.page_start ?? 1, next: null, seen: [], visited: [], plan: null };
         setSetting(db, QKEY, q);
       }
       const r = await stepSource(db, q.current, deadline, sessions);
@@ -1002,9 +1128,14 @@ async function cronTick(db, { fresh = false, auto = false, budgetMs = 45000 } = 
 
 /* ------------------------- Teste da configuração ------------------------- */
 
+const kb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const sampleOf = (src, text, doc) => (src.mode === 'json' ? text.slice(0, 3000) : hx.outerHtml(doc || hx.parseHtml(text), 3000));
+
 /**
- * "Testar": abre a primeira página (com o login), mostra quantas cartas o XPath encontrou, as 5 primeiras já lidas
- * (bruto e normalizado, com o motivo das rejeitadas) e um trecho do HTML para ajustar os caminhos. Não grava nada.
+ * "Testar": abre a primeira página (do site, com o login, ou do HTML anexado), mostra quantas cartas o XPath encontrou,
+ * os ajustes automáticos dos caminhos, a lista de todas as cartas lidas, as 5 primeiras em detalhe (bruto e
+ * normalizado, com o motivo das rejeitadas), a navegação (no site, segue até 3 páginas; no HTML anexado, mostra para
+ * onde iria) e um trecho do HTML para ajustar os caminhos. Não grava nada.
  */
 async function testSource(db, user, data = {}) {
   requireManage(user);
@@ -1012,25 +1143,44 @@ async function testSource(db, user, data = {}) {
   const partnerId = Number(data.partner_id || saved?.partner_id);
   const partner = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(partnerId);
   if (!partner) throw notFound('Parceiro não encontrado.');
-  const input = sourceInput(db, { name: 'teste', ...(saved ? publicSource(saved) : {}), ...data }, null, { lenient: true });
-  const src = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', ...(saved || {}), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
+  // HTML anexado: o enviado agora (ainda não salvo) ou o salvo na configuração
+  let offline = null;
+  if (typeof data.html === 'string' && data.html.trim()) {
+    const h = htmlInput({ page_html: data.html, page_html_name: data.html_name || 'HTML colado' });
+    offline = { html: h.html, name: h.name };
+  } else if (data.use_html) {
+    const h = saved && db.prepare('SELECT name, html FROM cont_source_html WHERE source_id = ?').get(saved.id);
+    if (!h) throw badRequest('Esta configuração ainda não tem HTML anexado.');
+    offline = { html: h.html, name: h.name };
+  }
+  const { html: _h, html_name: _n, use_html: _u, page_html: _p, page_html_name: _pn, remove_html: _r, ...rest } = data;
+  const base = { name: 'teste', ...(saved ? publicSource(saved) : {}), ...rest };
+  if (offline && !String(base.url || '').trim()) base.url = 'https://parceiro.exemplo/';
+  const input = sourceInput(db, base, null, { lenient: true });
+  const src = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', ...(saved || {}), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
   src.partner_id = partner.id;
   src.id = saved?.id || 0;
   const log = [];
-  const out = { ok: false, log, url: pageUrl(src, src.page_start ?? 1) };
-  let session;
-  try {
-    session = await openSession(partner, (t) => log.push(t));
-  } catch (e) {
-    out.error = `Login: ${e.message}`;
-    return out;
-  }
+  const out = { ok: false, log, origin: offline ? 'html' : 'site', url: offline ? null : pageUrl(src, src.page_start ?? 1) };
+  let session = null;
   let res;
-  try {
-    res = await sourceRequest(session, src, src.page_start ?? 1);
-  } catch (e) {
-    out.error = e.message;
-    return out;
+  if (offline) {
+    if (src.mode === 'json') throw badRequest('O HTML anexado vale para a página HTML (XPath). Na API JSON, teste no site.');
+    log.push(`HTML anexado: ${offline.name} (${kb(Buffer.byteLength(offline.html))}), sem acessar o site`);
+    res = { status: 200, text: offline.html, url: src.url, type: 'text/html' };
+  } else {
+    try {
+      session = await openSession(partner, (t) => log.push(t));
+    } catch (e) {
+      out.error = `Login: ${e.message}`;
+      return out;
+    }
+    try {
+      res = await sourceRequest(session, src, src.page_start ?? 1);
+    } catch (e) {
+      out.error = e.message;
+      return out;
+    }
   }
   out.status = res.status;
   out.content_type = res.type;
@@ -1041,28 +1191,154 @@ async function testSource(db, user, data = {}) {
   }
   if (!src.item_path) {
     out.error = 'Página aberta. Agora informe o XPath (ou o caminho no JSON) de cada carta, usando o trecho abaixo.';
-    out.sample_html = src.mode === 'json' ? res.text.slice(0, 3000) : hx.outerHtml(hx.parseHtml(res.text), 3000);
+    out.sample_html = sampleOf(src, res.text);
     return out;
   }
   let ex;
   try {
-    ex = extractItems(src, res.text);
+    ex = extractItems(src, res.text, { contentType: res.type });
   } catch (e) {
     out.error = e.message;
-    out.sample_html = src.mode === 'json' ? res.text.slice(0, 3000) : hx.outerHtml(hx.parseHtml(res.text), 3000);
+    out.sample_html = sampleOf(src, res.text);
     return out;
   }
   const adminCache = new Map();
+  const read = ex.items.map((raw) => ({ raw, n: normalizeItem(db, raw, src, adminCache) }));
   out.items_found = ex.items.length;
-  out.sample = ex.items.slice(0, 5).map((raw) => {
-    const n = normalizeItem(db, raw, src, adminCache);
-    return { raw, ok: n.ok, reason: n.reason || null, letter: n.ok ? n.letter : null, confidence: n.confidence ?? null, notes: n.notes || [], metrics: n.ok ? cont.metrics(n.letter) : null };
-  });
-  out.rejected = ex.items.map((raw) => normalizeItem(db, raw, src, adminCache)).filter((n) => !n.ok).length;
+  out.notes = ex.notes || [];
+  out.adjusted = !!ex.adjusted;
+  out.effective = ex.adjusted ? ex.effective : null;
+  out.rejected = read.filter((x) => !x.n.ok).length;
+  out.list = read.slice(0, 200).map(({ raw, n }) => ({
+    ok: n.ok, reason: n.reason || null, administradora: n.ok ? n.letter.administrator_name || raw.administradora || '' : raw.administradora || '',
+    segmento: n.ok ? n.letter.segment : raw.segmento || '', credito: n.ok ? n.letter.credit : raw.credito || '', entrada: n.ok ? n.letter.down_payment : raw.entrada || '',
+    prazo: n.ok ? n.letter.term : raw.prazo || '', parcela: n.ok ? n.letter.installment : raw.parcela || '',
+  }));
+  out.sample = read.slice(0, 5).map(({ raw, n }) => ({ raw, ok: n.ok, reason: n.reason || null, letter: n.ok ? n.letter : null, confidence: n.confidence ?? null, notes: n.notes || [], metrics: n.ok ? cont.metrics(n.letter) : null }));
   if (src.mode === 'json') out.sample_html = (ex.items.length ? JSON.stringify(hx.jsonPath(parseJson(res.text, {}), src.item_path)?.[0] ?? null, null, 2) : res.text).slice(0, 3000);
   else out.sample_html = ex.nodes && ex.nodes.length ? hx.outerHtml(ex.nodes[0], 3000) : hx.outerHtml(ex.doc, 3000);
-  out.ok = ex.items.length > 0 && out.sample.some((s) => s.ok);
-  if (!ex.items.length) out.error = 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
+  out.ok = ex.items.length > 0 && out.sample.some((x) => x.ok);
+  if (!ex.items.length) {
+    out.error = 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
+    // No site, nada; no HTML anexado (como o navegador mostra), as cartas: a página monta as cartas por JavaScript
+    if (!offline && src.mode === 'html' && saved) {
+      const h = db.prepare('SELECT html FROM cont_source_html WHERE source_id = ?').get(saved.id);
+      if (h) {
+        try {
+          const other = extractItems(src, h.html);
+          if (other.items.length) out.hint = `No HTML anexado o mesmo XPath acha ${other.items.length} carta(s), mas na página que o site entrega ao coletor não acha nenhuma: as cartas aparecem por JavaScript. Use o modo API (JSON) com o endereço que a página chama (F12 › Rede › Fetch/XHR) ou a numeração ({pagina}) desse endereço.`;
+        } catch {
+          /* sem dica */
+        }
+      }
+    }
+  }
+  out.nav = await testNav(db, src, { session, offline: !!offline, ex, res, read, adminCache });
+  return out;
+}
+
+/** Navegação no teste: no site, segue até 3 páginas (com as cartas novas de cada uma); no HTML anexado, mostra o pedido seguinte. */
+async function testNav(db, src, { session, offline, ex, res, read, adminCache }) {
+  const nav = navigation(src);
+  const info = { mode: nav.nav, label: scrape.NAV_MODES[nav.nav], numbering: nav.numbering, limit: nav.limit, pages: [{ n: 1, url: offline ? null : res.url, items: ex.items.length, fresh: ex.items.length }], next: null, end: null };
+  if (src.mode === 'json' && (src.nav_mode === 'proxima' || src.nav_mode === 'carregar_mais')) info.end = 'na API JSON os botões não valem: use a numeração ({pagina})';
+  if (nav.limit < 2 || !ex.items.length) {
+    if (nav.nav === 'nenhuma' && !nav.numbering) info.end = 'sem nenhuma ação: só esta página';
+    else if (!ex.items.length) info.end = 'sem cartas na primeira página';
+    else info.end = 'máximo de 1 página na configuração';
+    return info;
+  }
+  const seen = new Set(read.map(({ raw, n }) => seenKey(n, raw)));
+  let cur = { ex, res, last: null };
+  for (let n = 2; n <= Math.min(3, nav.limit); n++) {
+    let nx;
+    if (nav.follow) {
+      nx = nextOf(src, nav, cur.ex, cur.res, cur.last, n - 1);
+      if (nx.end) {
+        info.end = nx.end;
+        break;
+      }
+    } else nx = { url: pageUrl(src, (src.page_start ?? 1) + n - 1), method: src.method || 'GET', how: 'numeração no endereço', numbered: true };
+    if (offline) {
+      info.next = { url: nx.url, method: nx.method || 'GET', how: nx.how, fields: nx.form ? nx.form.length : 0 };
+      break;
+    }
+    await sleep(jitter(400, 1000));
+    let r;
+    try {
+      r = nx.numbered ? await sourceRequest(session, src, (src.page_start ?? 1) + n - 1) : await followRequest(session, src, nx);
+    } catch (e) {
+      info.end = `página ${n}: ${e.message}`;
+      break;
+    }
+    if (r.status >= 400) {
+      info.end = `página ${n}: o site respondeu HTTP ${r.status}`;
+      break;
+    }
+    let e2;
+    try {
+      e2 = extractItems(src, r.text, { prevPlan: cur.ex.plan || null, contentType: r.type });
+    } catch (e) {
+      info.end = `página ${n}: ${e.message}`;
+      break;
+    }
+    let fresh = 0;
+    for (const raw of e2.items) {
+      const k = seenKey(normalizeItem(db, raw, src, adminCache), raw);
+      if (!seen.has(k)) fresh++;
+      seen.add(k);
+    }
+    info.pages.push({ n, url: r.url, method: nx.method || 'GET', how: nx.how, items: e2.items.length, fresh });
+    if (!e2.items.length || !fresh) {
+      info.end = e2.items.length ? `página ${n} só com cartas já lidas: fim da listagem` : `página ${n} sem cartas: fim da listagem`;
+      break;
+    }
+    cur = { ex: e2, res: r, last: { url: nx.url, method: nx.method || 'GET', form: nx.form || null } };
+    if (n === Math.min(3, nav.limit)) info.end = nav.limit > 3 ? `o teste para na página 3 (a coleta segue até ${nav.limit})` : `máximo de ${nav.limit} página(s) da configuração`;
+  }
+  return info;
+}
+
+/**
+ * "Testar acesso": faz o login do parceiro com os dados do formulário (ainda não salvos; a senha em branco usa a salva)
+ * e mostra o caminho: a página de login, os cookies da sessão e, se informada, a página que abre depois do login (com o
+ * título e um aviso quando ainda pede a senha). Não grava nada.
+ */
+async function testAccess(db, user, data = {}) {
+  requireManage(user);
+  const saved = data.id ? db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(data.id)) : null;
+  if (data.id && !saved) throw notFound('Parceiro não encontrado.');
+  // Os dados do formulário valem por cima do cadastro salvo (o nome não importa para o teste)
+  const o = partnerInput({ ...(saved ? {} : { auth_mode: 'none' }), ...data, name: clean(data.name) || saved?.name || 'teste' }, saved);
+  const partner = { ...(saved || {}), ...o };
+  const log = [];
+  const out = { ok: false, log, auth_mode: partner.auth_mode || 'none' };
+  let session;
+  try {
+    session = await openSession(partner, (t) => log.push(t));
+  } catch (e) {
+    out.error = `Login: ${e.message}`;
+    return out;
+  }
+  out.cookies = [...session.jar.keys()].slice(0, 20);
+  out.token = !!session.auth;
+  if (partner.auth_mode === 'none' || !partner.auth_mode) log.push('sem login: o coletor abre as páginas como visitante');
+  const target = clean(data.test_url) || partner.site || null;
+  if (target) {
+    try {
+      const r = await request(session, checkUrl(target, 'Página para conferir'));
+      const doc = hx.parseHtml(r.text);
+      out.page = {
+        url: r.url, status: r.status, title: hx.squash(hx.xpathText('//title', doc)).slice(0, 160) || null,
+        asks_password: hx.xpathNodes('//input[@type="password"]', doc).length > 0, size: kb(Buffer.byteLength(r.text)),
+      };
+      log.push(`página aberta com a sessão: ${r.url} (HTTP ${r.status})`);
+      if (out.page.asks_password && partner.auth_mode !== 'none') out.warning = 'A página aberta depois do login ainda pede a senha: o login pode não ter funcionado (confira o usuário, a senha e os nomes dos campos).';
+    } catch (e) {
+      out.page = { url: target, error: e.message };
+    }
+  }
+  out.ok = !out.warning && !(out.page && (out.page.error || out.page.status >= 400));
   return out;
 }
 
@@ -1073,7 +1349,7 @@ function listRuns(db, user, q = {}) {
 }
 
 module.exports = {
-  FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, testSource, collectNow, continueNow, cronTick, work, runs, queueStatus,
+  FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, testSource, testAccess, collectNow, continueNow, cronTick, work, runs, queueStatus,
   parseMoney, parseParcelas, parseSegment, parseStatus, normalizeItem, extractItems, checkUrl,
   reapplyTerms, ensureStandard, termsOverview, saveTerm, removeTerm, applyTermsNow,
 };

@@ -559,11 +559,13 @@ function createRouter(db) {
   add('POST', '/api/contempladas/comunidade/convite', ({ user, body }) => contemp.communityFromLink(db, user, body));
   add('GET', '/api/contempladas/parceiros', ({ user }) => contColl.overview(db, user));
   add('POST', '/api/contempladas/parceiros', ({ user, body }) => contColl.savePartner(db, user, null, body));
+  add('POST', '/api/contempladas/parceiros/testar-acesso', ({ user, body }) => contColl.testAccess(db, user, body));
   add('PATCH', '/api/contempladas/parceiros/:id', ({ user, params, body }) => contColl.savePartner(db, user, params.id, body));
   add('DELETE', '/api/contempladas/parceiros/:id', ({ user, params }) => contColl.removePartner(db, user, params.id));
-  add('POST', '/api/contempladas/parceiros/:id/fontes', ({ user, params, body }) => contColl.saveSource(db, user, params.id, null, body));
-  add('POST', '/api/contempladas/fontes/testar', ({ user, body }) => contColl.testSource(db, user, body));
-  add('PATCH', '/api/contempladas/fontes/:id', ({ user, params, body }) => contColl.saveSource(db, user, null, params.id, body));
+  // Configuração de coleta: o HTML da página pode vir anexado (até 3 MB, dentro do limite de 4,5 MB da Vercel)
+  add('POST', '/api/contempladas/parceiros/:id/fontes', ({ user, params, body }) => contColl.saveSource(db, user, params.id, null, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/fontes/testar', ({ user, body }) => contColl.testSource(db, user, body), { bodyLimit: 4.4e6 });
+  add('PATCH', '/api/contempladas/fontes/:id', ({ user, params, body }) => contColl.saveSource(db, user, null, params.id, body), { bodyLimit: 4.4e6 });
   add('DELETE', '/api/contempladas/fontes/:id', ({ user, params }) => contColl.removeSource(db, user, params.id));
   add('POST', '/api/contempladas/fontes/:id/coletar', ({ user, params }) => contColl.collectNow(db, user, { sourceId: params.id }));
   add('POST', '/api/contempladas/coletar', ({ user, body }) => (body.continuar ? contColl.continueNow(db, user) : contColl.collectNow(db, user)));
