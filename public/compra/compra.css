@@ -1,0 +1,77 @@
+/*
+ * Páginas públicas da compra de cartas contempladas: a proposta para o vendedor (/compra/<código>) e a decisão de quem
+ * aprova as cartas da LP (/compra/decisao.html, aberta pelo e-mail). Tom branco da marca Vero, como a proposta de venda.
+ */
+:root {
+  color-scheme: light;
+  --ink: #0d1b2a;
+  --ink-2: #1b263b;
+  --slate: #415a77;
+  --accent: #46607f;
+  --muted: #6b7b8f;
+  --line: #e3e8ee;
+  --soft: #f4f6f9;
+  --pos: #1e8a4c;
+  --neg: #c2413a;
+  --green: #17914a;
+  --green-hover: #127a3e;
+  --radius: 16px;
+  --radius-sm: 11px;
+  --font: 'Poppins', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); min-height: 100vh;
+  background: radial-gradient(ellipse 60% 40% at 100% 0%, #eef1f5 0%, transparent 70%), radial-gradient(ellipse 50% 30% at 0% 100%, #f2f4f7 0%, transparent 70%), #ffffff;
+}
+.cp { max-width: 820px; margin: 0 auto; padding: 32px 20px 48px; display: flex; flex-direction: column; gap: 18px; }
+.cp-loading { color: var(--muted); text-align: center; padding: 64px 16px; }
+.cp strong { font-weight: 600; }
+.cp-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; align-items: start; }
+.cp-eyebrow { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--slate); }
+.cp-title { margin: 2px 0 0; font-size: clamp(28px, 5vw, 42px); font-weight: 300; line-height: 1.08; letter-spacing: -.02em; text-transform: uppercase; }
+.cp-title strong { font-weight: 700; color: var(--accent); }
+.cp-sub { margin: 10px 0 0; font-size: 16px; color: var(--muted); }
+.cp-logo { width: clamp(110px, 20vw, 170px); height: auto; justify-self: end; }
+.cp-banner { padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--soft); font-size: 14px; }
+.cp-banner.warn { border-color: #f1d9a6; background: #fff8e8; }
+.cp-banner.ok { border-color: #bfe3cd; background: #effaf3; }
+.cp-banner.bad { border-color: #f0c4c1; background: #fdf1f0; }
+.cp-offer { border-radius: var(--radius); padding: 22px 24px; color: #fff; background: linear-gradient(135deg, var(--ink), var(--ink-2)); box-shadow: 0 18px 40px -22px rgba(13,27,42,.6); }
+.cp-offer span { display: block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #a9b8cb; }
+.cp-offer strong { display: block; font-size: clamp(30px, 6vw, 44px); font-weight: 600; line-height: 1.15; margin: 4px 0; }
+.cp-offer small { color: #c9d3df; font-size: 14px; }
+.cp-card { border: 1px solid var(--line); border-radius: var(--radius); background: #fff; padding: 18px 20px; }
+.cp-card h2 { margin: 0 0 12px; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--slate); font-weight: 600; }
+.cp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; margin: 0; }
+.cp-grid div { min-width: 0; }
+.cp-grid dt { font-size: 12px; color: var(--muted); }
+.cp-grid dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.cp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; counter-reset: cp; }
+.cp-steps li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; counter-increment: cp; }
+.cp-steps li::before { content: counter(cp); width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; background: var(--accent); }
+.cp-steps strong { display: block; }
+.cp-steps small { color: var(--muted); font-size: 14px; }
+.cp-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.cp-btn { appearance: none; border: 0; border-radius: 999px; padding: 14px 28px; font: inherit; font-weight: 600; font-size: 16px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.cp-btn.go { background: var(--green); color: #fff; }
+.cp-btn.go:hover { background: var(--green-hover); }
+.cp-btn.dark { background: var(--ink); color: #fff; }
+.cp-btn.line { background: #fff; color: var(--ink); border: 2px solid var(--ink); }
+.cp-btn.danger { background: var(--neg); color: #fff; }
+.cp-btn[disabled] { opacity: .55; cursor: default; }
+.cp-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--muted); }
+.cp-check input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--green); }
+.cp-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.cp-field textarea { font: inherit; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; min-height: 90px; resize: vertical; }
+.cp-note { font-size: 12px; color: var(--muted); }
+.cp-error { color: var(--neg); font-size: 14px; margin: 0; }
+.cp-foot { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; }
+@media (max-width: 640px) {
+  .cp { padding: 22px 16px 36px; }
+  .cp-head { grid-template-columns: 1fr; }
+  .cp-logo { justify-self: start; grid-row: 1; }
+  .cp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cp-btn { width: 100%; }
+}

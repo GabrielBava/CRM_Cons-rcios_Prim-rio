@@ -1,0 +1,989 @@
+'use strict';
+/**
+ * Coletor de cartas contempladas (Contemplada › Parceiros).
+ *
+ * Cada parceiro (site) tem o login, se precisar, e uma ou mais configurações de coleta (por página ou segmento):
+ * endereço, paginação, o caminho da lista de cartas e o caminho de cada campo (XPath no HTML ou caminho no JSON).
+ *
+ * Rotina diária (05h, antes do time abrir o CRM às 8h): bruto → normalização → deduplicação → qualificação (confiança
+ * 0–100) → gravação idempotente (chave do parceiro ou assinatura) com histórico → alertas.
+ * - Coleta educada: identificação própria no User-Agent, pausa entre páginas, novas tentativas com espera aleatória;
+ *   sem rotação de IP ou disfarce. Só dados de oferta (nada de dados pessoais).
+ * - Falha ou queda brusca não zera o estoque: as cartas ficam marcadas como "dado desatualizado".
+ * - Na Vercel, cada execução tem até 60 s: a fila guarda onde parou e continua na execução seguinte.
+ */
+const { getSetting, setSetting, tx, nextCode } = require('../db');
+const { nowIso, badRequest, notFound, forbidden, clean, sealSecret, openSecret, sha256 } = require('../util');
+const { audit, isManager } = require('../core');
+const perms = require('../permissions');
+const hx = require('./htmlxpath');
+const cont = require('./contemplated');
+
+const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
+const FIELDS = {
+  codigo: 'Código / ID do anúncio', administradora: 'Administradora', segmento: 'Segmento', credito: 'Crédito', entrada: 'Entrada',
+  prazo: 'Prazo (parcelas restantes)', parcela: 'Valor da parcela', parcelas: 'Parcelas juntas (ex.: "120 x R$ 1.500,00")', saldo: 'Saldo devedor',
+  status: 'Status (disponível/reservada)', grupo: 'Grupo', cota: 'Cota', link: 'Link da carta',
+};
+const REQUIRED = ['credito', 'entrada'];
+// Ritmo das pausas (1 = normal; os testes usam um valor menor com CONT_PACE)
+const pace = () => (process.env.CONT_PACE != null ? Number(process.env.CONT_PACE) : 1);
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * pace())));
+const jitter = (a, b) => a + Math.floor(Math.random() * (b - a));
+
+class CollectError extends Error {}
+
+const requireManage = (user) => {
+  perms.requireModule(user, 'contemplada');
+  if (!isManager(user)) throw forbidden('Só o líder e o administrador configuram os parceiros e a coleta.');
+};
+
+/* ------------------------- Parceiros e configurações ------------------------- */
+
+const parseJson = (v, fallback) => {
+  if (v == null || v === '') return fallback;
+  if (typeof v === 'object') return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
+
+/** Endereço aceito para a coleta: http(s), sem endereços internos da nuvem (e, na Vercel, sem a rede local). */
+function checkUrl(u, label = 'Endereço') {
+  let x;
+  try {
+    x = new URL(String(u || '').trim());
+  } catch {
+    throw badRequest(`${label} inválido: use o endereço completo (https://…).`);
+  }
+  if (!['http:', 'https:'].includes(x.protocol)) throw badRequest(`${label}: use http:// ou https://.`);
+  const h = x.hostname.toLowerCase();
+  if (/^169\.254\.|^metadata\.|\.internal$/.test(h)) throw badRequest(`${label}: endereço interno não permitido.`);
+  // Rede local e endereços privados: bloqueados (os sites parceiros são públicos). CONT_ALLOW_LOCAL=1 libera para testes.
+  const local = /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h) || /^\[?(::1?|f[cd][0-9a-f]{2}:.*|fe80:.*|::ffff:.*)\]?$/.test(h);
+  if (local && process.env.CONT_ALLOW_LOCAL !== '1') throw badRequest(`${label}: endereço da rede local não permitido.`);
+  return x.toString();
+}
+
+const publicPartner = (p) => ({
+  id: p.id, name: p.name, site: p.site, contact_name: p.contact_name, contact_phone: p.contact_phone, notes: p.notes, auth_mode: p.auth_mode,
+  login_url: p.login_url, username: p.username, has_password: !!p.password_enc, login_user_field: p.login_user_field, login_pass_field: p.login_pass_field,
+  login_extra: p.login_extra, login_token_path: p.login_token_path, login_token_header: p.login_token_header, login_token_prefix: p.login_token_prefix,
+  login_steps: p.login_steps, headers: p.headers, active: !!p.active, created_at: p.created_at, updated_at: p.updated_at,
+});
+const publicSource = (s) => ({ ...s, fields: parseJson(s.fields, {}), active: !!s.active });
+
+/** Parceiros com as configurações, a última coleta de cada uma e a fila (a senha nunca volta para a tela). */
+function overview(db, user) {
+  requireManage(user);
+  const partners = db.prepare('SELECT * FROM cont_partners ORDER BY active DESC, name').all();
+  const sources = db.prepare('SELECT * FROM cont_sources ORDER BY partner_id, id').all();
+  const counts = db.prepare("SELECT source_id, COUNT(*) AS n FROM cont_letters WHERE status IN ('disponivel','reservada') GROUP BY source_id").all();
+  const stale = db.prepare("SELECT source_id, COUNT(*) AS n FROM cont_letters WHERE stale = 1 AND status IN ('disponivel','reservada') GROUP BY source_id").all();
+  const nOf = (list, id) => list.find((c) => c.source_id === id)?.n || 0;
+  const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'manual' AND status IN ('disponivel','reservada')").get().n;
+  return {
+    fields: FIELDS, required: REQUIRED,
+    partners: partners.map((p) => ({
+      ...publicPartner(p),
+      sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id) })),
+    })),
+    manual_letters: manual,
+    queue: queueStatus(db),
+    runs: runs(db, {}),
+    last_collection: getSetting(db, 'cont_ultima_coleta') || null,
+  };
+}
+
+function partnerInput(data, before = null) {
+  const o = {};
+  for (const f of ['name', 'contact_name', 'contact_phone', 'notes', 'username', 'login_user_field', 'login_pass_field', 'login_token_path', 'login_token_header', 'login_token_prefix', 'login_steps']) {
+    if (data[f] !== undefined) o[f] = clean(data[f]);
+  }
+  if (data.site !== undefined) o.site = clean(data.site) ? checkUrl(data.site, 'Site') : null;
+  if (data.login_url !== undefined) o.login_url = clean(data.login_url) ? checkUrl(data.login_url, 'Endereço do login') : null;
+  if (data.auth_mode !== undefined) {
+    if (!['none', 'form', 'json'].includes(data.auth_mode)) throw badRequest('Login: sem login, formulário do site ou login por API (JSON).');
+    o.auth_mode = data.auth_mode;
+  }
+  for (const f of ['login_extra', 'headers']) {
+    if (data[f] === undefined) continue;
+    const t = clean(typeof data[f] === 'object' && data[f] ? JSON.stringify(data[f]) : data[f]);
+    if (t) {
+      const j = parseJson(t, null);
+      if (!j || typeof j !== 'object' || Array.isArray(j)) throw badRequest(`${f === 'headers' ? 'Cabeçalhos' : 'Campos extras do login'}: use JSON, ex.: {"nome": "valor"}.`);
+    }
+    o[f] = t;
+  }
+  if (data.password !== undefined && data.password !== '') o.password_enc = sealSecret(String(data.password));
+  if (data.clear_password === true) o.password_enc = null;
+  if (data.active !== undefined) o.active = data.active === true || data.active === 'true' || data.active === 1 ? 1 : 0;
+  const m = { ...(before || {}), ...o };
+  if (!m.name) throw badRequest('Informe o nome do parceiro.');
+  if (m.auth_mode && m.auth_mode !== 'none') {
+    if (!m.login_url) throw badRequest('Informe o endereço da página (ou da API) de login.');
+    if (!m.username) throw badRequest('Informe o usuário do login.');
+    if (!m.password_enc) throw badRequest('Informe a senha do login.');
+  }
+  return o;
+}
+
+function savePartner(db, user, id, data) {
+  requireManage(user);
+  const now = nowIso();
+  if (!id) {
+    const o = partnerInput({ auth_mode: 'none', ...data });
+    const full = { ...o, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
+    const cols = Object.keys(full);
+    const r = db.prepare(`INSERT INTO cont_partners (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
+    audit(db, user, 'cont_partner', Number(r.lastInsertRowid), 'criado', { name: o.name, login: o.auth_mode });
+    return { id: Number(r.lastInsertRowid) };
+  }
+  const before = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(id));
+  if (!before) throw notFound('Parceiro não encontrado.');
+  const o = partnerInput(data, before);
+  const keys = Object.keys(o);
+  if (keys.length) db.prepare(`UPDATE cont_partners SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
+  if (o.active === 0) db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE partner_id = ?').run(now, before.id);
+  audit(db, user, 'cont_partner', before.id, 'alterado', { campos: keys.map((k) => (k === 'password_enc' ? 'senha' : k)) });
+  return { id: before.id };
+}
+
+/** Remove o parceiro sem cartas; com cartas, só desativa (o histórico fica). */
+function removePartner(db, user, id) {
+  requireManage(user);
+  const p = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(id));
+  if (!p) throw notFound('Parceiro não encontrado.');
+  const used = db.prepare('SELECT 1 FROM cont_letters WHERE partner_id = ? LIMIT 1').get(p.id);
+  if (used) {
+    db.prepare('UPDATE cont_partners SET active = 0, updated_at = ? WHERE id = ?').run(nowIso(), p.id);
+    db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE partner_id = ?').run(nowIso(), p.id);
+    audit(db, user, 'cont_partner', p.id, 'desativado', { name: p.name });
+    return { removed: false, deactivated: true };
+  }
+  tx(db, () => {
+    db.prepare('DELETE FROM cont_runs WHERE partner_id = ?').run(p.id);
+    db.prepare('DELETE FROM cont_sources WHERE partner_id = ?').run(p.id);
+    db.prepare('DELETE FROM cont_partners WHERE id = ?').run(p.id);
+  });
+  audit(db, user, 'cont_partner', p.id, 'removido', { name: p.name });
+  return { removed: true };
+}
+
+function sourceInput(db, data, before = null, { lenient = false } = {}) {
+  const o = {};
+  if (data.name !== undefined) o.name = clean(data.name);
+  if (data.segment !== undefined) {
+    if (data.segment && !cont.SEGMENTS[data.segment]) throw badRequest('Segmento inválido.');
+    o.segment = data.segment || null;
+  }
+  if (data.mode !== undefined) {
+    if (!['html', 'json'].includes(data.mode)) throw badRequest('Formato: página HTML (XPath) ou API JSON.');
+    o.mode = data.mode;
+  }
+  if (data.url !== undefined) o.url = checkUrl(String(data.url).replace(/\{(page|pagina)\}/g, '1'), 'Endereço da lista') && String(data.url).trim();
+  if (data.method !== undefined) {
+    const m = String(data.method || 'GET').toUpperCase();
+    if (!['GET', 'POST'].includes(m)) throw badRequest('Método: GET ou POST.');
+    o.method = m;
+  }
+  for (const f of ['body', 'page_param', 'item_path']) if (data[f] !== undefined) o[f] = clean(data[f]);
+  if (data.headers !== undefined) {
+    const t = clean(typeof data.headers === 'object' && data.headers ? JSON.stringify(data.headers) : data.headers);
+    if (t && !parseJson(t, null)) throw badRequest('Cabeçalhos: use JSON, ex.: {"Accept": "application/json"}.');
+    o.headers = t;
+  }
+  if (data.page_start !== undefined) o.page_start = Math.max(0, Math.min(1000, Number(data.page_start) || 0));
+  if (data.max_pages !== undefined) o.max_pages = Math.max(1, Math.min(50, Number(data.max_pages) || 1));
+  if (data.fields !== undefined) {
+    const f = parseJson(data.fields, null);
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw badRequest('Campos inválidos.');
+    const out = {};
+    for (const [k, v] of Object.entries(f)) {
+      if (!FIELDS[k] || !v) continue;
+      const path = clean(typeof v === 'string' ? v : v.path);
+      const regex = clean(typeof v === 'object' ? v.regex : null);
+      const value = clean(typeof v === 'object' ? v.value : null);
+      if (!path && !value) continue;
+      if (regex) {
+        if (regex.length > 200) throw badRequest(`Campo ${FIELDS[k]}: expressão regular longa demais.`);
+        try {
+          new RegExp(regex);
+        } catch {
+          throw badRequest(`Campo ${FIELDS[k]}: expressão regular inválida.`);
+        }
+      }
+      out[k] = { ...(path ? { path } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
+    }
+    o.fields = JSON.stringify(out);
+  }
+  if (data.active !== undefined) o.active = data.active === true || data.active === 'true' || data.active === 1 ? 1 : 0;
+  const m = { mode: 'html', ...(before || {}), ...o };
+  if (!m.name) throw badRequest('Dê um nome à configuração (ex.: "Imóveis" ou "Veículos").');
+  if (!m.url) throw badRequest('Informe o endereço da lista de cartas.');
+  if (!m.item_path && !lenient) throw badRequest(m.mode === 'json' ? 'Informe o caminho da lista no JSON (ex.: data.cartas).' : 'Informe o XPath de cada carta na página (ex.: //div[contains(@class,"carta")]).');
+  const fields = parseJson(m.fields, {});
+  if (!lenient) for (const k of REQUIRED) if (!fields[k]) throw badRequest(`Informe o caminho do campo "${FIELDS[k]}".`);
+  if (m.mode === 'html') {
+    const err = m.item_path ? hx.checkXPath(m.item_path) : null;
+    if (err) throw badRequest(`XPath da carta: ${err}`);
+    for (const [k, v] of Object.entries(fields)) {
+      if (!v.path) continue;
+      const e = hx.checkXPath(v.path);
+      if (e) throw badRequest(`XPath do campo ${FIELDS[k]}: ${e}`);
+    }
+  }
+  return o;
+}
+
+function saveSource(db, user, partnerId, id, data) {
+  requireManage(user);
+  const now = nowIso();
+  if (!id) {
+    const p = db.prepare('SELECT id FROM cont_partners WHERE id = ?').get(Number(partnerId));
+    if (!p) throw notFound('Parceiro não encontrado.');
+    const o = sourceInput(db, data);
+    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
+    const cols = Object.keys(full);
+    const r = db.prepare(`INSERT INTO cont_sources (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
+    audit(db, user, 'cont_source', Number(r.lastInsertRowid), 'criada', { partner_id: p.id, name: o.name });
+    return { id: Number(r.lastInsertRowid) };
+  }
+  const before = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
+  if (!before) throw notFound('Configuração não encontrada.');
+  const o = sourceInput(db, data, before);
+  const keys = Object.keys(o);
+  if (keys.length) db.prepare(`UPDATE cont_sources SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
+  audit(db, user, 'cont_source', before.id, 'alterada', { campos: keys });
+  return { id: before.id };
+}
+
+function removeSource(db, user, id) {
+  requireManage(user);
+  const s = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
+  if (!s) throw notFound('Configuração não encontrada.');
+  if (db.prepare('SELECT 1 FROM cont_letters WHERE source_id = ? LIMIT 1').get(s.id)) {
+    db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE id = ?').run(nowIso(), s.id);
+    return { removed: false, deactivated: true };
+  }
+  tx(db, () => {
+    db.prepare('DELETE FROM cont_runs WHERE source_id = ?').run(s.id);
+    db.prepare('DELETE FROM cont_sources WHERE id = ?').run(s.id);
+  });
+  audit(db, user, 'cont_source', s.id, 'removida', { name: s.name });
+  return { removed: true };
+}
+
+/* ------------------------- Acesso aos sites ------------------------- */
+
+function cookieHeader(jar) {
+  return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+function storeCookies(jar, res) {
+  const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie')].filter(Boolean);
+  for (const c of list) {
+    const m = /^\s*([^=;\s]+)=([^;]*)/.exec(c);
+    if (!m) continue;
+    if (/;\s*max-age=0\b/i.test(c) || /;\s*expires=Thu, 01 Jan 1970/i.test(c)) jar.delete(m[1]);
+    else jar.set(m[1], m[2]);
+  }
+}
+
+/**
+ * Requisição educada: identificação própria, cookies da sessão, até 2 novas tentativas (erro de rede, 429 ou 5xx) com
+ * espera aleatória, redirecionamentos seguidos à mão (para guardar os cookies) e limite de tamanho da resposta.
+ */
+async function request(session, url, { method = 'GET', headers = {}, body = null, form = null, json = null, timeout = 20000 } = {}) {
+  let target = checkUrl(url);
+  let m = method;
+  let payload = body;
+  const h = { 'User-Agent': UA, Accept: 'text/html,application/json;q=0.9,*/*;q=0.8', 'Accept-Language': 'pt-BR,pt;q=0.9', ...session.headers, ...headers };
+  if (form) {
+    payload = new URLSearchParams(form).toString();
+    h['Content-Type'] = 'application/x-www-form-urlencoded';
+  } else if (json) {
+    payload = JSON.stringify(json);
+    h['Content-Type'] = 'application/json';
+  }
+  if (session.auth) h[session.auth.header] = session.auth.value;
+  for (let hop = 0; hop < 6; hop++) {
+    let res = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await sleep(jitter(800, 2200) * attempt);
+      try {
+        const jarH = cookieHeader(session.jar);
+        res = await fetch(target, { method: m, headers: { ...h, ...(jarH ? { Cookie: jarH } : {}) }, body: m === 'GET' ? undefined : payload, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+        if (res.status === 429 || res.status >= 500) {
+          const wait = Math.min(10, Number(res.headers.get('retry-after')) || 0) * 1000;
+          lastErr = new CollectError(`o site respondeu HTTP ${res.status}`);
+          if (attempt < 2) {
+            if (wait) await sleep(wait);
+            res = null;
+            continue;
+          }
+        }
+        break;
+      } catch (e) {
+        lastErr = new CollectError(e.name === 'TimeoutError' ? 'o site demorou demais para responder' : `não foi possível acessar o site (${e.cause?.code || e.message})`);
+        res = null;
+      }
+    }
+    if (!res) throw lastErr;
+    storeCookies(session.jar, res);
+    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
+      target = checkUrl(new URL(res.headers.get('location'), target).toString());
+      if (res.status !== 307 && res.status !== 308) {
+        m = 'GET';
+        payload = null;
+      }
+      continue;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 8e6) throw new CollectError('a página é grande demais (mais de 8 MB)');
+    return { status: res.status, text: buf.toString('utf8'), url: target, type: res.headers.get('content-type') || '' };
+  }
+  throw new CollectError('redirecionamentos demais');
+}
+
+/** Abre a sessão do parceiro: sem login, login pelo formulário do site (com os campos escondidos) ou por API (token). */
+async function openSession(partner, log = () => {}) {
+  const session = { jar: new Map(), headers: parseJson(partner.headers, {}) || {}, auth: null };
+  if (!partner.auth_mode || partner.auth_mode === 'none') return session;
+  const pass = openSecret(partner.password_enc) || '';
+  if (!partner.login_url || !partner.username || !pass) throw new CollectError('login sem endereço, usuário ou senha');
+  const extra = parseJson(partner.login_extra, {}) || {};
+  if (partner.auth_mode === 'json') {
+    const r = await request(session, partner.login_url, { method: 'POST', json: { [partner.login_user_field || 'username']: partner.username, [partner.login_pass_field || 'password']: pass, ...extra } });
+    if (r.status >= 400) throw new CollectError(`login recusado (HTTP ${r.status})`);
+    const data = parseJson(r.text, null);
+    const token = data ? hx.jsonPath(data, partner.login_token_path || 'token') : null;
+    if (!token || typeof token === 'object') throw new CollectError(`login: o token não veio em "${partner.login_token_path || 'token'}"`);
+    session.auth = { header: partner.login_token_header || 'Authorization', value: `${partner.login_token_prefix ?? 'Bearer '}${token}` };
+    log('login por API: token recebido');
+    return session;
+  }
+  // Formulário: abre a página de login (cookies e campos escondidos, como o token anti-falsificação) e envia
+  const page = await request(session, partner.login_url);
+  const doc = hx.parseHtml(page.text);
+  const forms = hx.xpathNodes('//form', doc);
+  const form = forms.find((f) => hx.xpathNodes('.//input[@type="password"]', f).length) || forms[0] || null;
+  const fields = {};
+  if (form) for (const i of hx.xpathNodes('.//input[@type="hidden"][@name]', form)) fields[i.attrs.name] = i.attrs.value || '';
+  const names = form ? hx.xpathNodes('.//input[@name]', form).map((i) => ({ name: i.attrs.name, type: (i.attrs.type || 'text').toLowerCase() })) : [];
+  const userField = partner.login_user_field || names.find((n) => /user|login|email|cpf|usuario|e-mail/i.test(n.name) && n.type !== 'hidden')?.name || 'username';
+  const passField = partner.login_pass_field || names.find((n) => n.type === 'password')?.name || 'password';
+  Object.assign(fields, { [userField]: partner.username, [passField]: pass }, extra);
+  const action = form?.attrs.action ? new URL(form.attrs.action, page.url).toString() : page.url;
+  const r = await request(session, action, { method: 'POST', form: fields });
+  if (r.status >= 400) throw new CollectError(`login recusado (HTTP ${r.status})`);
+  if (/<input[^>]+type=["']?password/i.test(r.text) && /senha (inv|incorr)|invalid|incorrect/i.test(r.text)) throw new CollectError('login recusado: confira o usuário e a senha');
+  log(`login pelo formulário (${session.jar.size} cookie(s) da sessão)`);
+  return session;
+}
+
+/* ------------------------- Leitura e normalização ------------------------- */
+
+const hasPaging = (src) => /\{(page|pagina)\}/.test(src.url) || /\{(page|pagina)\}/.test(src.body || '') || !!src.page_param;
+function pageUrl(src, page) {
+  if (/\{(page|pagina)\}/.test(src.url)) return src.url.replace(/\{(page|pagina)\}/g, String(page));
+  if (src.page_param) {
+    const x = new URL(src.url);
+    x.searchParams.set(src.page_param, String(page));
+    return x.toString();
+  }
+  return src.url;
+}
+
+/** Lê as cartas da página: lista por XPath (HTML) ou caminho (JSON) e cada campo relativo à carta. */
+function extractItems(src, text) {
+  const fields = parseJson(src.fields, {});
+  const read = (get) => {
+    const raw = {};
+    for (const [k, f] of Object.entries(fields)) {
+      let v = f.path ? get(f.path) : f.value || '';
+      v = hx.squash(String(v ?? '').slice(0, 2000));
+      if (f.regex && v) {
+        const mm = new RegExp(f.regex, 'i').exec(v);
+        v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
+      }
+      raw[k] = v;
+    }
+    return raw;
+  };
+  if (src.mode === 'json') {
+    const data = parseJson(text, undefined);
+    if (data === undefined) throw new CollectError('a resposta não é JSON');
+    let items = hx.jsonPath(data, src.item_path);
+    if (!Array.isArray(items)) items = items == null ? [] : [items];
+    return {
+      items: items.slice(0, 2000).map((it) => read((p) => {
+        const v = hx.jsonPath(it, p);
+        return v == null ? '' : Array.isArray(v) ? v.join(' ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      })),
+      doc: null,
+    };
+  }
+  const doc = hx.parseHtml(text);
+  let nodes;
+  try {
+    nodes = hx.xpathNodes(src.item_path, doc);
+  } catch (e) {
+    throw new CollectError(`XPath da carta: ${e.message}`);
+  }
+  return {
+    items: nodes.slice(0, 2000).map((n) => read((p) => {
+      try {
+        return hx.xpathText(p, n);
+      } catch {
+        return '';
+      }
+    })),
+    doc,
+    nodes,
+  };
+}
+
+/** "R$ 250.000,00", "250000", "250 mil", "1,2 mi" → número. */
+function parseMoney(s) {
+  let t = String(s ?? '').toLowerCase().replace(/\u00a0/g, ' ');
+  if (!/\d/.test(t)) return null;
+  let mult = 1;
+  if (/\d\s*(mi\b|mi\.|milh)/.test(t)) mult = 1e6;
+  else if (/\d\s*(mil\b|k\b)/.test(t)) mult = 1e3;
+  const m = t.match(/-?\d[\d.,]*/);
+  if (!m) return null;
+  t = m[0];
+  const lastComma = t.lastIndexOf(',');
+  const lastDot = t.lastIndexOf('.');
+  if (lastComma > -1 && lastDot > -1) t = lastComma > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (lastComma > -1) t = /,\d{3}$/.test(t) && mult === 1 && (t.match(/,/g) || []).length >= 1 && !/,\d{1,2}$/.test(t) ? t.replace(/,/g, '') : t.replace(/,/g, '.');
+  else if (lastDot > -1 && /\.\d{3}$/.test(t) && mult === 1) t = t.replace(/\./g, '');
+  const n = Number(t) * mult;
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+const parseIntLoose = (s) => {
+  const m = String(s ?? '').match(/\d{1,4}/);
+  return m ? Number(m[0]) : null;
+};
+/** "120 x R$ 1.500,00" → { term: 120, installment: 1500 } */
+function parseParcelas(s) {
+  const m = String(s ?? '').match(/(\d{1,4})\s*(?:x|×|parcelas?\s*de)\s*(?:de\s*)?(R\$\s*)?(\d[\d.,]*(?:\s*mil)?)/i);
+  return m ? { term: Number(m[1]), installment: parseMoney(m[3]) } : null;
+}
+function parseSegment(s) {
+  const f = cont.fold(s);
+  if (!f) return null;
+  if (/imov|imobil|casa|apart|terreno|predio|residenc/.test(f)) return 'imovel';
+  if (/veic|auto|carro|moto|caminh|pesad|frota|onibus|trator/.test(f)) return 'veiculo';
+  if (/serv/.test(f)) return 'servico';
+  return null;
+}
+function parseStatus(s) {
+  const f = cont.fold(s);
+  if (!f) return null;
+  if (/reserv/.test(f)) return 'reservada';
+  if (/vendid/.test(f)) return 'vendida';
+  if (/indispon|esgot|bloque|suspens/.test(f)) return 'indisponivel';
+  if (/dispon|livre|ativ|venda/.test(f)) return 'disponivel';
+  return null;
+}
+
+/**
+ * Bruto → carta: números, segmento, status e administradora; confiança de 0 a 100 conforme o que veio completo.
+ * Sem crédito ou entrada (ou entrada maior que o crédito), a carta é rejeitada.
+ */
+function normalizeItem(db, raw, src, adminCache) {
+  const credit = parseMoney(raw.credito);
+  const entry = parseMoney(raw.entrada);
+  let term = raw.prazo ? parseIntLoose(raw.prazo) : null;
+  let inst = raw.parcela ? parseMoney(raw.parcela) : null;
+  const combo = raw.parcelas ? parseParcelas(raw.parcelas) : null;
+  if (combo) {
+    if (term == null) term = combo.term;
+    if (inst == null) inst = combo.installment;
+  }
+  // Campo de prazo no formato "120 x R$ 1.500,00"
+  if (inst == null && raw.prazo) {
+    const c2 = parseParcelas(raw.prazo);
+    if (c2) inst = c2.installment;
+  }
+  const balance = raw.saldo ? parseMoney(raw.saldo) : null;
+  if (!(credit > 0)) return { ok: false, reason: 'sem crédito' };
+  if (entry == null) return { ok: false, reason: 'sem entrada' };
+  if (entry > credit) return { ok: false, reason: 'entrada maior que o crédito' };
+  let confidence = 100;
+  const notes = [];
+  let segment = parseSegment(raw.segmento);
+  if (!segment) {
+    segment = src.segment || null;
+    confidence -= segment ? 5 : 25;
+    if (!segment) {
+      segment = 'imovel';
+      notes.push('segmento não identificado');
+    }
+  }
+  const adminRaw = hx.squash(raw.administradora || '');
+  let admin = null;
+  if (adminRaw) {
+    if (!adminCache.has(adminRaw)) adminCache.set(adminRaw, cont.matchAdministrator(db, adminRaw));
+    admin = adminCache.get(adminRaw);
+  } else {
+    confidence -= 15;
+    notes.push('sem administradora');
+  }
+  let t = term;
+  if (t == null && inst > 0 && balance != null) {
+    t = Math.round(balance / inst);
+    confidence -= 5;
+  }
+  if (t == null || inst == null) {
+    confidence -= balance == null ? 40 : 25;
+    notes.push('sem prazo ou parcela');
+  }
+  if (inst != null && inst > credit * 0.2) {
+    confidence -= 20;
+    notes.push('parcela alta para o crédito');
+  }
+  if (t != null && (t < 1 || t > 600)) {
+    t = null;
+    confidence -= 20;
+  }
+  const status = parseStatus(raw.status);
+  const letter = {
+    administrator_name: admin?.name || adminRaw || null, administrator_id: admin?.id ?? null, segment, credit, down_payment: entry, term: t, installment: inst,
+    balance, group_code: raw.grupo || null, quota: raw.cota || null, page_status: status,
+  };
+  const sig = [cont.fold(letter.administrator_name), segment, credit, entry, t ?? '', inst ?? '', balance ?? '', raw.grupo || '', raw.cota || ''].join('|');
+  const key = raw.codigo ? `c:${raw.codigo}` : raw.link ? `l:${raw.link}` : `h:${sha256(sig).slice(0, 24)}`;
+  return { ok: true, key, hash: sha256(`${sig}|${status || ''}`).slice(0, 32), letter, confidence: Math.max(0, confidence), notes, link: raw.link || null };
+}
+
+const COMPARE = ['administrator_name', 'administrator_id', 'segment', 'credit', 'down_payment', 'term', 'installment', 'balance', 'group_code', 'quota'];
+
+/** Grava a carta (nova ou atualizada) e o histórico; devolve 'inserted' | 'updated' | 'unchanged'. */
+function upsert(db, src, n, raw, { runId, now, pageUrl: url }) {
+  const ex = db.prepare('SELECT * FROM cont_letters WHERE source_id = ? AND external_key = ?').get(src.id, n.key);
+  const link = n.link ? (() => {
+    try {
+      return new URL(n.link, url).toString();
+    } catch {
+      return url;
+    }
+  })() : url;
+  if (!ex) {
+    const code = nextCode(db, 'cont_letter', 'CT');
+    const full = {
+      ...Object.fromEntries(COMPARE.map((k) => [k, n.letter[k] ?? null])), code, source_id: src.id, partner_id: src.partner_id, external_key: n.key,
+      status: n.letter.page_status && n.letter.page_status !== 'vendida' ? n.letter.page_status : 'disponivel', origin: 'coleta', source_url: link,
+      extracted_at: now, first_seen_at: now, last_seen_at: now, stale: 0, confidence: n.confidence, hash: n.hash, raw: JSON.stringify(raw).slice(0, 4000),
+      created_at: now, updated_at: now,
+    };
+    const cols = Object.keys(full);
+    const r = db.prepare(`INSERT INTO cont_letters (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c]));
+    cont.letterEvent(db, Number(r.lastInsertRowid), 'nova', { credito: n.letter.credit, entrada: n.letter.down_payment }, { runId });
+    return 'inserted';
+  }
+  const set = { last_seen_at: now, extracted_at: now, stale: 0, confidence: n.confidence, source_url: link, raw: JSON.stringify(raw).slice(0, 4000) };
+  const changes = {};
+  for (const k of COMPARE) {
+    const v = n.letter[k] ?? null;
+    if ((ex[k] ?? null) !== v) {
+      changes[k] = { de: ex[k] ?? null, para: v };
+      set[k] = v;
+    }
+  }
+  // Volta a aparecer no site depois de sumir: reativa; o status da página vale (menos sobre uma venda marcada à mão)
+  let kind = Object.keys(changes).length ? 'alterada' : null;
+  if (ex.missing_since) {
+    set.missing_since = null;
+    set.status = n.letter.page_status && n.letter.page_status !== 'vendida' ? n.letter.page_status : 'disponivel';
+    changes.status = { de: ex.status, para: set.status };
+    kind = 'voltou';
+  } else if (n.letter.page_status && ex.status !== 'vendida' && n.letter.page_status !== ex.status) {
+    set.status = n.letter.page_status;
+    changes.status = { de: ex.status, para: set.status };
+    kind = kind || 'status';
+  }
+  set.hash = n.hash;
+  if (kind) set.updated_at = now;
+  const keys = Object.keys(set);
+  db.prepare(`UPDATE cont_letters SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), ex.id);
+  if (kind) cont.letterEvent(db, ex.id, kind, changes, { runId });
+  return kind ? 'updated' : 'unchanged';
+}
+
+/* ------------------------- Execuções e fila ------------------------- */
+
+const QKEY = 'cont_fila';
+const todayBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+
+function runs(db, { sourceId = null, limit = 30 } = {}) {
+  return db.prepare(`SELECT r.*, s.name AS source_name, p.name AS partner_name, u.name AS user_name FROM cont_runs r
+    LEFT JOIN cont_sources s ON s.id = r.source_id LEFT JOIN cont_partners p ON p.id = r.partner_id LEFT JOIN users u ON u.id = r.user_id
+    ${sourceId ? 'WHERE r.source_id = ?' : ''} ORDER BY r.id DESC LIMIT ${Number(limit) || 30}`).all(...(sourceId ? [Number(sourceId)] : []))
+    .map((r) => ({ ...r, log: parseJson(r.log, []) }));
+}
+
+function queueStatus(db) {
+  const q = getSetting(db, QKEY);
+  if (!q) return null;
+  const name = (id) => db.prepare('SELECT s.name, p.name AS partner FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.id = ?').get(id);
+  const cur = q.current ? name(q.current.source_id) : null;
+  return {
+    day: q.day, trigger: q.trigger, started_at: q.started_at, finished_at: q.finished_at, pending: q.pending.length + (q.current ? 1 : 0),
+    done: q.done.length, current: q.current ? { source_id: q.current.source_id, page: q.current.page, name: cur ? `${cur.partner} · ${cur.name}` : null } : null,
+    invocations: q.invocations,
+  };
+}
+
+/** Coloca configurações na fila (sem repetir as que já estão nela). */
+function enqueue(db, sourceIds, { trigger = 'manual', userId = null } = {}) {
+  let q = getSetting(db, QKEY);
+  if (!q || q.finished_at) q = { id: Date.now(), day: todayBR(), trigger, user_id: userId, started_at: nowIso(), finished_at: null, pending: [], current: null, done: [], invocations: 0 };
+  for (const id of sourceIds) if (!q.pending.includes(id) && q.current?.source_id !== id) q.pending.push(id);
+  setSetting(db, QKEY, q);
+  return q;
+}
+
+function logLine(db, runId, text) {
+  const r = db.prepare('SELECT log FROM cont_runs WHERE id = ?').get(runId);
+  const log = parseJson(r?.log, []);
+  log.push(`${new Date().toISOString().slice(11, 19)} ${text}`);
+  db.prepare('UPDATE cont_runs SET log = ? WHERE id = ?').run(JSON.stringify(log.slice(-60)), runId);
+}
+
+/** Pedido de uma página da lista (GET ou POST, com o corpo da configuração e o número da página). */
+function sourceRequest(session, src, page) {
+  const headers = parseJson(src.headers, {}) || {};
+  const body = src.method === 'POST' && src.body ? src.body.replace(/\{(page|pagina)\}/g, String(page)) : null;
+  if (body && parseJson(body, null) && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json';
+  return request(session, pageUrl(src, page), { method: src.method || 'GET', headers, body });
+}
+
+/** Lê as páginas de uma configuração até terminar ou acabar o tempo (a fila guarda a página seguinte). */
+async function stepSource(db, cur, deadline, sessions) {
+  const src = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(cur.source_id);
+  const partner = src && db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(src.partner_id);
+  if (!src || !partner) return { finished: true, error: 'configuração removida' };
+  const log = (t) => logLine(db, cur.run_id, t);
+  let session = sessions.get(partner.id);
+  if (!session) {
+    try {
+      session = await openSession(partner, log);
+      sessions.set(partner.id, session);
+    } catch (e) {
+      return { finished: true, error: `Login: ${e.message}` };
+    }
+  }
+  const last = (src.page_start ?? 1) + Math.max(1, src.max_pages || 1) - 1;
+  const paging = hasPaging(src);
+  const adminCache = new Map();
+  while (cur.page <= (paging ? last : src.page_start ?? 1)) {
+    if (Date.now() > deadline - 6000) return { finished: false };
+    let res;
+    try {
+      res = await sourceRequest(session, src, cur.page);
+    } catch (e) {
+      return { finished: true, error: `Página ${cur.page}: ${e.message}` };
+    }
+    if (res.status >= 400) return { finished: true, error: `Página ${cur.page}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
+    let items;
+    try {
+      ({ items } = extractItems(src, res.text));
+    } catch (e) {
+      return { finished: true, error: `Página ${cur.page}: ${e.message}` };
+    }
+    // Página repetida (o site ignora o número da página): para aqui
+    const sig = sha256(JSON.stringify(items.slice(0, 5))).slice(0, 16);
+    if (cur.page > (src.page_start ?? 1) && items.length && sig === cur.last_sig) {
+      log(`página ${cur.page} igual à anterior: fim da paginação`);
+      break;
+    }
+    cur.last_sig = sig;
+    const now = nowIso();
+    const counts = { inserted: 0, updated: 0, unchanged: 0, rejected: 0 };
+    const rejected = {};
+    tx(db, () => {
+      for (const raw of items) {
+        const n = normalizeItem(db, raw, src, adminCache);
+        if (!n.ok) {
+          counts.rejected++;
+          rejected[n.reason] = (rejected[n.reason] || 0) + 1;
+          continue;
+        }
+        counts[upsert(db, src, n, raw, { runId: cur.run_id, now, pageUrl: res.url })]++;
+      }
+      db.prepare(`UPDATE cont_runs SET pages = pages + 1, found = found + ?, inserted = inserted + ?, updated = updated + ?, unchanged = unchanged + ?, rejected = rejected + ? WHERE id = ?`)
+        .run(items.length - counts.rejected, counts.inserted, counts.updated, counts.unchanged, counts.rejected, cur.run_id);
+    });
+    log(`página ${cur.page}: ${items.length} carta(s) · ${counts.inserted} nova(s) · ${counts.updated} alterada(s)${counts.rejected ? ` · ${counts.rejected} rejeitada(s) (${Object.entries(rejected).map(([k, v]) => `${k}: ${v}`).join(', ')})` : ''}`);
+    if (!items.length) break;
+    cur.page++;
+    if (paging && cur.page <= last) await sleep(jitter(400, 1000));
+  }
+  return { finished: true };
+}
+
+/**
+ * Fim da execução de uma configuração:
+ * - erro: as cartas da fonte ficam "desatualizadas" (nada é zerado);
+ * - nenhuma carta ou queda brusca (abaixo do limite em relação à última coleta boa): alerta e cartas desatualizadas;
+ * - normal: as cartas que sumiram do site ficam indisponíveis (com histórico) e as vistas deixam de estar desatualizadas.
+ */
+function finalizeRun(db, cur, result) {
+  const run = db.prepare('SELECT * FROM cont_runs WHERE id = ?').get(cur.run_id);
+  const src = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(cur.source_id);
+  const now = nowIso();
+  let status = 'ok';
+  let error = result.error || null;
+  let missing = 0;
+  const active = "status IN ('disponivel','reservada')";
+  if (error) {
+    status = 'erro';
+    db.prepare(`UPDATE cont_letters SET stale = 1 WHERE source_id = ? AND ${active}`).run(cur.source_id);
+  } else {
+    const prev = db.prepare("SELECT found FROM cont_runs WHERE source_id = ? AND status = 'ok' AND id <> ? ORDER BY id DESC LIMIT 1").get(cur.source_id, run.id);
+    const drop = Number(cont.config(db).queda_alerta_pct) || 50;
+    if (run.found === 0) {
+      status = 'alerta';
+      error = 'Nenhuma carta encontrada: o site pode ter mudado o layout (confira o XPath) ou estar sem estoque.';
+    } else if (prev && prev.found >= 5 && run.found < prev.found * (1 - drop / 100)) {
+      status = 'alerta';
+      error = `Queda brusca: ${run.found} carta(s) contra ${prev.found} na última coleta. O estoque anterior foi mantido como desatualizado.`;
+    }
+    const notSeen = db.prepare(`SELECT id, status FROM cont_letters WHERE source_id = ? AND ${active} AND (last_seen_at IS NULL OR last_seen_at < ?)`).all(cur.source_id, run.started_at);
+    if (status === 'alerta') {
+      for (const l of notSeen) db.prepare('UPDATE cont_letters SET stale = 1 WHERE id = ?').run(l.id);
+    } else {
+      tx(db, () => {
+        for (const l of notSeen) {
+          db.prepare("UPDATE cont_letters SET status = 'indisponivel', missing_since = COALESCE(missing_since, ?), stale = 0, updated_at = ? WHERE id = ?").run(now, now, l.id);
+          cont.letterEvent(db, l.id, 'sumiu', { status: { de: l.status, para: 'indisponivel' } }, { runId: run.id });
+        }
+      });
+      missing = notSeen.length;
+    }
+  }
+  db.prepare('UPDATE cont_runs SET status = ?, error = ?, missing = ?, finished_at = ? WHERE id = ?').run(status, error, missing, now, run.id);
+  if (src) db.prepare('UPDATE cont_sources SET last_run_at = ?, last_status = ?, last_count = ?, last_error = ? WHERE id = ?').run(now, status, error && status === 'erro' ? src.last_count : run.found, error, src.id);
+  if (error) logLine(db, run.id, error);
+  return { status, error, missing };
+}
+
+/** Avisos do fim da fila: administradores (e os e-mails de alerta) recebem o resumo quando houve erro ou alerta. */
+async function finishQueue(db, q) {
+  // Vale a última execução de cada fonte (a segunda tentativa substitui a primeira)
+  const last = [...new Map(q.done.map((d) => [d.source_id, d])).values()];
+  const list = last.map((d) => ({ ...d, run: db.prepare(`SELECT r.*, s.name AS source_name, p.name AS partner_name FROM cont_runs r
+    LEFT JOIN cont_sources s ON s.id = r.source_id LEFT JOIN cont_partners p ON p.id = r.partner_id WHERE r.id = ?`).get(d.run_id) })).filter((d) => d.run);
+  const sum = (k) => list.reduce((t, d) => t + (d.run[k] || 0), 0);
+  const errors = list.filter((d) => d.run.status === 'erro');
+  const alerts = list.filter((d) => d.run.status === 'alerta');
+  const summary = { at: nowIso(), trigger: q.trigger, fontes: list.length, erros: errors.length, alertas: alerts.length, encontradas: sum('found'), novas: sum('inserted'), alteradas: sum('updated'), sumiram: sum('missing') };
+  setSetting(db, 'cont_ultima_coleta', summary);
+  if (!errors.length && !alerts.length) return summary;
+  const lines = [...errors, ...alerts].map((d) => `${d.run.partner_name} · ${d.run.source_name}: ${d.run.error || d.run.status}`);
+  const failRate = list.length ? errors.length / list.length : 0;
+  const title = errors.length ? `Coleta de contempladas: falha em ${errors.length} de ${list.length} fonte(s)` : `Coleta de contempladas: ${alerts.length} alerta(s)`;
+  const admins = db.prepare("SELECT id, email FROM users WHERE role = 'admin' AND active = 1").all();
+  require('./notifications').notify(db, admins.map((a) => a.id), { kind: 'contemplada_coleta', title, body: lines.join(' · ').slice(0, 480), link: '#/contemplada/parceiros', level: failRate >= 0.3 || alerts.length ? 'warn' : 'info' });
+  const cfg = cont.config(db);
+  const to = (cfg.alerta_emails && cfg.alerta_emails.length ? cfg.alerta_emails : admins.map((a) => a.email)).filter(Boolean);
+  if (to.length) {
+    const text = `${title}.\n\n${lines.join('\n')}\n\nEncontradas: ${summary.encontradas} · novas: ${summary.novas} · alteradas: ${summary.alteradas} · indisponíveis: ${summary.sumiram}.\nAs cartas das fontes com problema ficaram marcadas como "dado desatualizado" (nada foi apagado). Veja em Contemplada › Parceiros.`;
+    const mailer = require('./mailer');
+    for (const email of [...new Set(to)].slice(0, 10)) {
+      await mailer.sendMail(db, { to: email, subject: title, text }).catch((e) => console.error('Falha ao enviar o alerta da coleta:', e.message));
+    }
+  }
+  summary.notified = true;
+  setSetting(db, 'cont_ultima_coleta', summary);
+  return summary;
+}
+
+/**
+ * Processa a fila até o fim ou até o tempo acabar (padrão 45 s, dentro dos 60 s da Vercel). Uma execução por vez
+ * (trava com validade, para não rodar em dobro). Devolve o andamento da fila.
+ */
+async function work(db, { budgetMs = 45000 } = {}) {
+  const lock = getSetting(db, 'cont_lock');
+  if (lock && lock.until > Date.now()) return { busy: true, queue: queueStatus(db) };
+  setSetting(db, 'cont_lock', { until: Date.now() + budgetMs + 20000, at: nowIso() });
+  const deadline = Date.now() + budgetMs;
+  const sessions = new Map();
+  try {
+    const q = getSetting(db, QKEY);
+    if (!q || q.finished_at) return { idle: true, queue: queueStatus(db) };
+    q.invocations = (q.invocations || 0) + 1;
+    while (Date.now() < deadline - 6000) {
+      if (!q.current) {
+        // Fim da fila: as fontes que falharam ganham uma segunda tentativa (uma vez)
+        if (!q.pending.length && !q.retried) {
+          const failed = [...new Set(q.done.filter((d) => d.status === 'erro').map((d) => d.source_id))];
+          q.retried = true;
+          if (failed.length) q.pending.push(...failed);
+        }
+        const next = q.pending.shift();
+        if (next == null) break;
+        const src = db.prepare('SELECT s.*, p.active AS partner_active FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.id = ?').get(next);
+        if (!src || !src.active || !src.partner_active) continue;
+        const r = db.prepare("INSERT INTO cont_runs (source_id, partner_id, trigger, status, user_id, started_at, log) VALUES (?, ?, ?, 'rodando', ?, ?, '[]')")
+          .run(src.id, src.partner_id, q.trigger, q.user_id || null, nowIso());
+        q.current = { source_id: src.id, run_id: Number(r.lastInsertRowid), page: src.page_start ?? 1, last_sig: null };
+        setSetting(db, QKEY, q);
+      }
+      const r = await stepSource(db, q.current, deadline, sessions);
+      if (r.finished) {
+        const f = finalizeRun(db, q.current, r);
+        q.done.push({ source_id: q.current.source_id, run_id: q.current.run_id, status: f.status });
+        q.current = null;
+      }
+      setSetting(db, QKEY, q);
+      if (!r.finished) break;
+    }
+    let summary = null;
+    if (!q.current && !q.pending.length && !q.finished_at) {
+      q.finished_at = nowIso();
+      setSetting(db, QKEY, q);
+      summary = await finishQueue(db, q);
+    }
+    return { done: !!q.finished_at, queue: queueStatus(db), summary };
+  } finally {
+    setSetting(db, 'cont_lock', null);
+  }
+}
+
+const activeSources = (db) => db.prepare('SELECT s.id FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.active = 1 AND p.active = 1 ORDER BY p.name, s.id').all().map((r) => r.id);
+
+/** "Coletar agora" (todas as configurações) ou uma configuração; processa o que der em ~25 s (a tela continua o resto). */
+async function collectNow(db, user, { sourceId = null, budgetMs = 25000 } = {}) {
+  requireManage(user);
+  const ids = sourceId ? [Number(sourceId)] : activeSources(db);
+  if (!ids.length) throw badRequest('Nenhuma configuração ativa para coletar. Cadastre um parceiro e a configuração da lista de cartas.');
+  if (sourceId) {
+    const src = db.prepare('SELECT s.active, p.active AS partner_active FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.id = ?').get(Number(sourceId));
+    if (!src) throw notFound('Configuração não encontrada.');
+    if (!src.active || !src.partner_active) throw badRequest('Configuração (ou parceiro) desativada: ative antes de coletar.');
+  }
+  enqueue(db, ids, { trigger: 'manual', userId: user.id });
+  audit(db, user, 'cont_source', sourceId ? Number(sourceId) : null, 'coleta_manual', { fontes: ids.length });
+  return work(db, { budgetMs });
+}
+/** Continua a fila em andamento (botão "Continuar" da tela). */
+async function continueNow(db, user, { budgetMs = 25000 } = {}) {
+  requireManage(user);
+  return work(db, { budgetMs });
+}
+
+/**
+ * Agendamento (cron da Vercel às 05h, ou o relógio do servidor fixo): começa a coleta do dia uma vez por dia e continua
+ * a fila pendente. fresh: chamada do agendamento diário; auto: servidor fixo (só entre 05h e 08h de Brasília).
+ */
+async function cronTick(db, { fresh = false, auto = false, budgetMs = 45000 } = {}) {
+  const cfg = cont.config(db);
+  const hourBR = (new Date().getUTCHours() + 21) % 24;
+  const due = cfg.coleta_ativa !== false && getSetting(db, 'cont_dia_coleta') !== todayBR() && (fresh || (auto && hourBR >= 5 && hourBR < 8));
+  if (due) {
+    setSetting(db, 'cont_dia_coleta', todayBR());
+    // Espera aleatória curta antes de começar (as coletas agendadas não saem sempre no mesmo segundo)
+    await sleep(jitter(0, 3000));
+    const old = getSetting(db, QKEY);
+    // Fila de outro dia que não terminou: encerra (a configuração em andamento fica com erro) e começa a do dia
+    if (old && !old.finished_at && old.day !== todayBR()) {
+      if (old.current) {
+        finalizeRun(db, old.current, { finished: true, error: 'coleta interrompida (não terminou no dia)' });
+        old.done.push({ source_id: old.current.source_id, run_id: old.current.run_id, status: 'erro' });
+        old.current = null;
+      }
+      old.pending = [];
+      old.finished_at = nowIso();
+      setSetting(db, QKEY, old);
+    }
+    const ids = activeSources(db);
+    if (ids.length) enqueue(db, ids, { trigger: 'agendada' });
+  }
+  const q = getSetting(db, QKEY);
+  if (!q || q.finished_at) return { idle: true };
+  if (!due && (q.invocations || 0) > 60) return { idle: true, reason: 'limite de continuações da fila' };
+  return work(db, { budgetMs });
+}
+
+/* ------------------------- Teste da configuração ------------------------- */
+
+/**
+ * "Testar": abre a primeira página (com o login), mostra quantas cartas o XPath encontrou, as 5 primeiras já lidas
+ * (bruto e normalizado, com o motivo das rejeitadas) e um trecho do HTML para ajustar os caminhos. Não grava nada.
+ */
+async function testSource(db, user, data = {}) {
+  requireManage(user);
+  const saved = data.source_id ? db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(data.source_id)) : null;
+  const partnerId = Number(data.partner_id || saved?.partner_id);
+  const partner = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(partnerId);
+  if (!partner) throw notFound('Parceiro não encontrado.');
+  const input = sourceInput(db, { name: 'teste', ...(saved ? publicSource(saved) : {}), ...data }, null, { lenient: true });
+  const src = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', ...(saved || {}), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
+  src.partner_id = partner.id;
+  src.id = saved?.id || 0;
+  const log = [];
+  const out = { ok: false, log, url: pageUrl(src, src.page_start ?? 1) };
+  let session;
+  try {
+    session = await openSession(partner, (t) => log.push(t));
+  } catch (e) {
+    out.error = `Login: ${e.message}`;
+    return out;
+  }
+  let res;
+  try {
+    res = await sourceRequest(session, src, src.page_start ?? 1);
+  } catch (e) {
+    out.error = e.message;
+    return out;
+  }
+  out.status = res.status;
+  out.content_type = res.type;
+  if (res.status >= 400) {
+    out.error = `O site respondeu HTTP ${res.status}.`;
+    out.sample_html = res.text.slice(0, 1500);
+    return out;
+  }
+  if (!src.item_path) {
+    out.error = 'Página aberta. Agora informe o XPath (ou o caminho no JSON) de cada carta, usando o trecho abaixo.';
+    out.sample_html = src.mode === 'json' ? res.text.slice(0, 3000) : hx.outerHtml(hx.parseHtml(res.text), 3000);
+    return out;
+  }
+  let ex;
+  try {
+    ex = extractItems(src, res.text);
+  } catch (e) {
+    out.error = e.message;
+    out.sample_html = src.mode === 'json' ? res.text.slice(0, 3000) : hx.outerHtml(hx.parseHtml(res.text), 3000);
+    return out;
+  }
+  const adminCache = new Map();
+  out.items_found = ex.items.length;
+  out.sample = ex.items.slice(0, 5).map((raw) => {
+    const n = normalizeItem(db, raw, src, adminCache);
+    return { raw, ok: n.ok, reason: n.reason || null, letter: n.ok ? n.letter : null, confidence: n.confidence ?? null, notes: n.notes || [], metrics: n.ok ? cont.metrics(n.letter) : null };
+  });
+  out.rejected = ex.items.map((raw) => normalizeItem(db, raw, src, adminCache)).filter((n) => !n.ok).length;
+  if (src.mode === 'json') out.sample_html = (ex.items.length ? JSON.stringify(hx.jsonPath(parseJson(res.text, {}), src.item_path)?.[0] ?? null, null, 2) : res.text).slice(0, 3000);
+  else out.sample_html = ex.nodes && ex.nodes.length ? hx.outerHtml(ex.nodes[0], 3000) : hx.outerHtml(ex.doc, 3000);
+  out.ok = ex.items.length > 0 && out.sample.some((s) => s.ok);
+  if (!ex.items.length) out.error = 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
+  return out;
+}
+
+/** Histórico das execuções (tela de parceiros). */
+function listRuns(db, user, q = {}) {
+  requireManage(user);
+  return { runs: runs(db, { sourceId: q.fonte || null, limit: Math.min(100, Number(q.limit) || 30) }), queue: queueStatus(db), last_collection: getSetting(db, 'cont_ultima_coleta') || null };
+}
+
+module.exports = {
+  FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, testSource, collectNow, continueNow, cronTick, work, runs, queueStatus,
+  parseMoney, parseParcelas, parseSegment, parseStatus, normalizeItem, extractItems, checkUrl,
+};

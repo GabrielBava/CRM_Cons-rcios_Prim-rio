@@ -37,6 +37,7 @@ import * as teamView from './views/team.js';
 import * as calendarView from './views/calendar.js';
 import * as commsView from './views/comms.js';
 import * as integrationsView from './views/integrations.js';
+import * as contemplatedView from './views/contemplated.js';
 import { icon } from './icons.js';
 
 // Rotas do menu lateral: [rota, rótulo, tela, módulo de permissão]
@@ -53,6 +54,7 @@ const NAV = [
   ['clientes', 'Clientes', clients, 'clientes'],
   ['vendas', 'Vendas', salesView, 'vendas'],
   ['posvenda', 'Pós-venda', postsaleView, 'posvenda'],
+  ['contemplada', 'Contemplada', contemplatedView, 'contemplada'],
   ['metas', 'Metas', goals, 'metas'],
   ['comissoes', 'Comissões e cancelamentos', commissions, 'comissoes'],
   ['relatorios', 'Relatórios', reports, 'relatorios'],
@@ -78,6 +80,12 @@ const NAV_GROUPS = () => [
   ['Gestão de vendas', true, [['clientes', 'Clientes', 'clientes', 'clientes'], ['vendas', 'Vendas', 'vendas', 'vendas'], ['posvenda', 'Pós-venda', 'posvenda', 'posvenda'], ['metas', 'Metas', 'metas', 'metas'], ['comissoes', 'Comissões e cancelamentos', 'comissoes', 'comissoes'], ['relatorios', 'Relatórios', 'relatorios', 'relatorios']]],
   ['Gestão do time', ['admin', 'gestor'].includes(state.user?.role), [['time/organograma', 'Organograma', 'organograma', 'time'], ['time/squad', 'Dashboard', 'painel', 'time'], ['time/bi', 'BI', 'relatorios', 'time'], ['entrada', 'Distribuição de leads', 'leads', 'distribuicao']]],
   ['Financeiro', allowed('financeiro'), finLinks()],
+  ['Contemplada', true, [
+    ['contemplada/painel', 'Painel', 'painel', 'contemplada'],
+    ['contemplada/ranking', 'Ranking', 'metas', 'contemplada'],
+    ...(['admin', 'gestor'].includes(state.user?.role) ? [['contemplada/parceiros', 'Parceiros', 'link', 'contemplada']] : []),
+    ['contemplada/compras', 'Compras', 'entrada', 'contemplada_compras'],
+  ]],
   ['Consórcios', true, [['administradoras', 'Administradoras', 'administradoras', 'administradoras'], ['planos', 'Planos', 'planos', 'planos']]],
   ['Administração', true, [['integracoes', 'Integrações', 'link', null], ['colaboradores', 'Colaboradores', 'colaboradores', 'colaboradores'], ['documentos', 'Central de documentos', 'documentos', 'documentos'], ['usuarios', 'Usuários', 'usuarios', 'usuarios'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes']]],
 ];
@@ -493,6 +501,8 @@ async function route() {
   if (key === 'financeiro') navKey = parts[1] ? `financeiro/${parts[1]}` : state.user.role === 'admin' && allowed('financeiro') ? 'financeiro' : 'financeiro/pagar';
   if (key === 'time') navKey = `time/${parts[1] || 'organograma'}`;
   if (key === 'comunicacao') navKey = `comunicacao/${parts[1] || 'inbox'}`;
+  // O simulador da contemplada abre pelo painel (e por Ferramentas)
+  if (key === 'contemplada') navKey = `contemplada/${['ranking', 'parceiros', 'compras'].includes(parts[1]) ? parts[1] : 'painel'}`;
   // Kit do especialista e manual da marca abrem pela tela Ferramentas; as etapas da integração, por Treinamentos
   if (key === 'integracao' && ['marca', 'kit'].includes(parts[1])) navKey = 'ferramentas';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));

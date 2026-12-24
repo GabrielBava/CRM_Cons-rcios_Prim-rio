@@ -2621,6 +2621,190 @@ CREATE TABLE IF NOT EXISTS ai_messages (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_messages ON ai_messages(contact_id, user_id, id);
+
+-- Cartas contempladas: parceiros (sites de onde vêm as cartas), com login quando o site pede
+CREATE TABLE IF NOT EXISTS cont_partners (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  site TEXT,
+  contact_name TEXT,
+  contact_phone TEXT,
+  notes TEXT,
+  auth_mode TEXT NOT NULL DEFAULT 'none' CHECK (auth_mode IN ('none','form','json')),
+  login_url TEXT,
+  username TEXT,
+  password_enc TEXT,
+  login_user_field TEXT,
+  login_pass_field TEXT,
+  login_extra TEXT,
+  login_token_path TEXT,
+  login_token_header TEXT,
+  login_token_prefix TEXT,
+  login_steps TEXT,
+  headers TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Configurações de coleta de cada parceiro (uma por página/segmento): endereço, paginação, lista e campos por XPath ou JSON
+CREATE TABLE IF NOT EXISTS cont_sources (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER NOT NULL REFERENCES cont_partners(id),
+  name TEXT NOT NULL,
+  segment TEXT,
+  mode TEXT NOT NULL DEFAULT 'html' CHECK (mode IN ('html','json')),
+  url TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'GET',
+  body TEXT,
+  headers TEXT,
+  page_param TEXT,
+  page_start INTEGER NOT NULL DEFAULT 1,
+  max_pages INTEGER NOT NULL DEFAULT 1,
+  item_path TEXT NOT NULL,
+  fields TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_count INTEGER,
+  last_error TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_sources_partner ON cont_sources(partner_id);
+
+-- Estoque de cartas (coletadas dos parceiros ou cadastradas à mão), com os campos de governança da coleta
+CREATE TABLE IF NOT EXISTS cont_letters (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  external_key TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT NOT NULL DEFAULT 'imovel',
+  credit REAL NOT NULL,
+  down_payment REAL NOT NULL DEFAULT 0,
+  term INTEGER,
+  installment REAL,
+  balance REAL,
+  group_code TEXT,
+  quota TEXT,
+  status TEXT NOT NULL DEFAULT 'disponivel' CHECK (status IN ('disponivel','reservada','vendida','indisponivel')),
+  origin TEXT NOT NULL DEFAULT 'coleta' CHECK (origin IN ('coleta','manual')),
+  source_url TEXT,
+  extracted_at TEXT,
+  first_seen_at TEXT,
+  last_seen_at TEXT,
+  missing_since TEXT,
+  stale INTEGER NOT NULL DEFAULT 0,
+  confidence INTEGER,
+  hash TEXT,
+  raw TEXT,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_letters_key ON cont_letters(source_id, external_key);
+CREATE INDEX IF NOT EXISTS idx_cont_letters_status ON cont_letters(status, segment);
+
+-- Histórico de cada carta (nova, alterada, sumiu do site, voltou, mudança manual)
+CREATE TABLE IF NOT EXISTS cont_letter_events (
+  id INTEGER PRIMARY KEY,
+  letter_id INTEGER NOT NULL REFERENCES cont_letters(id),
+  run_id INTEGER,
+  kind TEXT NOT NULL,
+  changes TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_letter_events ON cont_letter_events(letter_id, id);
+
+-- Execuções da coleta (agendada ou manual): páginas lidas, cartas encontradas, novas, alteradas e o erro, se houver
+CREATE TABLE IF NOT EXISTS cont_runs (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  trigger TEXT NOT NULL DEFAULT 'manual',
+  status TEXT NOT NULL DEFAULT 'rodando' CHECK (status IN ('rodando','ok','alerta','erro')),
+  pages INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0,
+  inserted INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL DEFAULT 0,
+  unchanged INTEGER NOT NULL DEFAULT 0,
+  missing INTEGER NOT NULL DEFAULT 0,
+  rejected INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  log TEXT,
+  user_id INTEGER REFERENCES users(id),
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cont_runs_source ON cont_runs(source_id, id);
+
+-- Compras de cartas (entrada manual ou pela LP): a da LP só entra no CRM depois da aprovação por e-mail
+CREATE TABLE IF NOT EXISTS cont_purchases (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  origin TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','lp')),
+  status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','recusada','em_analise','proposta','negociacao','comprada','perdida')),
+  seller_name TEXT NOT NULL,
+  seller_phone TEXT,
+  seller_email TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT,
+  group_code TEXT,
+  quota TEXT,
+  contemplated INTEGER NOT NULL DEFAULT 1,
+  credit REAL,
+  paid_installments INTEGER,
+  remaining_installments INTEGER,
+  installment REAL,
+  balance REAL,
+  paid_amount REAL,
+  asking_price REAL,
+  offered_price REAL,
+  offer_valid_until TEXT,
+  notes TEXT,
+  extract_data TEXT,
+  extract_name TEXT,
+  extract_mime TEXT,
+  extract_file TEXT,
+  meta TEXT,
+  approval_tokens TEXT,
+  approval_expires_at TEXT,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decided_via TEXT,
+  decline_reason TEXT,
+  contact_id INTEGER REFERENCES contacts(id),
+  owner_id INTEGER REFERENCES users(id),
+  public_token TEXT,
+  link_created_at TEXT,
+  link_opened_at TEXT,
+  link_views INTEGER NOT NULL DEFAULT 0,
+  accepted_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchases_status ON cont_purchases(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_purchases_token ON cont_purchases(public_token);
+
+-- Histórico das compras (entrada, aprovação, proposta, mudanças de etapa)
+CREATE TABLE IF NOT EXISTS cont_purchase_events (
+  id INTEGER PRIMARY KEY,
+  purchase_id INTEGER NOT NULL REFERENCES cont_purchases(id),
+  kind TEXT NOT NULL,
+  note TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchase_events ON cont_purchase_events(purchase_id, id);
 `;
 
 /**

@@ -407,6 +407,54 @@ async function sendSystemText(db, instId, number, text) {
   return { wamid: r?.key?.id || null };
 }
 
+/** Número pronto para enviar (confere no conector se o CRM acha que caiu). */
+async function readyInstance(db, cfg, instId) {
+  const inst = instRow(db, instId);
+  if (!inst) throw badRequest('Número de envio não encontrado.');
+  if (inst.status !== 'conectado' && cfg.configured) {
+    const st = await evo(cfg, 'GET', `/instance/connectionState/${inst.instance_key}`, null, 10000).catch(() => null);
+    if ((st?.instance?.state || st?.state) === 'open') {
+      await markConnected(db, cfg, inst);
+      inst.status = 'conectado';
+    }
+  }
+  if (inst.status !== 'conectado') throw badRequest(`O número "${inst.name}" não está conectado ao WhatsApp.`);
+  return inst;
+}
+
+/**
+ * Envio para um grupo (…@g.us, como o grupo de avisos de uma comunidade) ou para um número, pelo número do WhatsApp Lite
+ * escolhido. Usado no disparo das cartas contempladas para a comunidade.
+ */
+async function sendToChat(db, instId, chat, text) {
+  const cfg = liteConfig(db);
+  const inst = await readyInstance(db, cfg, instId);
+  const to = /^[\d-]+@g\.us$/.test(String(chat || '')) ? String(chat) : digits(chat);
+  if (!to) throw badRequest('Informe o grupo ou o número de destino.');
+  if (!cfg.configured) {
+    if (cfg.sandbox) return { simulated: true, wamid: null };
+    throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+  }
+  const r = await evo(cfg, 'POST', `/message/sendText/${inst.instance_key}`, { number: to, text }, 20000);
+  return { wamid: r?.key?.id || null };
+}
+
+/** Grupos e comunidades do número (sem os participantes), para escolher onde publicar. */
+async function listGroups(db, instId) {
+  const cfg = liteConfig(db);
+  const inst = await readyInstance(db, cfg, instId);
+  if (!cfg.configured) {
+    if (cfg.sandbox) return [{ id: '120363000000000001@g.us', subject: 'Comunidade Vero · Cartas contempladas (teste)', announce: true, community: true, size: null }];
+    throw badRequest('O servidor do WhatsApp Lite não está configurado.');
+  }
+  const r = await evo(cfg, 'GET', `/group/fetchAllGroups/${inst.instance_key}?getParticipants=false`, null, 30000);
+  const list = Array.isArray(r) ? r : Array.isArray(r?.groups) ? r.groups : [];
+  return list
+    .filter((g) => /@g\.us$/.test(String(g?.id || '')))
+    .map((g) => ({ id: g.id, subject: String(g.subject || g.name || g.id).slice(0, 120), announce: !!g.announce, community: !!(g.isCommunity || g.isCommunityAnnounce), size: g.size ?? null }))
+    .sort((a, b) => Number(b.community) - Number(a.community) || a.subject.localeCompare(b.subject, 'pt-BR'));
+}
+
 /** Modo de teste: simula a leitura do QR Code. */
 function simulateConnect(db, user, id, data = {}) {
   const inst = loadInstance(db, user, id, { manage: true });
@@ -825,7 +873,7 @@ function startConversation(db, user, contact, instanceId) {
 }
 
 module.exports = {
-  liteConfig, saveConfig, overview, createInstance, instanceStatus, reconnect, checkReceiving, syncInstance, syncAll, syncConversation, sendSystemText, simulateConnect, disconnect, removeInstance, updateInstance,
+  liteConfig, saveConfig, overview, createInstance, instanceStatus, reconnect, checkReceiving, syncInstance, syncAll, syncConversation, sendSystemText, sendToChat, listGroups, simulateConnect, disconnect, removeInstance, updateInstance,
   members, setMemberAccess, accessOf, convAccess, visibleInstanceIds, send, mediaFor, receiveWebhook, startConversation, parseMessage, initials, LEVEL_LABEL, MAX_FILE,
   // Mensagem repassada pelo n8n (o mesmo corpo do aviso do conector)
   ingest: inbound,
