@@ -435,7 +435,11 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
      -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
    ```
    A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
-   cada aprovador recebe Aprovar e Recusar).
+   cada aprovador recebe Aprovar e Recusar; com `"email"` no corpo, o vendedor recebe a confirmação "Recebemos a sua carta").
+   Aviso no grupo: em Parceiros › Configuração do módulo › **Aviso das cartas da LP no WhatsApp**, escolha o número do
+   WhatsApp Lite (no modo de teste, conecte com **Simular leitura** do QR Code), cole um link de convite, **Reconhecer**, **Enviar
+   mensagem de teste** e **Salvar configuração**. O envio seguinte pelo terminal aparece em Integrações › Avisos por
+   WhatsApp ("Carta oferecida pela LP") e no histórico da compra (**Aviso no WhatsApp**).
 10. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
    (celular), cada carta vira um cartão com o rótulo de cada valor.
 

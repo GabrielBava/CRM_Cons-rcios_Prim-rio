@@ -54,12 +54,14 @@ const DEFAULTS = {
   alerta_emails: [],
   compras_responsavel: null,
   comunidade: { instance_id: null, group_jid: '', group_name: '', group_kind: '', group_link: '', modelo: DEFAULT_TEMPLATE, modelo_juncao: DEFAULT_TEMPLATE_JUNCAO },
+  // Aviso de cada carta oferecida pela LP de venda num grupo do WhatsApp (ex.: VERO Notificações), pelo WhatsApp Lite
+  aviso_lp: { ativo: true, instance_id: null, group_jid: '', group_name: '', group_kind: '', group_link: '' },
 };
 
-/** Configuração do módulo (comissão, comunidade, aprovadores das compras e alertas da coleta). */
+/** Configuração do módulo (comissão, comunidade, aprovadores das compras, aviso das cartas da LP e alertas da coleta). */
 function config(db) {
   const s = getSetting(db, 'contemplada') || {};
-  return { ...DEFAULTS, ...s, comunidade: { ...DEFAULTS.comunidade, ...(s.comunidade || {}) } };
+  return { ...DEFAULTS, ...s, comunidade: { ...DEFAULTS.comunidade, ...(s.comunidade || {}) }, aviso_lp: { ...DEFAULTS.aviso_lp, ...(s.aviso_lp || {}) } };
 }
 
 /* ------------------------- Números e formatação ------------------------- */
@@ -791,7 +793,9 @@ async function communityFromLink(db, user, body = {}) {
   if (!body.instance_id) throw badRequest('Escolha o número do WhatsApp Lite.');
   const walite = require('./walite');
   const r = await walite.groupFromInvite(db, Number(body.instance_id), body.link, { join: !!body.entrar });
-  audit(db, user, 'contemplada_config', null, r.ok ? 'comunidade_reconhecida' : 'comunidade_sem_participar', { grupo: r.group?.label || r.link?.subject, entrou: !!r.joined });
+  // destino "aviso": o grupo que recebe o aviso das cartas da LP (mesmo reconhecimento, outro registro)
+  const [ok, out] = body.destino === 'aviso' ? ['grupo_aviso_reconhecido', 'grupo_aviso_sem_participar'] : ['comunidade_reconhecida', 'comunidade_sem_participar'];
+  audit(db, user, 'contemplada_config', null, r.ok ? ok : out, { grupo: r.group?.label || r.link?.subject, entrou: !!r.joined });
   return r;
 }
 
@@ -818,6 +822,7 @@ function uiConfig(db, user) {
       comissao_pct: clampCommission(cfg.comissao_pct), comissao_base: cfg.comissao_base, coleta_ativa: cfg.coleta_ativa !== false,
       queda_alerta_pct: cfg.queda_alerta_pct, aprovadores: cfg.aprovadores, alerta_emails: cfg.alerta_emails, compras_responsavel: cfg.compras_responsavel,
       comunidade: { instance_id: cfg.comunidade.instance_id, group_jid: cfg.comunidade.group_jid, group_name: cfg.comunidade.group_name, group_kind: cfg.comunidade.group_kind || '', group_link: cfg.comunidade.group_link || '' },
+      aviso_lp: { ativo: cfg.aviso_lp.ativo !== false, instance_id: cfg.aviso_lp.instance_id, group_jid: cfg.aviso_lp.group_jid, group_name: cfg.aviso_lp.group_name, group_kind: cfg.aviso_lp.group_kind || '', group_link: cfg.aviso_lp.group_link || '' },
     };
     out.instances = db.prepare('SELECT id, name, status FROM wa_instances ORDER BY name').all();
     out.users = db.prepare("SELECT id, name FROM users WHERE active = 1 AND role IN ('admin','gestor') ORDER BY name").all();
@@ -836,7 +841,7 @@ const emailList = (v) => {
 function saveConfig(db, user, data = {}) {
   if (user.role !== 'admin') throw forbidden('Só o administrador altera a configuração das contempladas.');
   const cur = config(db);
-  const next = { ...cur, comunidade: { ...cur.comunidade } };
+  const next = { ...cur, comunidade: { ...cur.comunidade }, aviso_lp: { ...cur.aviso_lp } };
   delete next.comissao_opcoes; // atalhos da régua antiga: a régua agora vai de 0,1 em 0,1
   if (data.comissao_pct !== undefined) {
     const p = toNumber(data.comissao_pct);
@@ -876,6 +881,27 @@ function saveConfig(db, user, data = {}) {
     if (link && !require('./walite').inviteCode(link)) throw badRequest('Link de convite inválido (https://chat.whatsapp.com/…).');
     next.comunidade.group_link = link.slice(0, 200);
   }
+  // Aviso das cartas da LP no grupo do WhatsApp
+  const a = data.aviso_lp || {};
+  if (a.ativo !== undefined) next.aviso_lp.ativo = a.ativo === true || a.ativo === 'true' || a.ativo === 'on';
+  if (a.instance_id !== undefined) {
+    const id = a.instance_id ? Number(a.instance_id) : null;
+    if (id && !db.prepare('SELECT 1 FROM wa_instances WHERE id = ?').get(id)) throw badRequest('Número do WhatsApp Lite do aviso das cartas não encontrado.');
+    next.aviso_lp.instance_id = id;
+  }
+  if (a.group_jid !== undefined) {
+    const jid = String(a.group_jid || '').trim();
+    if (jid && !/^[\d-]+@g\.us$/.test(jid)) throw badRequest('Grupo do aviso das cartas inválido: reconheça o grupo pelo link de convite.');
+    if (a.group_kind === 'comunidade') throw badRequest('A comunidade em si não recebe mensagens: cole o link do grupo (ou o da comunidade, para usar o grupo de avisos dela).');
+    if (jid !== next.aviso_lp.group_jid || a.group_kind !== undefined) next.aviso_lp.group_kind = ['avisos', 'grupo'].includes(a.group_kind) ? a.group_kind : '';
+    next.aviso_lp.group_jid = jid;
+  }
+  if (a.group_name !== undefined) next.aviso_lp.group_name = String(a.group_name || '').slice(0, 120);
+  if (a.group_link !== undefined) {
+    const link = String(a.group_link || '').trim();
+    if (link && !require('./walite').inviteCode(link)) throw badRequest('Link de convite do grupo do aviso inválido (https://chat.whatsapp.com/…).');
+    next.aviso_lp.group_link = link.slice(0, 200);
+  }
   for (const k of ['modelo', 'modelo_juncao']) {
     if (c[k] === undefined) continue;
     const t = String(c[k] || '').trim();
@@ -883,7 +909,10 @@ function saveConfig(db, user, data = {}) {
     next.comunidade[k] = t || (k === 'modelo' ? DEFAULT_TEMPLATE : DEFAULT_TEMPLATE_JUNCAO);
   }
   setSetting(db, 'contemplada', next);
-  audit(db, user, 'settings', null, 'contemplada_configurada', { comissao_pct: next.comissao_pct, comissao_base: next.comissao_base, comunidade: next.comunidade.group_name || null });
+  audit(db, user, 'settings', null, 'contemplada_configurada', {
+    comissao_pct: next.comissao_pct, comissao_base: next.comissao_base, comunidade: next.comunidade.group_name || null,
+    aviso_lp: next.aviso_lp.ativo && next.aviso_lp.group_jid ? next.aviso_lp.group_name || next.aviso_lp.group_jid : null,
+  });
   return uiConfig(db, user);
 }
 

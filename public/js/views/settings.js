@@ -162,19 +162,23 @@ function aiCard(a) {
   </section>`;
 }
 
-/** E-mail (SMTP): a ficha de adesão sai do endereço da empresa (padrão noreply@veroconsorciosbr.com.br). */
+/**
+ * E-mail (SMTP): os e-mails do CRM saem do endereço da empresa (padrão noreply@veroconsorciosbr.com.br) e as respostas
+ * vão para a caixa do time (padrão admin@veroconsorciosbr.com.br). Funciona com o Resend (smtp.resend.com).
+ */
 function emailCard(st) {
   return html`<section class="card integ">
-    <div class="section-head"><h3>E-mail (envio da ficha de adesão)</h3>${badge(st.configured ? 'Configurado' : 'Não configurado', st.configured ? 'ok' : 'muted')}</div>
-    <p>O botão "Enviar por e-mail" da ficha manda um e-mail com o visual da Vero, o passo a passo e o botão "Acessar minha ficha", a partir de <strong>${st.from_email}</strong>. Sem SMTP, o CRM mostra o e-mail pronto para o especialista copiar ou abrir no programa de e-mail.</p>
+    <div class="section-head"><h3>E-mail (remetente noreply)</h3>${badge(st.configured ? 'Configurado' : 'Não configurado', st.configured ? 'ok' : 'muted')}</div>
+    <p>Os e-mails do CRM (ficha de adesão, confirmação da R1, venda de carta e avisos) saem de <strong>${st.from_email}</strong> com o visual da Vero. Se o cliente responder, a resposta vai para <strong>${st.reply_to}</strong>. Sem SMTP, o CRM mostra o e-mail pronto para o especialista copiar ou abrir no programa de e-mail.</p>
     ${can.admin() ? html`<form data-email-form class="grid" novalidate>
-      ${field({ name: 'host', label: 'Servidor SMTP', value: st.host || '', placeholder: 'smtp.seuprovedor.com.br' })}
+      ${field({ name: 'host', label: 'Servidor SMTP', value: st.host || '', placeholder: 'smtp.resend.com', help: 'Resend: servidor smtp.resend.com, porta 465 (SSL/TLS), usuário resend e, na senha, a chave da API (começa com re_).' })}
       ${field({ name: 'port', label: 'Porta', type: 'number', value: st.port || 465 })}
       ${field({ name: 'security', label: 'Segurança', type: 'select', options: [{ value: 'tls', label: 'SSL/TLS (porta 465)' }, { value: 'starttls', label: 'STARTTLS (porta 587)' }, { value: 'none', label: 'Sem criptografia (só testes locais)' }], value: st.security || 'tls', allowEmpty: false })}
-      ${field({ name: 'user', label: 'Usuário', value: st.user || '', placeholder: 'noreply@veroconsorciosbr.com.br' })}
+      ${field({ name: 'user', label: 'Usuário', value: st.user || '', placeholder: 'resend' })}
       ${field({ name: 'password', label: st.has_password ? 'Senha (já salva; preencha só para trocar)' : 'Senha', type: 'password' })}
       ${field({ name: 'from_email', label: 'Remetente', value: st.from_email, placeholder: 'noreply@veroconsorciosbr.com.br' })}
       ${field({ name: 'from_name', label: 'Nome do remetente', value: st.from_name })}
+      ${field({ name: 'reply_to', label: 'Respostas vão para', type: 'email', value: st.reply_to, placeholder: 'admin@veroconsorciosbr.com.br', help: 'Quando o cliente responde a um e-mail do noreply, a resposta chega neste endereço.' })}
       <div class="inline-actions full"><button class="btn primary" type="submit">Salvar</button>${st.configured ? html`<button class="btn" type="button" data-email-test>Enviar e-mail de teste para mim</button>` : ''}</div>
     </form>` : ''}
   </section>`;

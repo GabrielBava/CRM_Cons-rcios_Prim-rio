@@ -12,9 +12,18 @@ import { tabs } from './contemplated.js';
 const KIND = { pendente: 'warn', recusada: 'danger', em_analise: '', proposta: 'info', negociacao: 'warn', comprada: 'ok', perdida: 'muted' };
 const ORIGIN = { lp: 'LP de compra', manual: 'Cadastro da equipe' };
 const EVENT = {
-  entrada: 'Cadastrada', entrada_lp: 'Recebida pela LP', email_aprovacao: 'E-mail de aprovação', aprovada: 'Aprovada', recusada: 'Recusada', alterada: 'Dados alterados',
-  etapa: 'Etapa', link: 'Link da proposta', link_aberto: 'Proposta aberta', aceite: 'Proposta aceita',
+  entrada: 'Cadastrada', entrada_lp: 'Recebida pela LP', email_aprovacao: 'E-mail de aprovação', email_vendedor: 'Confirmação ao vendedor', whatsapp_aviso: 'Aviso no WhatsApp',
+  aprovada: 'Aprovada', recusada: 'Recusada', alterada: 'Dados alterados', etapa: 'Etapa', link: 'Link da proposta', link_aberto: 'Proposta aberta', aceite: 'Proposta aceita',
 };
+// O que a LP de venda informou além da carta (situação, origem, contato, extrato e aceite da privacidade)
+const LP_SIT = { contemplada: 'contemplada', em_andamento: 'em andamento', cancelada: 'cancelada', nao_informada: 'não informada' };
+const lpLine = (x = {}) => [
+  x.situacao ? `Situação informada: ${LP_SIT[x.situacao] || x.situacao}` : null,
+  x.origem_carta === 'intermediacao' ? 'intermediação' : x.origem_carta === 'propria' ? 'carta própria' : null,
+  x.contato ? `contato: ${x.contato}${x.horario ? `, ${x.horario}` : ''}` : null,
+  x.sem_extrato ? 'sem extrato (triagem manual)' : null,
+  x.termo ? `Política de Privacidade v${x.termo}${x.aceite_em ? ` aceita em ${fmtDateTime(x.aceite_em)}` : ''}` : null,
+].filter(Boolean).join(' · ');
 const MAX_FILE = 3 * 1024 * 1024;
 const statusBadge = (p) => badge(p.status_label, KIND[p.status] ?? '');
 /** Visualização da equipe: não conta como abertura do vendedor. */
@@ -191,6 +200,7 @@ async function detailPage(view, cfg, id) {
         <section class="card"><h2 class="block-title">Como funciona a compra</h2>${stepsList(p.steps)}</section>
       </div>
       ${p.meta?.utm || p.meta?.pagina ? html`<p class="small muted">LP: ${p.meta.pagina || '—'}${p.meta.utm ? ` · ${Object.entries(p.meta.utm).map(([k, v]) => `${k}=${v}`).join(' · ')}` : ''}</p>` : ''}
+      ${p.meta?.lp && lpLine(p.meta.lp) ? html`<p class="small muted">${lpLine(p.meta.lp)}</p>` : ''}
       ${p.notes ? html`<section class="card"><h2 class="block-title">Observações</h2><p>${p.notes}</p></section>` : ''}
       <section class="card"><h2 class="block-title">Histórico</h2>
         ${p.events.length ? html`<ul class="timeline-list">${p.events.map((e) => html`<li><strong>${EVENT[e.kind] || e.kind}</strong> <small class="muted">${fmtDateTime(e.created_at)}${e.user_name ? ` · ${e.user_name}` : ''}</small>${e.note ? html`<br><small>${e.note}</small>` : ''}</li>`)}</ul>` : empty('Sem histórico.')}</section>

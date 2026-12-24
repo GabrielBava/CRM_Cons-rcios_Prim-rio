@@ -839,6 +839,8 @@ function configSection(box, cfg) {
   const s = cfg.settings;
   const users = (cfg.users || []).map((u) => ({ value: u.id, label: u.name }));
   const insts = (cfg.instances || []).map((i) => ({ value: i.id, label: `${i.name}${i.status === 'conectado' ? '' : ' (desconectado)'}` }));
+  const av = s.aviso_lp || {};
+  const avisoGroupText = (name) => (name ? html`Grupo que recebe os avisos: <strong>${name}</strong>` : html`<span class="muted">Nenhum grupo reconhecido ainda.</span>`);
   render(box, html`<form class="ct-config" data-cfg-form novalidate>
     <fieldset class="ct-fieldset"><legend>Comissão (régua do painel)</legend><div class="grid three">
       ${field({ name: 'comissao_pct', label: 'Comissão padrão (%)', type: 'number', step: '0.1', min: 0, max: 10, value: s.comissao_pct, help: 'Onde a régua começa (de 0% a 10%, de 0,1 em 0,1). Cada pessoa ajusta a sua no canto da tela.' })}
@@ -853,6 +855,24 @@ function configSection(box, cfg) {
       ${field({ name: 'aprovadores', label: 'Quem aprova as cartas da LP (e-mails)', value: (s.aprovadores || []).join(', '), help: 'Vazio: os administradores. Cada um recebe o e-mail com Aprovar e Recusar.' })}
       ${field({ name: 'compras_responsavel', label: 'Responsável pelas compras aprovadas', type: 'select', options: users, value: s.compras_responsavel || '', placeholder: 'Quem aprovou' })}
     </div></fieldset>
+    <fieldset class="ct-fieldset"><legend>Aviso das cartas da LP no WhatsApp</legend>
+      <p class="small muted">A cada carta oferecida pela LP de venda, o CRM manda um aviso no grupo (situação, administradora, valores, se veio o extrato e o link para aprovar), pelo número do WhatsApp Lite escolhido. O aviso não leva o telefone nem o e-mail do vendedor. Se o envio falhar, o CRM tenta de novo; cada envio aparece em Integrações › Avisos por WhatsApp.</p>
+      <div class="grid three ct-comm-cfg">
+        ${field({ name: 'aviso_ativo', label: 'Avisar no grupo a cada carta', type: 'checkbox', value: av.ativo !== false })}
+        ${field({ name: 'aviso_instance_id', label: 'Número (WhatsApp Lite)', type: 'select', options: insts, value: av.instance_id || '', placeholder: insts.length ? 'Escolha o número' : 'Nenhum número conectado' })}
+      </div>
+      <div class="grid three">
+        <div class="field ct-span2"><label for="ct-aviso-link">Link de convite do grupo</label>
+          <div class="ct-inline"><input id="ct-aviso-link" name="aviso_group_link" value="${av.group_link || ''}" placeholder="https://chat.whatsapp.com/…" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-aviso-invite>Reconhecer</button></div>
+          <small>No WhatsApp: abra o grupo (ex.: VERO Notificações) › Convidar via link › Copiar link. O número escolhido precisa participar do grupo.</small></div>
+      </div>
+      <div data-aviso-out></div>
+      <p class="small" data-aviso-group>${avisoGroupText(av.group_jid ? av.group_name || av.group_jid : '')}</p>
+      <input type="hidden" name="aviso_group_jid" value="${av.group_jid || ''}">
+      <input type="hidden" name="aviso_group_name" value="${av.group_name || ''}">
+      <input type="hidden" name="aviso_group_kind" value="${av.group_kind || ''}">
+      <div class="ct-sum-actions"><button type="button" class="btn small" data-aviso-test>Enviar mensagem de teste</button><small class="muted">Manda uma mensagem de teste no grupo reconhecido, pelo número escolhido (mesmo antes de salvar).</small></div>
+    </fieldset>
     <fieldset class="ct-fieldset"><legend>Comunidade no WhatsApp</legend>
       <p class="small muted">O disparo usa um número conectado no WhatsApp Lite (Integrações › WhatsApp Lite) e manda no grupo de avisos da comunidade. No grupo de avisos só os administradores mandam mensagem: o número precisa ser administrador da comunidade.</p>
       <div class="grid three ct-comm-cfg">
@@ -927,6 +947,54 @@ function configSection(box, cfg) {
     return undefined;
   };
   on(form, 'click', '[data-invite]', (e, b) => recognize(b));
+  // Aviso das cartas da LP: reconhece o grupo pelo link (o número precisa participar) e manda a mensagem de teste
+  const avisoGroup = (g) => {
+    form.aviso_group_jid.value = g ? g.id : '';
+    form.aviso_group_name.value = g ? g.label : '';
+    form.aviso_group_kind.value = g ? g.kind || '' : '';
+    render($('[data-aviso-group]', form), avisoGroupText(g ? g.label : ''));
+  };
+  const recognizeAviso = async (b, entrar = false) => {
+    if (!form.aviso_instance_id.value) return toast('Escolha o número do WhatsApp Lite do aviso.', 'error');
+    if (!form.aviso_group_link.value.trim()) return toast('Cole o link de convite do grupo.', 'error');
+    const out = $('[data-aviso-out]', form);
+    b.disabled = true;
+    try {
+      const r = await post('/api/contempladas/comunidade/convite', { instance_id: form.aviso_instance_id.value, link: form.aviso_group_link.value.trim(), entrar, destino: 'aviso' });
+      if (!r.ok) {
+        render(out, html`<div class="alert warn ct-invite-msg"><span>${r.message}</span><button type="button" class="btn small" data-aviso-join>Entrar com o número pelo link</button></div>`);
+        return undefined;
+      }
+      avisoGroup(r.group);
+      render(out, html`<div class="alert ok-alert ct-invite-msg"><span>${r.link.community ? `Comunidade "${r.link.subject}" reconhecida: os avisos vão para o grupo de avisos dela` : `Grupo "${r.link.subject}" reconhecido`}${r.joined ? ' (o número entrou pelo link)' : ''}. Clique em Salvar configuração.</span></div>
+        ${r.warnings.map((w) => html`<div class="alert warn ct-invite-msg"><span>${w}</span></div>`)}`);
+    } catch (err) {
+      render(out, html`<div class="alert danger ct-invite-msg"><span>${err.message}</span></div>`);
+    } finally {
+      b.disabled = false;
+    }
+    return undefined;
+  };
+  on(form, 'click', '[data-aviso-invite]', (e, b) => recognizeAviso(b));
+  on(form, 'click', '[data-aviso-join]', async (e, b) => {
+    const num = form.aviso_instance_id.selectedOptions[0]?.textContent.trim() || 'escolhido';
+    if (!(await confirmDialog('Entrar pelo link', `O número ${num} vai entrar no grupo pelo link de convite (como qualquer pessoa que recebe o link).`, { confirmLabel: 'Entrar' }))) return;
+    recognizeAviso(b, true);
+  });
+  on(form, 'click', '[data-aviso-test]', async (e, b) => {
+    if (!form.aviso_instance_id.value) return toast('Escolha o número do WhatsApp Lite do aviso.', 'error');
+    if (!form.aviso_group_jid.value) return toast('Reconheça o grupo pelo link de convite antes de testar.', 'error');
+    b.disabled = true;
+    try {
+      const r = await post('/api/contempladas/compras/aviso-teste', { instance_id: form.aviso_instance_id.value, group_jid: form.aviso_group_jid.value, group_name: form.aviso_group_name.value });
+      toast(r.simulated ? 'Mensagem de teste enviada (modo de teste do WhatsApp Lite).' : 'Mensagem de teste enviada no grupo.');
+    } catch (err) {
+      toastError(err);
+    } finally {
+      b.disabled = false;
+    }
+    return undefined;
+  });
   on(form, 'click', '[data-join]', async (e, b) => {
     const num = form.instance_id.selectedOptions[0]?.textContent.trim() || 'escolhido';
     if (!(await confirmDialog('Entrar pelo link', `O número ${num} vai entrar na comunidade pelo link de convite (como qualquer pessoa que recebe o link). Depois, um administrador da comunidade precisa torná-lo administrador para ele poder mandar no grupo de avisos.`, { confirmLabel: 'Entrar' }))) return;
@@ -942,6 +1010,7 @@ function configSection(box, cfg) {
         comissao_pct: d.comissao_pct, comissao_base: d.comissao_base, coleta_ativa: !!d.coleta_ativa, queda_alerta_pct: d.queda_alerta_pct,
         alerta_emails: d.alerta_emails, aprovadores: d.aprovadores, compras_responsavel: d.compras_responsavel || null,
         comunidade: { instance_id: d.instance_id || null, group_jid: d.group_jid || '', group_name: d.group_name || '', group_kind: d.group_kind || '', group_link: d.group_link || '', modelo: d.modelo, modelo_juncao: d.modelo_juncao },
+        aviso_lp: { ativo: !!d.aviso_ativo, instance_id: d.aviso_instance_id || null, group_jid: d.aviso_group_jid || '', group_name: d.aviso_group_name || '', group_kind: d.aviso_group_kind || '', group_link: d.aviso_group_link || '' },
       });
       Object.assign(cfg, r);
       resetConfig();
