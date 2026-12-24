@@ -142,7 +142,7 @@ async function panelPage(view, cfg, params) {
       const tab = state.hlTab[seg];
       const rows = d[tab] || [];
       return html`<section class="ct-hl-col" data-seg="${seg}">
-        <header><h2>${segIcon(seg, 18)} ${label}</h2><span class="muted small">${d.total} disponível(is)</span><a class="small" href="#/contemplada/ranking?segmento=${seg}">Ranking ${icon('avancar', 12)}</a></header>
+        <header><h2>${segIcon(seg, 18)} ${label}</h2><span class="muted small ct-hl-count">${d.total} disponível(is)${d.total ? html` · <strong title="Soma do crédito das cartas disponíveis">${BRL0(d.credit)}</strong> em crédito` : ''}</span><a class="small" href="#/contemplada/ranking?segmento=${seg}">Ranking ${icon('avancar', 12)}</a></header>
         <div class="seg ct-hl-tabs" role="tablist">${HL_TABS.map(([k, t]) => html`<button type="button" class="btn small ${k === tab ? 'active' : ''}" role="tab" aria-selected="${k === tab ? 'true' : 'false'}" data-hl-tab="${k}" data-hl-seg="${seg}">${t}</button>`)}</div>
         ${rows.length ? html`<div class="ct-cards">${rows.map((l) => miniCard(l, tab))}</div>` : html`<p class="muted small">Nenhuma carta ${tab === 'novas' ? 'nova nas últimas 36 horas' : 'para mostrar'}.</p>`}
       </section>`;

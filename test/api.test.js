@@ -5709,3 +5709,226 @@ test('Tela Contemplada: scraper com o HTML da página anexado (todas as linhas d
     site.close();
   }
 });
+
+/**
+ * Site de parceiro com as cartas em cards (tudo fictício): vitrine com o nome de cada campo no card, a entrada antiga
+ * riscada, o link "Ver cota" para a página de cada carta (que traz grupo, cota e saldo) e as páginas pelo número no
+ * fim do endereço (?page=N); e outra vitrine sem links, com as parcelas juntas ("120x R$ 1.500,00") e uma cota em
+ * negociação.
+ */
+async function cardsSite() {
+  const http = require('node:http');
+  const st = { hits: [] };
+  const A = [
+    { id: 1001, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', old: '52.000,00', ent: '45.000,00', prazo: 79, parc: '3 x R$ 2.897,00 + 76 x R$ 2.059,30', cred: '147.000,00' },
+    { id: 1002, logo: 'embracon', adm: 'EMBRACON', seg: 'Bens móveis', ent: '12.000,00', prazo: 60, parc: 'R$ 750,00', cred: '40.000,00' },
+    { id: 1003, logo: 'itau', adm: 'ITAÚ', seg: 'Bens imóveis', ent: '90.000,00', prazo: 150, parc: 'R$ 1.900,00', cred: '300.000,00' },
+    { id: 1004, logo: 'magalu', adm: 'MAGALU', seg: 'Bens móveis', ent: '16.000,00', prazo: 70, parc: 'R$ 820,00', cred: '55.000,00' },
+    { id: 1005, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', ent: '70.000,00', prazo: 160, parc: 'R$ 1.250,00', cred: '210.000,00' },
+  ];
+  const cardA = (c) => `<div id="oferta-${c.id}"><div class="oferta-box flex borda">
+    <div class="logo"><img src="/logos/${c.logo}.png"><label><input type="checkbox"> Junção manual</label></div>
+    <div class="meio"><div class="topo"><span class="adm-nome">${c.adm}</span><span>${c.seg}</span><span>Anúncio ${c.id}</span><span class="tag">Disponível</span><span class="sr-only">Selecionar</span></div>
+      <div class="campo"><div class="rot"><span>Entrada</span></div>${c.old ? `<div class="line-through">R$ ${c.old}</div>` : ''}<div class="val"><span>R$ ${c.ent}</span> <span>(30%)</span></div></div>
+      <div class="campo"><div class="rot"><span>Prazo</span></div><div class="val"><span>${c.prazo}</span></div></div>
+      <div class="campo"><div class="rot"><span>Parcela</span></div><div class="val"><span>${c.parc}</span></div></div></div>
+    <div class="lado"><p class="rot-cred">Crédito</p><p class="cred">R$ ${c.cred}</p>
+      <div class="acoes"><a href="#" class="fav">Favoritar</a><a href="/cota/${c.id}" id="ver-${c.id}"><button type="button">Ver cota</button></a></div></div>
+  </div></div>`;
+  const B = [
+    { cod: 'EMB-0001', adm: 'Embracon', cred: '400.000,00', ent: '150.000,00', n: 120, parc: '3.100,00' },
+    { cod: 'MAG-0002', adm: 'Magalu', cred: '250.000,00', ent: '90.000,00', n: 180, parc: '1.400,00', neg: true },
+    { cod: 'POR-0003', adm: 'Porto', cred: '320.000,00', ent: '110.000,00', n: 150, parc: '2.050,00' },
+  ];
+  const cardB = (c) => `<div class="cota-card rounded ${c.neg ? 'neg' : 'livre'}"><div class="cab"><span class="cod">#${c.cod}</span>${c.neg ? '<p class="aviso">Esta cota está em negociação.</p>' : ''}</div>
+    <div class="linha"><div class="col"><span class="rotulo">Crédito</span><span class="valor">R$ ${c.cred}</span></div><div class="col"><span class="rotulo">Valor de Entrada</span><span class="valor">R$ ${c.ent}</span></div>
+    <div class="col"><span class="rotulo">Parcelas</span><span class="valor">${c.n}x R$ ${c.parc}</span></div></div>
+    <div class="rodape"><img alt="${c.adm}" src="/img/adm.png"><span>${c.adm}</span><span class="tipo">CONTEMPLADA</span><button type="button">Reservar</button></div></div>`;
+  const page = (inner) => `<!DOCTYPE html><html><head><title>Ofertas</title></head><body><header><nav><a href="/">Início</a> <a href="https://wa.me/5500000000000">Fale conosco</a></nav></header><main>${inner}</main></body></html>`;
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    st.hits.push(`${req.method} ${u.pathname}${u.search}`);
+    const send = (status, text) => {
+      res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(text);
+    };
+    if (u.pathname === '/vitrine-a') {
+      const p = Number(u.searchParams.get('page') || 1);
+      const list = p === 1 ? A.slice(0, 3) : p === 2 ? A.slice(3) : [];
+      return send(200, page(`<h1>Cotas contempladas</h1><div class="filtros"><span>Crédito</span><span>Entrada</span></div><div class="lista">${list.length ? list.map(cardA).join('') : '<p>Nenhuma oferta nesta página.</p>'}</div>`));
+    }
+    const m = /^\/cota\/(\d+)$/.exec(u.pathname);
+    if (m && st.slow && m[1] === '1001') return setTimeout(() => send(200, page('<dl><dt>Grupo</dt><dd>3001</dd><dt>Cota</dt><dd>101</dd></dl>')), st.slow);
+    if (m) {
+      const i = Number(m[1]) - 1000;
+      return send(200, page(`<h1>Detalhes da oferta ${m[1]}</h1><dl><dt>Grupo</dt><dd>${3000 + i}</dd><dt>Cota</dt><dd>${100 + i}</dd><dt>Saldo devedor</dt><dd>R$ ${(150000 + i * 1000).toLocaleString('pt-BR')},00</dd></dl>`));
+    }
+    if (u.pathname === '/vitrine-b') return send(200, page(`<div class="grade">${B.map(cardB).join('')}</div>`));
+    return send(404, 'nada');
+  });
+  return new Promise((r) => {
+    server.listen(0, '127.0.0.1', () => r({ st, A, B, cardA, cardB, page, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() }));
+  });
+}
+
+test('Tela Contemplada: scraper por listagem (cards achados sozinhos, campos pelos nomes, link e página de cada card), URL base com o número da página, parcela composta e crédito por segmento', async () => {
+  const coll = require('../server/services/contemplated-collect');
+  // Parcela composta: média ponderada pelo número de parcelas e o maior prazo
+  assert.deepEqual(coll.parseParcelas('3 x R$ 2.897,00 + 76 x R$ 2.059,30'), { term: 76, installment: 2091.11, parts: [{ n: 3, value: 2897 }, { n: 76, value: 2059.3 }] });
+  assert.deepEqual(coll.parseParcelas('3 X 2.656,70 +\n83 X 1.811,50'), { term: 83, installment: 1840.98, parts: [{ n: 3, value: 2656.7 }, { n: 83, value: 1811.5 }] });
+  assert.deepEqual(coll.parseParcelas('120x R$ 1.500,00.'), { term: 120, installment: 1500 });
+  assert.equal(coll.parseParcelas('sem parcelas'), null);
+  assert.equal(coll.parseStatus('Esta cota está em negociação.'), 'reservada');
+
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const site = await cardsSite();
+  const S = site.url;
+  const detailHits = () => site.st.hits.filter((h) => h.startsWith('GET /cota/')).length;
+  try {
+    const p = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Cards', site: S });
+    assert.equal(p.status, 200, JSON.stringify(p.data));
+    const newSrc = (b) => call('gestor', 'POST', `/api/contempladas/parceiros/${p.data.id}/fontes`, b);
+    const testar = async (b) => (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, ...b })).data;
+    const runOf = async (id) => {
+      const c = (await call('gestor', 'POST', `/api/contempladas/fontes/${id}/coletar`, {})).data;
+      assert.equal(c.done, true, JSON.stringify(c));
+      return (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${id}`)).data.runs[0];
+    };
+
+    // Tabela exige o XPath da carta e os campos; listagem não (os cards e os campos são reconhecidos)
+    const base = { name: 'Vitrine A', url: `${S}/vitrine-a` };
+    assert.equal((await newSrc(base)).status, 400);
+    assert.equal((await newSrc({ ...base, page_kind: 'mosaico' })).status, 400);
+    assert.equal((await newSrc({ ...base, page_kind: 'listagem', nav_mode: 'endereco' })).status, 400, 'URL base sem a URL padrão');
+
+    // Apanhado geral: os 3 cards da página, o link de cada um (sem o "favoritar" e o WhatsApp) e os campos pelos nomes;
+    // a entrada riscada (preço antigo) não conta
+    const t1 = await testar({ ...base, page_kind: 'listagem' });
+    assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 900));
+    assert.equal(t1.kind, 'listagem');
+    assert.deepEqual([t1.cards.count, t1.cards.links, t1.cards.how], [3, 3, 'automatico'], JSON.stringify(t1.cards));
+    assert.equal(t1.cards.path, '//div[contains(@class,"oferta-box")]');
+    assert.deepEqual(t1.list.map((x) => [x.codigo, x.link, x.administradora, x.segmento, x.credito, x.entrada]), [
+      ['1001', `${S}/cota/1001`, 'PORTO', 'imovel', 147000, 45000],
+      ['1002', `${S}/cota/1002`, 'EMBRACON', 'veiculo', 40000, 12000],
+      ['1003', `${S}/cota/1003`, 'ITAÚ', 'imovel', 300000, 90000],
+    ], JSON.stringify(t1.list));
+    // Parcela composta: 3 x 2.897,00 + 76 x 2.059,30 → média ponderada 2.091,11 em 76 meses (o maior prazo)
+    assert.deepEqual([t1.list[0].prazo, t1.list[0].parcela, t1.list[1].prazo, t1.list[1].parcela], [76, 2091.11, 60, 750]);
+    assert.equal(t1.sample[0].raw.parcelas, '3 x R$ 2.897,00 + 76 x R$ 2.059,30');
+    assert.ok(t1.notes.some((n) => /Cards achados sozinhos: 3/.test(n)), t1.notes.join(' | '));
+    assert.equal(t1.effective.item_path, t1.cards.path);
+    // Sem abrir a página dos cards: o teste avisa o que falta (grupo e cota)
+    assert.equal(t1.card_pages.off, true);
+    assert.ok(t1.card_pages.missing.includes('Grupo'), JSON.stringify(t1.card_pages));
+    assert.equal(detailHits(), 0);
+
+    // XPath informado como dica: um card só, um ponto dentro de cada card ou o bloco que reúne os cards
+    const t2 = await testar({ ...base, page_kind: 'listagem', item_path: '//*[@id="oferta-1002"]' });
+    assert.deepEqual([t2.items_found, t2.cards.how], [3, 'ajustado'], JSON.stringify(t2.notes));
+    assert.ok(t2.notes.some((n) => /um card só/.test(n)), t2.notes.join(' | '));
+    const t3 = await testar({ ...base, page_kind: 'listagem', item_path: '//p[@class="cred"]' });
+    assert.deepEqual([t3.items_found, t3.list[2].entrada], [3, 90000]);
+    assert.ok(t3.notes.some((n) => /ponto dentro de cada card/.test(n)));
+    const t4 = await testar({ ...base, page_kind: 'listagem', item_path: '//div[@class="lista"]' });
+    assert.deepEqual([t4.items_found, t4.cards.path], [3, t1.cards.path]);
+
+    // Página de cada card (no teste, até 3): completa grupo, cota e saldo
+    const t5 = await testar({ ...base, page_kind: 'listagem', card_open: true });
+    assert.deepEqual(t5.card_pages.opened.map((x) => [x.url, x.got.Grupo, x.got.Cota]), [[`${S}/cota/1001`, '3001', '101'], [`${S}/cota/1002`, '3002', '102'], [`${S}/cota/1003`, '3003', '103']], JSON.stringify(t5.card_pages));
+    assert.equal(detailHits(), 3);
+
+    // URL base: a URL padrão com o número da página no fim; o endereço de uma página (…?page=87) vira a base
+    const src = await newSrc({ ...base, page_kind: 'listagem', card_open: true, nav_mode: 'endereco', nav_url: `${S}/vitrine-a?page=87` });
+    assert.equal(src.status, 200, JSON.stringify(src.data));
+    const row = () => call('gestor', 'GET', '/api/contempladas/parceiros').then((r) => r.data.partners.find((x) => x.id === p.data.id).sources.find((x) => x.id === src.data.id));
+    const saved = await row();
+    assert.deepEqual([saved.page_kind, saved.card_open, saved.nav_mode, saved.nav_url, saved.max_pages, saved.item_path], ['listagem', true, 'endereco', `${S}/vitrine-a?page=`, 10, '']);
+    const ov = (await call('gestor', 'GET', '/api/contempladas/parceiros')).data;
+    assert.ok(ov.nav_modes.endereco && ov.page_kinds.listagem);
+    // No HTML anexado: mostra as páginas que vai ler
+    const tn = await testar({ source_id: src.data.id, html: site.page(`<div class="lista">${site.A.slice(0, 3).map(site.cardA).join('')}</div>`) });
+    assert.deepEqual([tn.origin, tn.items_found, tn.nav.mode], ['html', 3, 'endereco']);
+    assert.deepEqual([tn.nav.address.first, tn.nav.address.second, tn.nav.address.last], [`${S}/vitrine-a?page=1`, `${S}/vitrine-a?page=2`, `${S}/vitrine-a?page=10`]);
+    assert.equal(tn.nav.next.url, `${S}/vitrine-a?page=2`);
+    assert.equal(tn.card_pages.offline, true);
+
+    // Coleta: página 1, 2 e a 3 vazia (fim); abre a página de cada card uma vez
+    const before = (await call('c1', 'GET', '/api/contempladas/destaques?comissao=0')).data;
+    const hits0 = detailHits();
+    let run = await runOf(src.data.id);
+    assert.deepEqual([run.status, run.pages, run.found, run.inserted], ['ok', 3, 5, 5], run.log.join('\n'));
+    assert.ok(site.st.hits.includes('GET /vitrine-a?page=2') && site.st.hits.includes('GET /vitrine-a?page=3'));
+    assert.ok(!site.st.hits.includes('GET /vitrine-a?page=4'), 'para na página vazia');
+    assert.equal(detailHits() - hits0, 5, run.log.join('\n'));
+    assert.ok(run.log.some((l) => /listagem: 3 card\(s\) · 3 com link/.test(l)), run.log.join('\n'));
+    assert.ok(run.log.some((l) => /páginas dos cards: 3 aberta/.test(l)), run.log.join('\n'));
+    const letters = (await call('c1', 'GET', `/api/contempladas?parceiro=${p.data.id}&limit=200`)).data.rows;
+    assert.equal(letters.length, 5);
+    const l1 = letters.find((l) => l.credit === 147000);
+    assert.deepEqual([l1.term, l1.installment, l1.group_code, l1.quota, l1.source_url, l1.segment], [76, 2091.11, '3001', '101', `${S}/cota/1001`, 'imovel']);
+    // Detalhe da carta: a composição das parcelas como estava no site
+    const d1 = (await call('c1', 'GET', `/api/contempladas/${l1.id}`)).data;
+    assert.deepEqual(d1.composition, { text: '3 x R$ 2.897,00 + 76 x R$ 2.059,30', parts: [{ n: 3, value: 2897 }, { n: 76, value: 2059.3 }], installment: 2091.11, term: 76, count: 79 });
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${letters.find((l) => l.credit === 300000).id}`)).data.composition, null);
+    // Crédito disponível por segmento (soma do crédito das cartas contadas)
+    const after = (await call('c1', 'GET', '/api/contempladas/destaques?comissao=0')).data;
+    assert.equal(after.imovel.total - before.imovel.total, 3);
+    assert.equal(Math.round(after.imovel.credit - before.imovel.credit), 657000);
+    assert.equal(Math.round(after.veiculo.credit - before.veiculo.credit), 95000);
+
+    // Segunda coleta: os cards iguais na lista não abrem a página de novo
+    const hits1 = detailHits();
+    run = await runOf(src.data.id);
+    assert.deepEqual([run.status, run.found, run.inserted, run.updated], ['ok', 5, 0, 0], run.log.join('\n'));
+    assert.equal(detailHits(), hits1, 'reaproveita o que já leu da página de cada card');
+    assert.ok(run.log.some((l) => /já conhecida/.test(l)), run.log.join('\n'));
+
+    // Tempo acabando no meio das páginas dos cards (limite da função na Vercel): a fila guarda a página lida e o card
+    // onde parou, e a execução seguinte continua dali sem ler a lista de novo
+    const slowSrc = await newSrc({ ...base, name: 'Vitrine A (lenta)', page_kind: 'listagem', card_open: true, nav_mode: 'endereco', nav_url: `${S}/vitrine-a?page=`, max_pages: 5 });
+    assert.equal(slowSrc.status, 200, JSON.stringify(slowSrc.data));
+    const gestor = appDb.prepare('SELECT * FROM users WHERE email = ?').get('gestor@t.com');
+    site.st.slow = 1200;
+    const pages0 = site.st.hits.filter((h) => h.startsWith('GET /vitrine-a')).length;
+    const hits2 = detailHits();
+    const w1 = await coll.collectNow(appDb, gestor, { sourceId: slowSrc.data.id, budgetMs: 9000 });
+    assert.deepEqual([w1.done, w1.queue.current.page, detailHits() - hits2], [false, 1, 1], JSON.stringify(w1));
+    site.st.slow = 0;
+    const w2 = await coll.continueNow(appDb, gestor, { budgetMs: 30000 });
+    assert.equal(w2.done, true, JSON.stringify(w2));
+    assert.equal(detailHits() - hits2, 5, 'cada card aberto uma vez só');
+    assert.equal(site.st.hits.filter((h) => h.startsWith('GET /vitrine-a')).length - pages0, 3, 'a página 1 não é lida de novo');
+    run = (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${slowSrc.data.id}`)).data.runs[0];
+    assert.deepEqual([run.status, run.pages, run.found, run.inserted], ['ok', 3, 5, 5], run.log.join('\n'));
+    const slowRows = appDb.prepare('SELECT group_code, quota FROM cont_letters WHERE source_id = ? ORDER BY credit').all(slowSrc.data.id);
+    assert.deepEqual(slowRows.map((l) => [l.group_code, l.quota]), [['3002', '102'], ['3004', '104'], ['3001', '101'], ['3005', '105'], ['3003', '103']]);
+
+    // Vitrine sem links: código "#EMB-0001", parcelas juntas, administradora pelo logo e cota em negociação (reservada)
+    const vb = { name: 'Vitrine B', url: `${S}/vitrine-b`, segment: 'imovel', page_kind: 'listagem' };
+    const tb = await testar({ ...vb, html: site.page(`<div class="grade">${site.B.map(site.cardB).join('')}</div>`) });
+    assert.deepEqual([tb.items_found, tb.cards.links, tb.rejected], [3, 0, 0], JSON.stringify(tb).slice(0, 600));
+    assert.deepEqual(tb.list.map((x) => [x.codigo, x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [
+      ['EMB-0001', 'Embracon', 400000, 150000, 120, 3100], ['MAG-0002', 'Magalu', 250000, 90000, 180, 1400], ['POR-0003', 'Porto', 320000, 110000, 150, 2050],
+    ]);
+    assert.deepEqual(tb.sample.map((x) => x.letter.page_status), [null, 'reservada', null]);
+    const sb = await newSrc(vb);
+    assert.equal(sb.status, 200, JSON.stringify(sb.data));
+    run = await runOf(sb.data.id);
+    assert.deepEqual([run.status, run.found, run.inserted], ['ok', 3, 3], run.log.join('\n'));
+    const lb = (await call('c1', 'GET', `/api/contempladas?parceiro=${p.data.id}&status=reservada`)).data.rows;
+    assert.deepEqual(lb.map((l) => [l.credit, l.status]), [[250000, 'reservada']]);
+
+    // Listagem numa página de tabela: os nomes dos campos vêm do cabeçalho das colunas
+    const tab = '<table id="t"><thead><tr><th>Administradora</th><th>Crédito</th><th>Entrada</th><th>Prazo</th><th>Parcela</th></tr></thead><tbody>'
+      + [['Itaú', '180.000,00', '50.000,00', 140, '1.200,00'], ['Caixa', '220.000,00', '61.000,00', 150, '1.390,00']].map((r) => `<tr><td>${r[0]}</td><td>R$ ${r[1]}</td><td>R$ ${r[2]}</td><td>${r[3]}</td><td>R$ ${r[4]}</td></tr>`).join('') + '</tbody></table>';
+    const tt = await testar({ ...vb, name: 'Tabela', html: site.page(tab) });
+    assert.deepEqual(tt.list.map((x) => [x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [['Itaú', 180000, 50000, 140, 1200], ['Caixa', 220000, 61000, 150, 1390]], JSON.stringify(tt).slice(0, 600));
+
+    // Leitor sem acesso de gestão não testa nem cadastra
+    assert.equal((await call('c1', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, ...vb })).status, 403);
+  } finally {
+    site.close();
+  }
+});

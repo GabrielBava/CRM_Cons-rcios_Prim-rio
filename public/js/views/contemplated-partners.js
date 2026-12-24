@@ -139,7 +139,7 @@ export async function show(view, { cfg }) {
     const st = RUN_STATUS[s.last_status];
     return html`<tr class="${s.active ? '' : 'off'}">
       <td data-label="Configuração"><strong>${s.name}</strong>${s.active ? '' : html` <span class="badge muted">inativa</span>`}<small class="ct-sub">${s.segment ? cfg.segments[s.segment] : 'segmento lido do site'} · ${s.mode === 'json' ? 'API JSON' : 'página (XPath)'}${s.method === 'POST' ? ' · POST' : ''}</small></td>
-      <td data-label="Endereço" class="ct-url"><a href="${s.url.replace(/\{(page|pagina)\}/g, String(s.page_start ?? 1))}" target="_blank" rel="noopener noreferrer">${s.url}</a><small class="ct-sub">${NAV_SHORT[s.nav_mode] || 'sem ação'}${s.nav_mode !== 'nenhuma' || s.max_pages > 1 || /\{(page|pagina)\}/.test(s.url) || s.page_param ? ` · até ${s.max_pages} página(s)` : ''} · ${Object.keys(s.fields || {}).length} campo(s)${s.html ? html` · <span class="badge">HTML anexado</span>` : ''}</small></td>
+      <td data-label="Endereço" class="ct-url"><a href="${s.url.replace(/\{(page|pagina)\}/g, String(s.page_start ?? 1))}" target="_blank" rel="noopener noreferrer">${s.url}</a><small class="ct-sub">${s.page_kind === 'listagem' && s.mode !== 'json' ? `listagem (cards)${s.card_open ? ' + página de cada card' : ''} · ` : ''}${NAV_SHORT[s.nav_mode] || 'sem ação'}${s.nav_mode !== 'nenhuma' || s.max_pages > 1 || /\{(page|pagina)\}/.test(s.url) || s.page_param ? ` · até ${s.max_pages} página(s)` : ''} · ${s.page_kind === 'listagem' && s.mode !== 'json' && !Object.keys(s.fields || {}).length ? 'campos pelos nomes' : `${Object.keys(s.fields || {}).length} campo(s)`}${s.html ? html` · <span class="badge">HTML anexado</span>` : ''}</small></td>
       <td data-label="Última coleta">${s.last_run_at ? html`${st ? badge(st[0], st[1]) : s.last_status} <small class="ct-sub">${fmtDateTime(s.last_run_at)} · ${s.last_count ?? 0} carta(s)</small>${s.last_error ? html`<small class="ct-sub danger-text">${s.last_error}</small>` : ''}` : html`<span class="muted small">nunca coletada</span>`}</td>
       <td data-label="Cartas" class="num">${s.letters}${s.stale ? html`<small class="ct-sub warn-text">${s.stale} desatualizada(s)</small>` : ''}</td>
       <td data-label="" class="ct-acts"><button type="button" class="btn small" data-test-src="${s.id}">Testar</button><button type="button" class="btn small" data-collect-src="${s.id}" ${s.active ? '' : 'disabled'}>Coletar</button><button type="button" class="btn small ghost" data-edit-src="${s.id}">Editar</button><button type="button" class="btn small ghost" data-del-src="${s.id}" aria-label="Remover ${s.name}">${icon('lixeira', 14)}</button></td>
@@ -406,8 +406,25 @@ const NAV = {
   rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais").' },
   proxima: { icon: 'avancar', title: 'Clique no botão de próxima página (XPath)', desc: 'Informe o XPath do botão "Próxima". O coletor segue o botão página a página até ele sumir ou ficar desativado.' },
   carregar_mais: { icon: 'adicionar', title: 'Clique no botão de carregar mais (XPath)', desc: 'Informe o XPath do botão "Carregar mais". O coletor busca as cotas que o botão traz, sem contar de novo as que já leu.' },
+  endereco: { icon: 'link', title: 'Trocar a página no endereço (URL base)', desc: 'O site troca só o número da página no fim do endereço (…/cartas?page=2). Informe a URL padrão: o coletor lê a página 1, 2, 3… até o máximo de páginas.' },
 };
-const NAV_SHORT = { nenhuma: 'sem ação', rolar: 'rolar para baixo', proxima: 'botão de próxima página', carregar_mais: 'botão de carregar mais' };
+const NAV_SHORT = { nenhuma: 'sem ação', rolar: 'rolar para baixo', proxima: 'botão de próxima página', carregar_mais: 'botão de carregar mais', endereco: 'URL base + número da página' };
+const KINDS = {
+  tabela: { icon: 'lista', title: 'Tabela', desc: 'Cada carta é uma linha da tabela (colunas Crédito, Entrada, Prazo…). Informe o XPath da linha e o de cada campo.' },
+  listagem: { icon: 'kanban', title: 'Listagem (cards / blocos)', desc: 'Cada carta é um bloco. O CRM acha os cards sozinho, pega o link de cada um e reconhece os campos pelos nomes escritos no card ("Crédito", "Entrada", "Parcelas"…).' },
+};
+const ITEM_LABEL = {
+  tabela: 'Cada carta (XPath da linha da tabela, do card ou caminho da lista no JSON)',
+  listagem: 'XPath de um card (opcional: sem ele, o CRM acha os cards sozinho)',
+};
+/** URL padrão a partir de um endereço com o número da página no fim (…?page=87 → …?page=; …/pagina/3 → …/pagina/). */
+const addressBase = (u) => {
+  const t = String(u || '').trim();
+  if (/\{(page|pagina)\}/.test(t)) return t;
+  const m = /^(.*?(?:[?&][^=&#]*=|\/(?:pagina|page|pag|pg|p)\/))\d{1,4}$/i.exec(t);
+  return m ? m[1] : t;
+};
+const addressUrl = (base, n) => (/\{(page|pagina)\}/.test(base) ? base.replace(/\{(page|pagina)\}/g, String(n)) : `${base}${n}`);
 const HTML_MAX = 3e6;
 const kbText = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
@@ -451,7 +468,7 @@ function readSource(form, fields) {
   return {
     name: d.name, segment: d.segment || null, mode: d.mode, method: d.method, url: d.url, body: d.body, headers: d.headers, page_param: d.page_param,
     page_start: d.page_start, max_pages: d.max_pages, item_path: d.item_path, active: !!d.active, fields: JSON.stringify(out),
-    nav_mode: d.nav_mode || 'nenhuma', nav_xpath: d.nav_xpath || '',
+    nav_mode: d.nav_mode || 'nenhuma', nav_xpath: d.nav_xpath || '', nav_url: d.nav_url || '', page_kind: d.page_kind || 'tabela', card_open: !!d.card_open,
   };
 }
 
@@ -475,6 +492,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
   const segs = Object.entries(cfg.segments).map(([value, label]) => ({ value, label }));
   const f = s?.fields || {};
   const nav = s?.nav_mode || 'nenhuma';
+  const kind = s?.page_kind || 'tabela';
   let current = partner;
   // HTML da página: o anexado agora (ainda não salvo), o salvo na configuração ou a remoção pedida
   const h = { pending: null, saved: s?.html || null, remove: false };
@@ -525,11 +543,19 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         </details>
       </fieldset>
       <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">4</span> Onde estão as cartas</legend>
-        ${field({ name: 'item_path', label: 'Cada carta (XPath da linha da tabela, do card ou caminho da lista no JSON)', value: s?.item_path, full: true, placeholder: '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas' })}
+        <div data-kind-box>
+          <p class="small ct-kind-title"><strong>Tipo da página</strong> <small class="muted">como as cartas aparecem no site</small></p>
+          <div class="ct-nav-modes ct-kind-modes" role="radiogroup" aria-label="Tipo da página">
+            ${Object.entries(KINDS).map(([v, t]) => html`<label class="ct-nav-opt ct-kind-opt"><input type="radio" name="page_kind" value="${v}" ${v === kind ? 'checked' : ''}><span class="ct-nav-ico" aria-hidden="true">${icon(t.icon, 16)}</span><span><strong>${t.title}</strong><small>${t.desc}</small></span></label>`)}
+          </div>
+        </div>
+        <div data-item-field>${field({ name: 'item_path', label: ITEM_LABEL[kind], value: s?.item_path, full: true, placeholder: '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas' })}</div>
+        <div class="ct-card-open" data-card-open>${field({ name: 'card_open', label: 'Abrir a página de cada card para completar o que faltar (grupo, cota, prazo…)', type: 'checkbox', value: !!s?.card_open, help: 'O coletor abre o link de cada card, com pausa entre as páginas, e completa só os campos vazios. Card já aberto e igual na lista não é aberto de novo. Até 150 páginas de card por coleta.' })}</div>
         <p class="small muted" data-fhelp>${FIELD_HELP[s?.mode || 'html']}</p>
+        <p class="small ct-kind-note" data-kind-note>Na listagem, os campos abaixo são opcionais: preencha só o que o CRM não reconhecer no card (o que você preencher vale por cima do reconhecido).</p>
         <div class="table-wrap"><table class="compact ct-fields">
           <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Expressão (opcional)</th><th>Valor fixo</th></tr></thead>
-          <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req">*</span>` : ''}</td>
+          <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req" data-req>*</span>` : ''}</td>
             <td><input name="f_${k}_path" value="${f[k]?.path || ''}" aria-label="Caminho de ${label}"></td>
             <td><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
             <td><input name="f_${k}_value" value="${f[k]?.value || ''}" aria-label="Valor fixo de ${label}"></td></tr>`)}</tbody></table></div>
@@ -540,14 +566,16 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         </div>
         <div class="grid three">
           <div class="ct-cell ct-span2" data-nav-xpath>${field({ name: 'nav_xpath', label: 'XPath do botão', value: s?.nav_xpath, placeholder: '//a[contains(@class,"next")]  ou  //button[contains(.,"Carregar mais")]', help: 'No navegador: botão direito no botão › Inspecionar › no código, botão direito › Copiar › Copiar XPath.' })}</div>
-          ${field({ name: 'max_pages', label: 'Máximo de páginas (ou cliques/rolagens)', type: 'number', value: s?.max_pages ?? 1, min: 1, max: 100, help: 'Até 100. A coleta para antes se a página vier vazia, só com cotas já lidas ou se o botão sumir.' })}
+          <div class="ct-cell ct-span2" data-nav-url>${field({ name: 'nav_url', label: 'URL padrão das páginas', type: 'url', value: s?.nav_url, placeholder: 'https://www.parceiro.com.br/cartas?page=', help: 'O endereço sem o número da página: o número entra no fim (…?page=1, …?page=2…). Pode colar o endereço de uma página (…?page=87) que o número sai sozinho. Se o número fica no meio do endereço, use {pagina} no lugar dele.' })}</div>
+          ${field({ name: 'max_pages', label: 'Máximo de páginas (ou cliques/rolagens)', type: 'number', value: s?.max_pages ?? 1, min: 1, max: 100, help: 'Até 100 (o limite de varredura). A coleta para antes se a página vier vazia, só com cotas já lidas ou se o botão sumir.' })}
+          ${field({ name: 'page_start', label: 'Primeira página', type: 'number', value: s?.page_start ?? 1, min: 0, help: 'Número da primeira página (normalmente 1). Vale na URL base e na numeração no endereço.' })}
         </div>
-        <details class="ct-adv" ${s?.page_param || /\{(page|pagina)\}/.test(s?.url || '') ? 'open' : ''}><summary>Numeração no endereço (opcional)</summary>
+        <p class="small ct-nav-preview" data-nav-preview hidden></p>
+        <details class="ct-adv" data-numbering ${s?.page_param || /\{(page|pagina)\}/.test(s?.url || '') ? 'open' : ''}><summary>Numeração no endereço (opcional)</summary>
           <div class="grid three">
             ${field({ name: 'page_param', label: 'Parâmetro da página', value: s?.page_param, placeholder: 'ex.: page (ou {pagina} no endereço)' })}
-            ${field({ name: 'page_start', label: 'Primeira página', type: 'number', value: s?.page_start ?? 1, min: 0 })}
           </div>
-          <p class="small muted">Com {pagina} no endereço (ex.: …/cotas?pagina={pagina}) ou o parâmetro, o coletor passa as páginas pelo número. Vale em "Sem nenhuma ação" e em "Rolar para baixo"; nos botões, ele segue o botão.</p>
+          <p class="small muted">Com {pagina} no endereço (ex.: …/cotas?pagina={pagina}) ou o parâmetro, o coletor passa as páginas pelo número. Vale em "Sem nenhuma ação" e em "Rolar para baixo"; nos botões, ele segue o botão. Para o site que só troca o número no fim do endereço, prefira "Trocar a página no endereço".</p>
         </details>
       </fieldset>
     </div>
@@ -558,15 +586,43 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
     </div>
     <div data-test-res></div>`,
     onMount(form) {
+      const preview = () => {
+        const v = formData(form).nav_mode || 'nenhuma';
+        const box = $('[data-nav-preview]', form);
+        const base = addressBase(form.nav_url.value);
+        box.hidden = v !== 'endereco' || !base;
+        if (box.hidden) return;
+        const first = Math.max(0, Number(form.page_start.value) || 0);
+        const n = Math.max(1, Math.min(100, Number(form.max_pages.value) || 1));
+        render(box, html`Páginas lidas: <span class="ct-url-text">${addressUrl(base, first)}</span>${n > 1 ? html`, <span class="ct-url-text">${addressUrl(base, first + 1)}</span>${n > 2 ? ' … ' : ', '}até <span class="ct-url-text">${addressUrl(base, first + n - 1)}</span> (${n} páginas)` : ''}. A coleta para antes na página vazia ou só com cartas já lidas.`);
+      };
       const syncNav = () => {
         const v = formData(form).nav_mode || 'nenhuma';
         $('[data-nav-xpath]', form).hidden = !(v === 'proxima' || v === 'carregar_mais');
-        $$('.ct-nav-opt', form).forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+        $('[data-nav-url]', form).hidden = v !== 'endereco';
+        $('[data-numbering]', form).hidden = v === 'endereco' || v === 'proxima' || v === 'carregar_mais';
+        $$('[name="nav_mode"]', form).forEach((i) => i.closest('.ct-nav-opt').classList.toggle('on', i.checked));
+        preview();
+      };
+      const syncKind = () => {
+        const json = form.mode.value === 'json';
+        const k = json ? 'tabela' : formData(form).page_kind || 'tabela';
+        $('[data-kind-box]', form).hidden = json;
+        $('[data-card-open]', form).hidden = k !== 'listagem';
+        $('[data-kind-note]', form).hidden = k !== 'listagem';
+        $$('[data-req]', form).forEach((x) => {
+          x.hidden = k === 'listagem';
+        });
+        const lab = $('[data-item-field] label', form);
+        if (lab) lab.textContent = json ? ITEM_LABEL.tabela : ITEM_LABEL[k];
+        form.item_path.placeholder = k === 'listagem' ? '//div[contains(@class,"card")]  (opcional)' : '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas';
+        $$('[name="page_kind"]', form).forEach((i) => i.closest('.ct-nav-opt').classList.toggle('on', i.checked));
       };
       const syncMode = () => {
         $('[data-fhelp]', form).textContent = FIELD_HELP[form.mode.value];
         $('[data-html-step]', form).hidden = form.mode.value === 'json';
         $('[data-test-html]', form).hidden = form.mode.value === 'json';
+        syncKind();
       };
       const drawHtml = () => {
         const box = $('[data-html-chip]', form);
@@ -587,9 +643,23 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
       };
       form.mode.addEventListener('change', syncMode);
       on(form, 'change', '[name="nav_mode"]', () => {
-        syncNav();
+        const v = formData(form).nav_mode || 'nenhuma';
+        // URL base: começa pelo endereço da tela das cotas quando ele já termina com o número da página (…?page=1)
+        if (v === 'endereco' && !form.nav_url.value.trim()) {
+          const b = addressBase(form.url.value);
+          if (b && b !== form.url.value.trim()) form.nav_url.value = b;
+        }
         // Ao ligar a navegação com o máximo em 1, sugere 10 páginas (com 1, a coleta não sairia da primeira)
-        if ((formData(form).nav_mode || 'nenhuma') !== 'nenhuma' && Number(form.max_pages.value) <= 1) form.max_pages.value = 10;
+        if (v !== 'nenhuma' && Number(form.max_pages.value) <= 1) form.max_pages.value = 10;
+        syncNav();
+      });
+      on(form, 'change', '[name="page_kind"]', syncKind);
+      on(form, 'input', '[name="nav_url"], [name="page_start"], [name="max_pages"]', preview);
+      on(form, 'change', '[name="nav_url"]', () => {
+        // Endereço de uma página (…?page=87): fica só a URL padrão
+        const b = addressBase(form.nav_url.value);
+        if (b !== form.nav_url.value.trim()) form.nav_url.value = b;
+        preview();
       });
       on(form, 'change', '[data-html-file]', async (e, input) => {
         const file = input.files[0];
@@ -676,6 +746,13 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         const eff = last?.effective;
         if (!eff) return;
         form.item_path.value = eff.item_path || form.item_path.value;
+        if (last.kind === 'listagem') {
+          const k = $('[name="page_kind"][value="listagem"]', form);
+          if (k && !k.checked) {
+            k.checked = true;
+            syncKind();
+          }
+        }
         for (const [k, v] of Object.entries(eff.fields || {})) {
           const input = form.elements[`f_${k}_path`];
           if (input && v.path) input.value = v.path;
@@ -702,10 +779,27 @@ const fmtCell = (v, money) => (v == null || v === '' ? '—' : money && typeof v
 /** Navegação no teste: as páginas seguidas (no site) ou o pedido seguinte (no HTML anexado) e o motivo de parar. */
 function navSummary(n) {
   if (!n) return '';
-  return html`<div class="ct-nav-test"><p class="small"><strong>Navegação:</strong> ${n.label}${n.numbering ? ' · numeração no endereço' : ''} · até ${n.limit} página(s)</p>
+  return html`<div class="ct-nav-test"><p class="small"><strong>Navegação:</strong> ${n.label}${n.numbering && !n.address ? ' · numeração no endereço' : ''} · até ${n.limit} página(s)</p>
+    ${n.address ? html`<p class="small">Páginas: <span class="ct-url-text">${n.address.first}</span>${n.address.pages > 1 ? html`, <span class="ct-url-text">${n.address.second}</span>${n.address.pages > 2 ? ' … ' : ', '}até <span class="ct-url-text">${n.address.last}</span>` : ''}</p>` : ''}
     ${n.pages?.length > 1 ? html`<ol class="small ct-nav-pages">${n.pages.map((p) => html`<li>Página ${p.n}: ${p.items} carta(s)${p.n > 1 ? `, ${p.fresh} nova(s)` : ''}${p.how ? html` <small class="muted">· ${p.how}${p.method === 'POST' ? ' (POST)' : ''}</small>` : ''}</li>`)}</ol>` : ''}
     ${n.next ? html`<p class="small">Próximo pedido: <code>${n.next.method}</code> <span class="ct-url-text">${n.next.url}</span>${n.next.fields ? ` (${n.next.fields} campo(s) do formulário)` : ''} <small class="muted">· ${n.next.how}</small></p><p class="small muted">No HTML anexado o coletor não acessa o site; use "Testar no site" para seguir as páginas.</p>` : ''}
     ${n.end ? html`<p class="small muted">Fim: ${n.end}</p>` : ''}</div>`;
+}
+
+const HOW_CARDS = { automatico: 'achado sozinho', ajustado: 'ajustado a partir do XPath informado', informado: 'o XPath informado', anterior: 'o da primeira página' };
+
+/** Listagem: o apanhado geral (cards, links, caminho dos cards e campos reconhecidos) e as páginas dos cards. */
+function cardsOverview(r, label) {
+  const c = r.cards;
+  const cp = r.card_pages;
+  return html`<div class="ct-cards-sum">
+    <p class="small"><strong>${icon('kanban', 14)} Apanhado geral da listagem:</strong> ${c.count} card(s) · ${c.links} com link para a página da carta</p>
+    ${c.path ? html`<p class="small">Caminho dos cards (${HOW_CARDS[c.how] || c.how}): <code>${c.path}</code></p>` : ''}
+    ${c.count ? html`<p class="small">Campos reconhecidos: ${Object.entries(c.fields || {}).filter(([k]) => k !== 'link').map(([k, n], i) => html`${i ? ' · ' : ''}${label(k)} <small class="muted">${n}/${c.count}</small>`)}</p>` : ''}
+    ${cp?.off ? html`<p class="small muted">${cp.count} card(s) com link e sem algum campo (${cp.missing.join(', ')}). Marque "Abrir a página de cada card" para o coletor completar.</p>` : ''}
+    ${cp?.offline ? html`<p class="small muted">Na coleta, o coletor abre a página de ${cp.count} card(s) para completar: ${cp.missing.join(', ')}. No HTML anexado ele não acessa o site; use "Testar no site" para ver.</p>` : ''}
+    ${cp?.opened?.length ? html`<p class="small"><strong>Páginas dos cards</strong> <small class="muted">(as ${cp.opened.length} primeiras de ${cp.count})</small></p><ul class="small ct-card-pages">${cp.opened.map((x) => html`<li><a href="${x.url}" target="_blank" rel="noopener noreferrer" class="ct-url-text">${x.url}</a> · ${x.error ? html`<span class="danger-text">${x.error}</span>` : Object.keys(x.got || {}).length ? html`completou ${Object.entries(x.got).map(([k, v]) => `${k}: ${v}`).join(' · ')}` : html`<span class="muted">nada a completar (faltava ${x.missing.join(', ')})</span>`}</li>`)}</ul>` : ''}
+  </div>`;
 }
 
 /**
@@ -720,11 +814,12 @@ function testResult(r, F, { apply = false } = {}) {
     ${r.error ? html`<div class="alert ${r.ok ? 'warn' : 'danger'} small">${r.error}</div>` : ''}
     ${r.hint ? html`<div class="alert warn small">${r.hint}</div>` : ''}
     ${fromHtml ? '' : html`<p class="small muted">Página testada: ${r.url || '—'}</p>`}
+    ${r.cards ? cardsOverview(r, label) : ''}
     ${r.notes?.length ? html`<div class="ct-notes"><p class="small"><strong>Ajustes automáticos dos caminhos</strong></p><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul>
       ${apply && r.effective ? html`<div class="ct-sum-actions"><button type="button" class="btn small primary" data-use-paths>${icon('confirmar', 13)} Usar estes caminhos</button><small class="muted">Troca os caminhos do formulário pelos ajustados (a coleta já usa os ajustes mesmo sem trocar).</small></div>` : ''}</div>` : ''}
     ${r.list?.length ? html`<details class="ct-all" open><summary>Todas as cartas lidas (${r.items_found}${r.items_found > r.list.length ? `, mostrando ${r.list.length}` : ''})</summary>
-      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
-        ${r.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td>${i + 1}</td><td>${fmtCell(x.administradora)}</td><td>${fmtCell(x.segmento)}</td><td class="num">${fmtCell(x.credito, true)}</td><td class="num">${fmtCell(x.entrada, true)}</td><td class="num">${fmtCell(x.prazo)}</td><td class="num">${fmtCell(x.parcela, true)}</td><td>${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
+      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th>${r.cards ? html`<th>Card</th>` : ''}<th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
+        ${r.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td data-label="">${i + 1}</td>${r.cards ? html`<td class="ct-card-cell" data-label="Card">${x.codigo ? html`<span>${x.codigo}</span>` : ''}${x.link ? html`<a href="${x.link}" target="_blank" rel="noopener noreferrer" title="${x.link}">Abrir ${icon('externo', 11)}</a>` : html`<small class="muted">sem link</small>`}</td>` : ''}<td data-label="Administradora">${fmtCell(x.administradora)}</td><td data-label="Segmento">${fmtCell(x.segmento)}</td><td class="num" data-label="Crédito">${fmtCell(x.credito, true)}</td><td class="num" data-label="Entrada">${fmtCell(x.entrada, true)}</td><td class="num" data-label="Prazo">${fmtCell(x.prazo)}</td><td class="num" data-label="Parcela">${fmtCell(x.parcela, true)}</td><td data-label="">${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
       </tbody></table></div></details>` : ''}
     ${navSummary(r.nav)}
     ${r.sample?.length ? html`<details><summary>As ${r.sample.length} primeiras em detalhe (lido e normalizado)</summary><div class="table-wrap"><table class="compact ct-test-table"><thead><tr><th>#</th><th>Lido da página</th><th>Normalizado</th><th>Confiança</th></tr></thead><tbody>

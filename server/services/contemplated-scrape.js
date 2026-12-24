@@ -9,9 +9,11 @@
  *   · o campo com caminho a partir da página ("//td[2]" ou o XPath completo copiado) passa a ser lido dentro de cada carta;
  *   · o campo fora das cartas (ex.: o título da página com a administradora) vale para todas as cartas da página.
  * - HTML anexado à configuração (limpo de scripts e estilos), para testar e ajustar os caminhos sem depender do site.
- * - Navegação da listagem: sem nenhuma ação, rolar para baixo, botão de próxima página e botão de carregar mais. Como o
- *   coletor roda no servidor, o "clique" e a "rolagem" seguem o que o botão (ou a página) aponta: o link, o endereço nos
- *   atributos data-*, o envio do formulário (inclusive o __doPostBack das páginas ASP.NET) ou o rel="next".
+ * - Navegação da listagem: sem nenhuma ação, rolar para baixo, botão de próxima página, botão de carregar mais e troca
+ *   da página no endereço (URL base + número da página). Como o coletor roda no servidor, o "clique" e a "rolagem"
+ *   seguem o que o botão (ou a página) aponta: o link, o endereço nos atributos data-*, o envio do formulário (inclusive
+ *   o __doPostBack das páginas ASP.NET) ou o rel="next".
+ * - Listagem de cards (blocos): ver contemplated-cards.js.
  */
 const hx = require('./htmlxpath');
 
@@ -20,6 +22,7 @@ const NAV_MODES = {
   rolar: 'Rolar para baixo',
   proxima: 'Clique no botão de próxima página (XPath)',
   carregar_mais: 'Clique no botão de carregar mais (XPath)',
+  endereco: 'Trocar a página no endereço (URL base)',
 };
 const HTML_MAX = 3e6;
 
@@ -280,7 +283,18 @@ function resolvePage(doc, itemPath, fields, labels = {}) {
   }
 
   // Campos: o caminho de cada um lido dentro da carta
-  const plan = { item_path: item, fields: {} };
+  const plan = { item_path: item, fields: planFields(doc, nodes, orig, fields, labels, changed, notes) };
+  const adjusted = changed || Object.values(plan.fields).some((f) => f.how === 'dentro' || f.how === 'ajustado');
+  return { nodes, plan, notes, adjusted };
+}
+
+/**
+ * Como ler cada campo dentro das cartas (nodes). orig: as cartas que o caminho informado achava (base dos caminhos
+ * relativos); changed: as cartas mudaram em relação ao caminho informado (os caminhos relativos são conferidos).
+ */
+function planFields(doc, nodes, orig, fields, labels = {}, changed = false, notes = []) {
+  const label = (k) => labels[k] || k;
+  const plan = { fields: {} };
   for (const [k, f] of Object.entries(fields)) {
     if (!f || !f.path) continue;
     const p = String(f.path).trim();
@@ -333,8 +347,7 @@ function resolvePage(doc, itemPath, fields, labels = {}) {
     }
     plan.fields[k] = { path: p, how: abs ? 'dentro' : 'rel' };
   }
-  const adjusted = changed || Object.values(plan.fields).some((f) => f.how === 'dentro' || f.how === 'ajustado');
-  return { nodes, plan, notes, adjusted };
+  return plan.fields;
 }
 
 /** Valores de cada carta pelo plano (com a expressão regular e o valor fixo de cada campo). */
@@ -690,4 +703,25 @@ function nextPage(doc, pageUrl, mode, navXpath) {
   return null;
 }
 
-module.exports = { NAV_MODES, HTML_MAX, cleanHtml, resolvePage, readHtml, readItems, effective, htmlFromJson, nextPage, continueFrom, bumpPage, clickTarget, scrollTarget, tailPath, relPath };
+/**
+ * Endereço da página n na troca de página pelo endereço: a URL base com o número no lugar de {pagina} (ou {page}) ou,
+ * sem a marca, no fim (ex.: https://site.com.br/cartas?page= → …?page=2).
+ */
+function addressUrl(base, page) {
+  const b = String(base || '').trim();
+  return /\{(page|pagina)\}/.test(b) ? b.replace(/\{(page|pagina)\}/g, String(page)) : `${b}${page}`;
+}
+/** URL base a partir de um endereço com o número da página no fim (…?page=87 → …?page=; …/pagina/3 → …/pagina/). */
+function addressBase(url) {
+  const u = String(url || '').trim();
+  if (/\{(page|pagina)\}/.test(u)) return u;
+  const m = /^(.*?(?:[?&][^=&#]*=|\/(?:pagina|page|pag|pg|p)\/))\d{1,4}$/i.exec(u);
+  return m ? m[1] : u;
+}
+
+module.exports = {
+  NAV_MODES, HTML_MAX, cleanHtml, resolvePage, planFields, readHtml, readItems, effective, htmlFromJson, nextPage, continueFrom, bumpPage, clickTarget,
+  scrollTarget, tailPath, relPath, addressUrl, addressBase,
+  // Para a leitura dos cards (contemplated-cards.js)
+  _h: { classes, units, isInside, sameKind, walkElements, fold, safeNodes, resolveUrl, baseOf, closest, DATA_URL, ROWISH, stepFor },
+};

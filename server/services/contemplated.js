@@ -298,7 +298,27 @@ function getLetter(db, user, id, query = {}) {
   if (!l) throw notFound('Carta não encontrada.');
   const events = db.prepare(`SELECT e.kind, e.changes, e.created_at, u.name AS user_name FROM cont_letter_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.letter_id = ? ORDER BY e.id DESC LIMIT 60`).all(l.id).map((e) => ({ ...e, changes: e.changes ? JSON.parse(e.changes) : null }));
-  return { ...present(l, commissionFrom(db, query)), events, can_edit_all: l.origin === 'manual' };
+  return { ...present(l, commissionFrom(db, query)), events, can_edit_all: l.origin === 'manual', composition: composition(l.raw) };
+}
+
+/**
+ * Parcelas compostas no site ("3 x R$ 2.897,00 + 76 x R$ 2.059,30"): o texto lido na coleta e as faixas. A carta guarda
+ * a parcela pela média ponderada e o maior prazo (ver parseParcelas no coletor).
+ */
+function composition(rawText) {
+  let raw = null;
+  try {
+    raw = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const { parseParcelas } = require('./contemplated-collect');
+  for (const k of ['parcela', 'parcelas', 'prazo']) {
+    const c = raw[k] ? parseParcelas(raw[k]) : null;
+    if (c && c.parts) return { text: String(raw[k]).replace(/\s+/g, ' ').trim().slice(0, 200), parts: c.parts, installment: c.installment, term: c.term, count: c.parts.reduce((t, p) => t + p.n, 0) };
+  }
+  return null;
 }
 
 /* ------------------------- Cadastro manual ------------------------- */
@@ -417,6 +437,8 @@ function highlights(db, user, query = {}) {
     const rows = usable(db, commission, seg);
     out[seg] = {
       total: rows.length,
+      // Crédito disponível no segmento: a soma do crédito das cartas contadas
+      credit: Math.round(rows.reduce((t, l) => t + (Number(l.credit) || 0), 0) * 100) / 100,
       cet: top(rows, 'cet_month', 6),
       entrada: top(rows, 'entry_pct', 6),
       parcela: top(rows, 'installment_rate', 6),
