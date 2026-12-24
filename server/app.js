@@ -134,6 +134,8 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
     let p = pathname === '/' ? '/index.html' : pathname.endsWith('/') ? `${pathname}index.html` : pathname;
     // Proposta on-line para o cliente: /proposta/<código> abre a página da proposta
     if (/^\/proposta\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname)) p = '/proposta/index.html';
+    // Proposta de compra de carta contemplada para o vendedor: /compra/<código>
+    if (/^\/compra\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname)) p = '/compra/index.html';
     const file = path.normalize(path.join(PUBLIC_DIR, p));
     if (!file.startsWith(PUBLIC_DIR)) {
       res.writeHead(403);
@@ -171,12 +173,25 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
       res.writeHead(banco === 'ok' ? 200 : 503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok: banco === 'ok', banco, tipo: db.isPostgres ? 'postgres' : 'sqlite', versao: sha ? sha.slice(0, 7) : null }));
     }
-    // Agendamento da Vercel (vercel.json › crons): roda todas as rotinas; protegido por CRON_SECRET
-    if (url.pathname === '/api/cron') {
+    // Agendamento da Vercel (vercel.json › crons, 05h de Brasília): roda todas as rotinas e começa a coleta das cartas
+    // contempladas do dia; protegido por CRON_SECRET. /api/cron/contempladas continua a coleta (ou a começa, num
+    // agendamento externo como o n8n).
+    if (url.pathname === '/api/cron' || url.pathname === '/api/cron/contempladas') {
       const ok = process.env.CRON_SECRET && req.headers.authorization === `Bearer ${process.env.CRON_SECRET}`;
-      res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json; charset=utf-8' });
-      if (!ok) return res.end(JSON.stringify({ error: 'Não autorizado.' }));
-      return res.end(JSON.stringify({ ok: true, rotinas: await dueRoutines(true) }));
+      if (!ok) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: 'Não autorizado.' }));
+      }
+      const started = Date.now();
+      const out = { ok: true };
+      if (url.pathname === '/api/cron') out.rotinas = await dueRoutines(true);
+      const budgetMs = Math.max(10000, 48000 - (Date.now() - started));
+      out.contempladas = await router.contSweep({ fresh: url.searchParams.get('continuar') !== '1', budgetMs });
+      // Coleta que não coube nesta execução (limite de 60 s da Vercel): chama a continuação antes de responder
+      const c = out.contempladas;
+      if (c && c.queue && !c.done && !c.busy && !c.idle) await continueCollection(req);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(out));
     }
     try {
       req.rawBody = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readBody(req, MAX_BODY) : '';
@@ -194,6 +209,16 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
     return router.dispatch(req, res);
   }
 
+  /** Dispara a próxima execução da coleta (sem esperar a resposta: ela roda até 60 s do lado da Vercel). */
+  async function continueCollection(req) {
+    const base = (process.env.PUBLIC_URL || getSetting(db, 'public_url') || `https://${req.headers['x-forwarded-host'] || req.headers.host}`).replace(/\/+$/, '');
+    try {
+      await fetch(`${base}/api/cron/contempladas?continuar=1`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, signal: AbortSignal.timeout(2500) });
+    } catch {
+      // Tempo esgotado é o esperado: a continuação segue rodando do outro lado
+    }
+  }
+
   const server = http.createServer((req, res) => {
     handle(req, res);
   });
@@ -207,6 +232,10 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
       t.unref();
       return t;
     });
+    // Coleta das cartas contempladas: começa entre 05h e 08h de Brasília (uma vez por dia) e continua a fila pendente
+    const coleta = setInterval(() => router.contSweep({ auto: true }), 15 * 60 * 1000);
+    coleta.unref();
+    timers.push(coleta);
     server.on('close', () => timers.forEach(clearInterval));
   }
 

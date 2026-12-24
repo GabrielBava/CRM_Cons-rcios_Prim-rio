@@ -14,14 +14,15 @@
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index?__path=:path*" },
-    { "source": "/proposta/:token([A-Za-z0-9_-]{16,64})", "destination": "/proposta/index.html" }
+    { "source": "/proposta/:token([A-Za-z0-9_-]{16,64})", "destination": "/proposta/index.html" },
+    { "source": "/compra/:token([A-Za-z0-9_-]{16,64})", "destination": "/compra/index.html" }
   ],
   "redirects": [
     { "source": "/lp", "destination": "/lp/", "permanent": false },
     { "source": "/simulador", "destination": "/simulador/", "permanent": false }
   ],
   "crons": [
-    { "path": "/api/cron", "schedule": "17 9 * * *" }
+    { "path": "/api/cron", "schedule": "17 8 * * *" }
   ],
   "headers": [
     {

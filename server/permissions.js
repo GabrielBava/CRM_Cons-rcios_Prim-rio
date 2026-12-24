@@ -17,6 +17,8 @@ const MODULES = [
   { key: 'simulador', label: 'Simulador', group: 'Comercial' },
   { key: 'propostas', label: 'Propostas', group: 'Comercial' },
   { key: 'clientes', label: 'Clientes', group: 'Comercial' },
+  { key: 'contemplada', label: 'Cartas contempladas (painel, ranking, junção e simulador)', group: 'Comercial' },
+  { key: 'contemplada_compras', label: 'Compras de cartas contempladas', group: 'Comercial' },
   { key: 'metas', label: 'Metas', group: 'Comercial' },
   { key: 'prevenda', label: 'Pré-venda', group: 'Operação' },
   { key: 'vendas', label: 'Vendas', group: 'Operação' },
@@ -38,15 +40,16 @@ const MODULES = [
 ];
 const MODULE_KEYS = MODULES.map((m) => m.key);
 
-const COMMERCIAL = ['painel', 'crm', 'agenda', 'calendario', 'inbox', 'tickets', 'whatsapp', 'simulador', 'propostas', 'clientes', 'metas', 'prevenda', 'vendas', 'posvenda', 'comissoes', 'treinamentos'];
+const COMMERCIAL = ['painel', 'crm', 'agenda', 'calendario', 'inbox', 'tickets', 'whatsapp', 'simulador', 'propostas', 'clientes', 'contemplada', 'metas', 'prevenda', 'vendas', 'posvenda', 'comissoes', 'treinamentos'];
 
 /** Módulos padrão de cada perfil. */
 const ROLE_MODULES = {
   admin: MODULE_KEYS,
-  gestor: [...COMMERCIAL, 'distribuicao', 'relatorios', 'time'],
+  // Compras de cartas: líder e administrador (o administrador libera para outros usuários, se quiser)
+  gestor: [...COMMERCIAL, 'contemplada_compras', 'distribuicao', 'relatorios', 'time'],
   // Especialista: em Relatórios vê só as próprias vendas e comissões, sem dados de leads e sem exportar
   consultor: [...COMMERCIAL, 'relatorios'],
-  leitura: ['painel', 'crm', 'calendario', 'inbox', 'tickets', 'clientes', 'propostas', 'posvenda', 'treinamentos'],
+  leitura: ['painel', 'crm', 'calendario', 'inbox', 'tickets', 'clientes', 'propostas', 'contemplada', 'posvenda', 'treinamentos'],
 };
 
 /** Módulos que só o administrador acessa, mesmo que sejam incluídos manualmente para outro perfil. */

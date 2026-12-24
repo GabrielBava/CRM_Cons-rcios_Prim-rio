@@ -21,6 +21,8 @@ Situação nesta versão:
 | Meta Ads (Lead Ads) | **Conector direto não implementado.** Leads podem chegar pela API de entrada de leads por meio de uma ferramenta intermediária. |
 | WhatsApp | **API oficial do WhatsApp Business (Cloud API da Meta):** webhook de recebimento e envio de mensagens implementados (seção 10); precisa da conta da Meta conectada (número, token e App Secret). Há também o endpoint genérico de registro de mensagens de outros provedores (seção 4). |
 | WhatsApp Lite (QR Code) | **Número do próprio especialista (Business ou pessoal) lido por QR Code** num servidor compatível com a Evolution API v2 (seção 18). Precisa do servidor configurado pelo administrador; sem ele, há o modo de teste. |
+| Sites parceiros de cartas contempladas | **Coletor implementado** (seção 22): cada parceiro é cadastrado em Contemplada › Parceiros (login, endereço e caminhos XPath/JSON). Nenhum site é assumido: sem parceiro cadastrado, não há coleta. |
+| LP de compra de cartas contempladas | Endpoint implementado (seção 22). **A LP em si (formulário no site da Vero) ainda precisa ser publicada** apontando para o endpoint. |
 | Instagram, LinkedIn, Google Ads, LinkedIn Ads | Aparecem na tela Integrações como **Em breve**. |
 | API de entrada de leads | Implementada (endpoint próprio do CRM). |
 | Qualificação pela R1 (transcrição) | Endpoint implementado no CRM. **O modelo que lê a transcrição da reunião ainda não existe: integração futura.** |
@@ -308,7 +310,7 @@ A ponte da ferramenta de diagnóstico envia, junto com cada salvamento, a precif
 - **Como funciona:** com `DATABASE_URL` (Postgres do Supabase), o CRM grava tudo no Supabase, no schema `crm` (configurável em `CRM_PG_SCHEMA`); sem ela, continua no SQLite (`CRM_DB`). O mesmo código roda nos dois: o SQL do CRM é traduzido para o Postgres na hora (`server/pg/translate.js`) e um cliente Postgres próprio, sem dependências (`server/pg/protocol.js`, TLS + SCRAM), atende pela mesma interface síncrona (`server/pg/index.js` + `worker.js`).
 - **Schema:** `server/pg/schema.sql`, gerado de `server/db.js` por `npm run pg:schema` (rode depois de mudar tabelas). Na primeira requisição de cada versão, o CRM aplica o schema (idempotente: cria o que falta, não apaga nada) e os valores iniciais, com bloqueio para duas instâncias não fazerem isso juntas.
 - **Vercel:** `api/index.js` recebe todas as rotas `/api/*` (`vercel.json › rewrites`); `public/` é servido direto pela Vercel com os mesmos cabeçalhos de segurança do servidor; região `gru1` (São Paulo, perto do Supabase `sa-east-1`).
-- **Rotinas periódicas** (distribuição da fila, temperaturas, propostas vencidas, financeiro, presença na R1): sem processo fixo, rodam no primeiro acesso à API depois do prazo (5, 15 e 60 minutos; a última execução fica no banco) e uma vez por dia pelo agendamento da Vercel (`/api/cron`, protegido por `CRON_SECRET`).
+- **Rotinas periódicas** (distribuição da fila, temperaturas, propostas vencidas, financeiro, presença na R1): sem processo fixo, rodam no primeiro acesso à API depois do prazo (5, 15 e 60 minutos; a última execução fica no banco) e uma vez por dia pelo agendamento da Vercel (`/api/cron` às 05h17 de Brasília, protegido por `CRON_SECRET`; a mesma chamada começa a coleta das cartas contempladas, seção 22).
 - **Variáveis na Vercel:** `DATABASE_URL` (obrigatória: Supabase › **Connect** › **Session pooler**, porta 5432 — a conexão direta é só IPv6 e o pooler de transação não guarda o schema da sessão), `CRM_SECRET_KEY` (sem ela, uma chave é criada e guardada no banco), `PUBLIC_URL=https://crm.veroconsorciosbr.com.br`, `CRON_SECRET`, as do Google e do SMTP do `config.env`, e para a **versão de teste** `CRM_DEMO=1` + `DEMO_PASSWORD` (banco vazio recebe os dados de demonstração na primeira requisição).
 - **Limites da Vercel:** requisições e respostas de até 4,5 MB (anexos de até ~3 MB, por causa da codificação em base64); a primeira requisição depois de um tempo parado é mais lenta (a função "acorda" e conecta no banco); a verificação de presença da R1 pelo Meet roda quando o CRM está em uso.
 - **Testes no Postgres:** `TEST_DATABASE_URL=postgresql://… npm run test:pg` roda a suíte inteira num schema limpo (apaga o schema `crm` desse banco: use um banco de teste).
@@ -433,3 +435,61 @@ Provedor **Fluxo do n8n na VPS** na tela do agente (seção 19). A IA roda num f
 - **VPS:** n8n 2.49.6 (banco interno SQLite; o n8n 2.x pede Postgres 17 e o do conector é o 15), base de conhecimento num Postgres 17 com pgvector separado (`base-ia`), `N8N_LISTEN_ADDRESS=0.0.0.0` (VPS sem IPv6 no Docker), execuções guardadas por 14 dias. O instalador do conector reconhece o n8n (`n8n.env` + `docker-compose.n8n.yml`, `COMPOSE_FILE` no `.env`) e o mantém ao rodar de novo. O n8n usa cerca de 400 MB: recomendado VPS de 2 GB.
 - **Caminho até o CRM:** algumas redes de VPS (Locaweb) não alcançam os endereços novos da Vercel (64.29.17.x, 216.198.79.x): a conexão fica esperando até o tempo acabar. Os instaladores testam `GET /api/saude`. Se o caminho normal não responde, testam outros endereços da Vercel (76.76.21.21, 76.76.21.98, 216.198.79.1, 64.29.17.1; a Vercel atende o site em qualquer um deles). O primeiro que responder fica fixo em `extra_hosts` do conector e do n8n (`crm.env`, `docker-compose.crm.yml`). Isso também resolve o aviso do conector ao CRM (respostas dos leads). Sem nenhum caminho, o instalador do n8n mostra um bloco de diagnóstico (DNS, cada endereço, GitHub, Vercel e Google) e para. No instalador do conector, o teste é opcional (`CRM_URL=...`).
 - **Testes:** `test/api.test.js` (token, mensagem repassada, ações, resposta, ocupada, turno expirado, R1, Assumir/Devolver, falha, modo de teste, base de conhecimento). Teste ponta a ponta feito com os instaladores (conector + n8n) e um Gemini simulado: triagem, horários, R1 agendada, consulta à base, falha do modelo, Assumir/Devolver e mensagens seguidas.
+
+## 22. Cartas contempladas: coleta dos parceiros, LP de compra e comunidade
+
+Tela e regras em `docs/ESPECIFICACAO.md` §27. Serviços: `server/services/contemplated.js` (painel, junção, proposta, comunidade), `contemplated-collect.js` (parceiros e coleta), `contemplated-buy.js` (compras) e `htmlxpath.js` (leitor de HTML e XPath próprio, sem dependências).
+
+### 22.1 Coleta diária (agendamento)
+
+- **Vercel:** `vercel.json › crons` chama `GET /api/cron` às **08h17 UTC (05h17 de Brasília)**, com `Authorization: Bearer <CRON_SECRET>` (no plano Hobby, a Vercel dispara em algum momento dentro da hora marcada, entre 05h e 05h59, ainda antes das 8h). A mesma chamada roda as rotinas diárias (antes às 06h17) e começa a coleta do dia (uma vez por dia, se a coleta estiver ligada na configuração). Cada execução usa até ~48 s; se a fila não terminou, a execução chama `GET /api/cron/contempladas?continuar=1` (mesmo token) antes de responder, e assim por diante até o fim (no máximo 60 continuações por fila).
+- **Agendamento externo (opcional, ex.: n8n):** `GET /api/cron/contempladas` com o mesmo `Authorization: Bearer <CRON_SECRET>` começa a coleta do dia (se ainda não começou) ou continua a fila; `?continuar=1` só continua. Resposta: `{ ok, contempladas: { done | busy | idle, queue, summary } }`. Sem `CRON_SECRET` configurado, as duas rotas respondem 401.
+- **Servidor fixo (VPS):** o relógio do próprio CRM confere a cada 15 minutos e começa a coleta entre 05h e 08h de Brasília (uma vez por dia).
+- **Pela tela:** Contemplada › Parceiros › **Coletar agora** (todas as configurações) ou **Coletar** (uma): cada pedido processa ~25 s e a tela continua a fila sozinha enquanto estiver aberta; uma fila que ficou pela metade aparece com o botão **Continuar agora**.
+- **Requisições:** `User-Agent: VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)`, cookies da sessão do login, pausa entre páginas, até 2 novas tentativas (erro de rede, 429 ou 5xx, respeitando `Retry-After` até 10 s), redirecionamentos conferidos um a um, resposta de até 8 MB e 20 s por pedido. Sem rotação de IP nem disfarce de navegador.
+- **Endereços:** só `http(s)`. Endereços internos da nuvem (169.254.x, `metadata`, `.internal`) são sempre recusados; a rede local e os endereços privados também, exceto com `CONT_ALLOW_LOCAL=1` (só para testes). `CONT_PACE` (padrão 1) multiplica as pausas; os testes usam um valor menor.
+- **Login dos parceiros:** formulário do site (o CRM abre a página, envia os campos escondidos junto com o usuário e a senha e guarda os cookies) ou API JSON (pega o token no caminho informado e manda no cabeçalho escolhido, ex.: `Authorization: Bearer`). A senha é cifrada com a chave do CRM (`CRM_SECRET_KEY`) e nunca volta para a tela nem para os registros.
+- **Alertas:** fim da fila com erro ou alerta → aviso no sino dos administradores e e-mail (SMTP do CRM) para os e-mails de alerta da configuração ou, sem eles, para os administradores. O resumo da última coleta fica em `settings.cont_ultima_coleta` e aparece no topo do painel.
+
+### 22.2 LP de compra: `POST /api/publico/compra-contemplada`
+
+Para o formulário da LP onde o dono da carta oferece a cota à Vero (outro domínio, via CORS). Sem login; CORS conforme `LP_ALLOWED_ORIGINS` ou `lp_allowed_origins` (seção 15); até 6 envios por IP a cada 10 minutos (HTTP 429 depois disso); corpo de até ~4,4 MB.
+
+```json
+{
+  "nome": "Nome do vendedor",
+  "telefone": "(11) 90000-0000",
+  "email": "vendedor@exemplo.com",
+  "administradora": "Nome da administradora",
+  "segmento": "imovel | veiculo | servico (ou o texto: Imóvel, Veículo…)",
+  "grupo": "1234", "cota": "567", "contemplada": true,
+  "credito": "250000", "parcelas_pagas": 40, "parcelas_restantes": 140,
+  "valor_parcela": "1.580,00", "saldo_devedor": "221.200,00", "valor_pago": "63.200,00",
+  "valor_desejado": "70.000,00", "observacoes": "texto livre",
+  "extrato": { "nome": "extrato.pdf", "tipo": "application/pdf", "base64": "JVBERi0x..." },
+  "utm": { "utm_source": "google", "utm_campaign": "compra-cartas" },
+  "pagina": "https://veroconsorciosbr.com.br/vender-carta",
+  "aceite_privacidade": true,
+  "website": ""
+}
+```
+
+- **Obrigatórios:** `aceite_privacidade: true`; telefone (`telefone` ou `whatsapp`) ou e-mail; e a administradora e o crédito, ou o extrato. `website` é a armadilha para robôs (preenchido, a resposta é `ok` e nada é gravado). Valores aceitam texto ("R$ 250.000,00", "250 mil").
+- **Extrato:** PDF, JPG, PNG ou WEBP de até 3 MB, em base64 (aceita também `data:<tipo>;base64,...`); o tipo é conferido pelo começo do arquivo. Vai anexo no e-mail de aprovação.
+- **Resposta:** `200 { "ok": true, "codigo": "CP-000001" }`. Erros: `400 { "error": "..." }` (mensagem pronta para mostrar) ou `429`.
+- **Depois do envio:** a compra fica **aguardando aprovação** e cada aprovador (lista da configuração ou, sem ela, os administradores) recebe o e-mail com os dados e os botões Aprovar e Recusar (`/compra/decisao.html?t=<token>&acao=aprovar|recusar`; token pessoal guardado só como hash, válido por 15 dias). Os administradores também recebem o aviso no sino. Sem e-mail configurado (SMTP), a decisão é feita pela tela de Compras.
+- **Decisão pelo link:** `GET /api/publico/compra-contemplada/decisao?token=` (resumo para a página de confirmação) e `POST /api/publico/compra-contemplada/decisao` `{ token, acao: "aprovar" | "recusar", motivo }`. Repetir o clique só mostra a decisão já tomada.
+
+### 22.3 Proposta de compra para o vendedor (página do CRM)
+
+- `/compra/<código>` (`public/compra/`, mesmo modelo visual da proposta de venda): dados da cota, oferta, validade e os 4 passos. Dados: `GET /api/publico/compra?token=` (conta a abertura; com `&equipe=1`, a visualização da equipe pelo botão "Ver a página", não conta). Aceite: `POST /api/publico/compra/aceite` `{ token }` (recusado para oferta vencida ou compra encerrada).
+- Na Vercel, `vercel.json › rewrites` leva `/compra/<código>` para `/compra/index.html`; no servidor fixo, o próprio CRM faz o mesmo.
+
+### 22.4 Comunidade no WhatsApp
+
+- Envio pelo **WhatsApp Lite** (seção 18): o administrador escolhe o número conectado e o grupo de avisos da comunidade (lista dos grupos do número, sem os participantes) em Contemplada › Parceiros › Comunidade. O disparo manda o texto revisado na tela para o grupo (`…@g.us`) e registra o envio no histórico das cartas.
+- Sem o servidor do WhatsApp Lite configurado, o modo de teste simula o envio (aparece como "simulado"); sem modo de teste, a tela mostra o motivo e o texto para copiar.
+
+### 22.5 Testes
+
+`test/api.test.js` (os dois testes "Tela Contemplada"): site de teste local com login por formulário (senha errada primeiro) e API JSON com token; Testar sem gravar; rede local recusada sem `CONT_ALLOW_LOCAL`; coleta com normalização, administradora ligada à do CRM e a mesma carta em dois parceiros mostrada uma vez; nova coleta sem duplicar (só a carta que mudou conta como alterada) e carta que saiu do site; queda brusca e site fora do ar (segunda tentativa, dado desatualizado, nada apagado) com o e-mail de alerta; agendamento (`/api/cron/contempladas` com e sem o segredo, uma coleta por dia, continuação); painel, filtros, comissão, destaques e ranking; junção manual e automática; proposta com o cliente (sem o parceiro na página); comunidade (texto, grupo do número, modo de teste, permissões); LP de compra (armadilha, limite por IP, e-mails de aprovação com o extrato e os botões, aprovação e recusa pelo link e pela tela); proposta de compra, aceite e etapas; leitor de extrato por texto (padrões) e por PDF (IA com o Gemini simulado).

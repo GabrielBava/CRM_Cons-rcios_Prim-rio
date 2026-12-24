@@ -221,6 +221,11 @@ docs/
 - **Rastreio:** `public/lp/vero-rastreio.js` (primeiro e último toque, UTMs e gclid/fbclid) embutido pelo `scripts/preparar-lp.js`, que também serve para as LPs futuras (seguros, investimentos, temas).
 - **Ferramentas › LPs e rastreio:** LPs cadastradas, gerador de links no padrão de UTM da Vero, desempenho por campanha e download das LPs configuradas. Detalhes em `docs/INTEGRACOES.md` §15.
 
+## Contemplada (cartas contempladas)
+
+- **Painel de cartas** dos parceiros com filtros, destaques, régua de comissão (2, 3, 5 ou 10% somados à entrada), junção manual e automática com o fluxo por faixa de meses, **ranking** (top 10) e **simulador** do módulo contemplado (cliente primeiro, proposta por link).
+- **Parceiros e coleta diária às 05h** (XPath ou JSON, login por formulário ou API, coleta educada, dado desatualizado em vez de apagar, alertas antes das 8h), **compras de cartas** (LP com aprovação por e-mail, leitor de extrato, proposta de compra por link) e **disparo para a comunidade** no WhatsApp. Detalhes em `docs/ESPECIFICACAO.md` §27 e `docs/INTEGRACOES.md` §22.
+
 ## Domínio e cópia de teste no Supabase
 
 - **Produção em `crm.veroconsorciosbr.com.br`:** registro A `crm` no DNS apontando para o servidor e `sudo DOMINIO=crm.veroconsorciosbr.com.br DEMO=0 bash deploy/instalar-ubuntu.sh` (HTTPS automático). O CRM fica fora dos buscadores (`robots.txt` e `X-Robots-Tag`).

@@ -343,6 +343,37 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
    responsável recebe a tarefa e o aviso no sino.
 6. Configurações › Geral: nota mínima e score mínimo para indicar, intervalo entre pesquisas e e-mails dos alertas.
 
+### N. Contemplada (cartas contempladas)
+
+Os parceiros, as cartas e as compras da demonstração são fictícios (administradoras Alfa, Beta e Gama).
+
+1. Menu **Contemplada › Painel**: o topo mostra o estoque e a última coleta (a fonte "Ofertas da semana" falhou de
+   propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo, use os
+   filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. Mude a **régua de comissão**
+   (2, 3, 5 ou 10%): a entrada e o CET de todas as cartas mudam.
+2. **Junção manual:** marque duas cartas de imóvel e abra o carrinho: somas, fluxo "do mês X ao Y" e os avisos.
+   **Junção automática:** crédito 500.000, entrada disponível e parcela máxima: as opções saem ordenadas por CET.
+3. **Simulador** (do carrinho ou em Ferramentas): escolha o cliente, confirme as cartas e **Gerar proposta**. Abra o link
+   numa janela anônima (o parceiro não aparece) e veja a proposta em **Propostas**.
+4. **Comunidade:** ícone do WhatsApp na carta → texto editável → **Disparar** (modo de teste: aparece como simulado) →
+   o envio fica no histórico da carta. **Ranking:** as quatro listas de imóvel e de veículo.
+5. **Parceiros** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por JSON) e
+   o histórico das execuções. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
+   (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
+   **Configuração do módulo** (comissão padrão, coleta diária, aprovadores, e-mails de alerta e comunidade).
+6. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
+   o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
+   página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".
+7. LP de compra (sem a LP publicada, pelo terminal):
+   ```bash
+   curl -s -X POST http://localhost:3000/api/publico/compra-contemplada -H 'Content-Type: application/json' \
+     -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
+   ```
+   A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
+   cada aprovador recebe Aprovar e Recusar).
+8. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
+   (celular), cada carta vira um cartão com o rótulo de cada valor.
+
 ### M. Demais módulos
 
 Painel inicial (funil visual e ranking), Agenda, Metas, Comissões, Pós-venda (seção L),

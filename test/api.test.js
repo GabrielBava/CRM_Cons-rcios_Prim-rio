@@ -4758,3 +4758,569 @@ test('Tela Pós-venda: resumo da proposta na ficha, estratégia por cota com rec
   assert.ok(top.inadimplencia.valor_em_atraso >= 1800);
   assert.ok(top.indicacoes.indicacoes >= 2);
 });
+
+/* ------------------------- Tela Contemplada ------------------------- */
+
+/** Site de parceiro simulado: login por formulário (com token escondido), estoque em páginas e API JSON com token. */
+async function contPartnerSite() {
+  const http = require('node:http');
+  const st = { page1: ['A1', 'A2', 'A3', 'X'], page2: ['B0', 'B1', 'X'], a1Parcela: '2.100,00', down: false, hits: 0 };
+  const card = (id, adm, seg, cred, ent, n, parc, status = 'Disponível') => `<div class="carta destaque" data-id="${id}"><span class="adm">${adm}</span><span class="seg">${seg}</span>`
+    + `<p class="credito">Crédito: R$ ${cred}</p><p class="entrada">Entrada: R$ ${ent}</p><p class="parcelas">${n} x R$ ${parc}</p><span class="status">${status}</span><a href="/carta/${id}">ver</a></div>`;
+  const cards = {
+    A1: () => card('A1', 'Porto Seguro', 'Imóvel', '300.000,00', '90.000,00', 150, st.a1Parcela),
+    A2: () => card('A2', 'Porto Seguro', 'Imóvel', '200.000,00', '50.000,00', 120, '1.900,00'),
+    A3: () => card('A3', 'Itaú', 'Veículo', '80.000,00', '20.000,00', 60, '1.300,00'),
+    B0: () => card('B0', 'Bradesco', 'Imóvel', '100.000,00', '30.000,00', 100, '1.400,00'),
+    B1: () => card('B1', 'Bradesco', 'Imóvel', '110.000,00', '31.000,00', 100, '1.400,00', 'Reservada'),
+    X: () => card('X', 'Sem crédito', 'Imóvel', '', '1.000,00', 10, '10,00').replace('Crédito: R$ ', 'Crédito: consulte'),
+  };
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    st.hits++;
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const send = (status, type, text, headers = {}) => {
+        res.writeHead(status, { 'Content-Type': type, ...headers });
+        res.end(text);
+      };
+      if (st.down && u.pathname !== '/login' && u.pathname !== '/entrar') return send(503, 'text/html', 'fora do ar');
+      if (u.pathname === '/login') return send(200, 'text/html', '<html><body><form action="/entrar" method="post"><input type="hidden" name="_token" value="abc123"><input name="email"><input type="password" name="senha"><button>Entrar</button></form></body></html>');
+      if (u.pathname === '/entrar') {
+        const f = new URLSearchParams(body);
+        if (f.get('_token') === 'abc123' && f.get('email') === 'parceiro@x.com' && f.get('senha') === 'segredo') return send(302, 'text/html', '', { Location: '/estoque', 'Set-Cookie': 'sess=ok; Path=/; HttpOnly' });
+        return send(200, 'text/html', '<p>Senha inválida</p><form><input type="password" name="senha"></form>');
+      }
+      if (u.pathname === '/estoque') {
+        if (!/sess=ok/.test(req.headers.cookie || '')) return send(302, 'text/html', '', { Location: '/login' });
+        const p = Number(u.searchParams.get('pagina') || 1);
+        const list = p === 1 ? st.page1 : p === 2 ? st.page2 : [];
+        return send(200, 'text/html', `<html><body><h1>Estoque</h1>${list.map((k) => cards[k]()).join('')}${list.length ? '' : '<p>fim</p>'}</body></html>`);
+      }
+      if (u.pathname === '/api/login') {
+        const j = JSON.parse(body || '{}');
+        return send(j.usuario === 'api' && j.senha === 'k' ? 200 : 401, 'application/json', JSON.stringify({ data: { access_token: 'TK' } }));
+      }
+      if (u.pathname === '/api/cartas') {
+        if (req.headers.authorization !== 'Bearer TK') return send(401, 'application/json', '{}');
+        return send(200, 'application/json', JSON.stringify({ result: { items: [
+          { id: 9, admin: 'Embracon', tipo: 'Automóvel', valores: { credito: 50000, entrada: 12000 }, prazo: 50, parcela: 1100 },
+          { id: 10, admin: 'Embracon', tipo: 'Automóvel', valores: { credito: 60000, entrada: 15000 }, prazo: 40, parcela: 1500 },
+          // A mesma carta A2 anunciada por outro parceiro (o painel mostra uma só)
+          { id: 11, admin: 'Porto Seguro', tipo: 'Imóvel', valores: { credito: 200000, entrada: 50000 }, prazo: 120, parcela: 1900 },
+        ] } }));
+      }
+      return send(404, 'text/plain', 'nada');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { st, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+/** Texto das mensagens recebidas pelo SMTP simulado (as partes em base64 já decodificadas). */
+function mailBodies(got) {
+  const out = [];
+  let buf = [];
+  const flush = () => {
+    if (buf.length) out.push(Buffer.from(buf.join(''), 'base64').toString('utf8'));
+    buf = [];
+  };
+  for (const line of got) {
+    if (/^[A-Za-z0-9+/=]{4,}$/.test(line) && !['DATA', 'QUIT', 'RSET'].includes(line)) buf.push(line);
+    else flush();
+  }
+  flush();
+  return out.join('\n');
+}
+
+const ct = {};
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg || ''} ${a} ≠ ${b}`);
+
+test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por XPath, coleta com histórico, queda brusca, falha e agendamento das 05h, painel com filtros, comissão, destaques e ranking', async () => {
+  process.env.CONT_PACE = '0.01';
+  const site = await contPartnerSite();
+  ct.site = site;
+  const P = site.url;
+  const smtp = await fakeSmtp();
+  try {
+    // Acessos: comercial vê o painel; parceiros e coleta só líder e administrador; compras só líder e administrador
+    const cfgC1 = (await call('c1', 'GET', '/api/contempladas/config')).data;
+    assert.equal(cfgC1.can_manage, false);
+    assert.equal(cfgC1.can_buy, false);
+    assert.equal(cfgC1.settings, undefined, 'configuração só para o administrador');
+    assert.deepEqual(cfgC1.commission, { pct: 3, options: [2, 3, 5, 10], base: 'entrada' });
+    const cfgG = (await call('gestor', 'GET', '/api/contempladas/config')).data;
+    assert.equal(cfgG.can_manage, true);
+    assert.equal(cfgG.can_buy, true);
+    assert.equal((await call('leitor', 'GET', '/api/contempladas')).status, 200);
+    assert.equal((await call('c1', 'GET', '/api/contempladas/parceiros')).status, 403);
+    assert.equal((await call('c1', 'POST', '/api/contempladas/parceiros', { name: 'X' })).status, 403);
+    assert.equal((await call('c1', 'GET', '/api/contempladas/compras')).status, 403);
+    assert.equal((await call('leitor', 'GET', '/api/contempladas/compras')).status, 403);
+    assert.equal((await call('gestor', 'PUT', '/api/contempladas/config', { comissao_pct: 5 })).status, 403);
+
+    // Endereço da rede local é recusado (os sites dos parceiros são públicos); CONT_ALLOW_LOCAL libera para o teste
+    delete process.env.CONT_ALLOW_LOCAL;
+    const local = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Rede local', site: P });
+    assert.equal(local.status, 400);
+    assert.match(local.data.error, /rede local/);
+    const meta = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Metadados', site: 'http://169.254.169.254/latest' });
+    assert.equal(meta.status, 400);
+    process.env.CONT_ALLOW_LOCAL = '1';
+
+    // Administradora cadastrada no CRM: a carta coletada com o nome curto ("Itaú") é ligada a ela
+    const itau = await call('admin', 'POST', '/api/administradoras', { name: 'Itaú Consórcios' });
+    assert.equal(itau.status, 200, JSON.stringify(itau.data));
+
+    // Parceiro 1: login por formulário (senha errada primeiro)
+    const p1 = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Formulário', site: P, auth_mode: 'form', login_url: `${P}/login`, username: 'parceiro@x.com', password: 'errada' });
+    assert.equal(p1.status, 200, JSON.stringify(p1.data));
+    const fields = {
+      codigo: { path: '@data-id' }, administradora: { path: './/span[@class="adm"]' }, segmento: { path: './/span[@class="seg"]' },
+      credito: { path: './/p[@class="credito"]' }, entrada: { path: './/p[@class="entrada"]' }, parcelas: { path: './/p[@class="parcelas"]' },
+      status: { path: './/span[@class="status"]' }, link: { path: './/a/@href' },
+    };
+    const srcBody = { partner_id: p1.data.id, url: `${P}/estoque?pagina={pagina}`, item_path: '//div[contains(@class,"carta")]', fields };
+    const bad = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', srcBody)).data;
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /Login.*usuário e a senha/);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/parceiros/${p1.data.id}`, { password: 'segredo' })).status, 200);
+    // Testar: abre a primeira página com o login, lê as cartas pelo XPath e não grava nada
+    const t1 = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', srcBody)).data;
+    assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 600));
+    assert.equal(t1.items_found, 4);
+    assert.equal(t1.rejected, 1, 'a carta sem crédito é rejeitada');
+    assert.equal(t1.sample[3].reason, 'sem crédito');
+    assert.deepEqual(
+      [t1.sample[0].letter.administrator_name, t1.sample[0].letter.segment, t1.sample[0].letter.credit, t1.sample[0].letter.down_payment, t1.sample[0].letter.term, t1.sample[0].letter.installment],
+      ['Porto Seguro', 'imovel', 300000, 90000, 150, 2100],
+    );
+    assert.equal(t1.sample[2].letter.administrator_name, 'Itaú Consórcios');
+    assert.equal(t1.sample[2].letter.administrator_id, itau.data.id);
+    assert.ok(t1.log.length > 0 && t1.sample_html.includes('carta'));
+    assert.equal((await call('gestor', 'GET', '/api/contempladas')).data.total, 0, 'o teste não grava cartas');
+    const s1 = await call('gestor', 'POST', `/api/contempladas/parceiros/${p1.data.id}/fontes`, { name: 'Estoque', ...srcBody, max_pages: 5 });
+    assert.equal(s1.status, 200, JSON.stringify(s1.data));
+    ct.sourceHtml = s1.data.id;
+
+    // Parceiro 2: API com login em JSON (token no cabeçalho) e campos por caminho no JSON
+    const p2 = await call('gestor', 'POST', '/api/contempladas/parceiros', {
+      name: 'API Parceira', auth_mode: 'json', login_url: `${P}/api/login`, username: 'api', password: 'k', login_user_field: 'usuario', login_pass_field: 'senha', login_token_path: 'data.access_token',
+    });
+    assert.equal(p2.status, 200, JSON.stringify(p2.data));
+    const s2 = await call('gestor', 'POST', `/api/contempladas/parceiros/${p2.data.id}/fontes`, {
+      name: 'Veículos', mode: 'json', segment: 'veiculo', url: `${P}/api/cartas`, item_path: 'result.items',
+      fields: { codigo: 'id', administradora: 'admin', segmento: 'tipo', credito: 'valores.credito', entrada: 'valores.entrada', prazo: 'prazo', parcela: 'parcela' },
+    });
+    assert.equal(s2.status, 200, JSON.stringify(s2.data));
+    // A senha nunca volta para a tela
+    const ov = await call('gestor', 'GET', '/api/contempladas/parceiros');
+    assert.equal(ov.status, 200);
+    assert.ok(!JSON.stringify(ov.data).includes('segredo'));
+    assert.equal(ov.data.partners.find((x) => x.id === p1.data.id).has_password, true);
+    assert.equal(ov.data.partners.find((x) => x.id === p1.data.id).sources.length, 1);
+
+    // Coleta de todas as configurações: normaliza, deduplica, grava com o histórico
+    const col = await call('gestor', 'POST', '/api/contempladas/coletar', {});
+    assert.equal(col.status, 200, JSON.stringify(col.data));
+    assert.equal(col.data.done, true);
+    assert.equal(col.data.summary.fontes, 2);
+    assert.equal(col.data.summary.erros, 0);
+    assert.equal(col.data.summary.novas, 8);
+    const runs = (await call('gestor', 'GET', '/api/contempladas/coletas')).data.runs;
+    assert.equal(runs.length, 2);
+    assert.ok(runs.every((r) => r.status === 'ok' && r.log.length > 0));
+    assert.equal(runs.find((r) => r.source_id === s1.data.id).inserted, 5);
+    assert.equal(runs.find((r) => r.source_id === s1.data.id).rejected, 2);
+
+    // Painel: a mesma carta em dois parceiros aparece uma vez (com o outro parceiro em also_in)
+    const all = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=0')).data;
+    assert.equal(all.total, 7);
+    assert.deepEqual([all.counts.imovel, all.counts.veiculo, all.counts.reservada], [4, 3, 1]);
+    assert.ok(all.administradoras.includes('Itaú Consórcios') && all.administradoras.includes('Bradesco'));
+    const byExt = (k) => all.rows.find((r) => r.external_key === `c:${k}`);
+    const a2 = all.rows.find((r) => r.credit === 200000);
+    assert.deepEqual([a2.partner_name, ...a2.also_in].sort(), ['API Parceira', 'Parceiro Formulário']);
+    const a1 = byExt('A1');
+    ct.letters = { A1: a1.id, A2: a2.id, A3: byExt('A3').id, B0: byExt('B0').id, B1: byExt('B1').id, E9: byExt('9').id, E10: byExt('10').id };
+    // Resumo da cota: entrada %, taxa de parcela, saldo (prazo × parcela) e % do saldo, fonte e data da extração
+    near(a1.entry_pct, 30);
+    near(a1.installment_rate, 0.7);
+    assert.equal(a1.balance, 315000);
+    near(a1.balance_pct, 105);
+    near(a1.total_cost_pct, 35);
+    assert.ok(a1.cet_month > 0 && a1.cet_year > a1.cet_month);
+    assert.match(a1.source_url, /\/carta\/A1$/);
+    assert.equal(a1.partner_name, 'Parceiro Formulário');
+    assert.ok(a1.extracted_at && a1.confidence >= 80);
+    assert.equal(byExt('B1').status, 'reservada');
+    // Comissão (régua): padrão de 3% somado à entrada; 10% pela régua
+    const c3 = (await call('c1', 'GET', '/api/contempladas?limit=200')).data.rows.find((r) => r.id === a1.id);
+    assert.deepEqual([c3.commission_value, c3.down_payment, c3.down_payment_base], [2700, 92700, 90000]);
+    near(c3.entry_pct, 30.9);
+    const c10 = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=10')).data.rows.find((r) => r.id === a1.id);
+    assert.equal(c10.down_payment, 99000);
+    assert.equal((await call('c1', 'GET', '/api/contempladas?comissao=50')).data.commission.pct, 20, 'comissão limitada a 20%');
+
+    // Filtros: crédito ou entrada desejada (com tolerância), segmento, administradora, status, parcela, CET e busca
+    const q = async (s) => (await call('c1', 'GET', `/api/contempladas?limit=200&comissao=0&${s}`)).data.rows;
+    assert.deepEqual((await q('alvo_tipo=credito&alvo=200000&tolerancia=10&segmento=imovel')).map((r) => r.credit), [200000]);
+    assert.deepEqual((await q('alvo_tipo=entrada&alvo=30000&tolerancia=5')).map((r) => r.id).sort(), [ct.letters.B0, ct.letters.B1].sort());
+    assert.deepEqual((await q('segmento=veiculo&parcela_max=1300')).map((r) => r.installment).sort(), [1100, 1300]);
+    assert.equal((await q('administradora=bradesco')).length, 2);
+    assert.deepEqual((await q('status=reservada')).map((r) => r.id), [ct.letters.B1]);
+    assert.deepEqual((await q('q=embracon&ordem=credito')).map((r) => r.credit), [60000, 50000]);
+    assert.deepEqual((await q('q=embracon&ordem=credito&dir=asc')).map((r) => r.credit), [50000, 60000]);
+    const byCet = await q('ordem=cet');
+    assert.ok(byCet.every((r, i) => i === 0 || r.cet_month == null || byCet[i - 1].cet_month <= r.cet_month));
+    const cheap = await q(`cet_max=${byCet[1].cet_month}`);
+    assert.equal(cheap.length, 2);
+    assert.equal((await q(`parceiro=${p2.data.id}`)).length, 3);
+
+    // Destaques do topo (imóvel e veículo) e ranking dos 10 melhores por característica
+    const hl = (await call('c1', 'GET', '/api/contempladas/destaques?comissao=0')).data;
+    assert.equal(hl.imovel.total, 3, 'reservada não entra nos destaques');
+    assert.equal(hl.veiculo.total, 3);
+    near(hl.imovel.entrada[0].entry_pct, 25);
+    assert.equal(hl.veiculo.novas.length, 3);
+    const rk = (await call('c1', 'GET', '/api/contempladas/ranking?segmento=veiculo&comissao=0')).data;
+    assert.deepEqual(rk.lists.map((l) => l.key), ['entrada', 'taxa_parcela', 'cet', 'saldo']);
+    assert.equal(rk.segment, 'veiculo');
+    for (const l of rk.lists) {
+      assert.ok(l.rows.length === 3 && l.rows.every((r, i) => i === 0 || l.rows[i - 1][l.field] <= r[l.field]), l.key);
+    }
+    near(rk.lists[0].rows[0].entry_pct, 24);
+
+    // Carta: histórico; a coletada só muda status e observações; a manual muda tudo
+    const det = (await call('c1', 'GET', `/api/contempladas/${a1.id}`)).data;
+    assert.deepEqual(det.events.map((e) => e.kind), ['nova']);
+    assert.equal(det.can_edit_all, false);
+    assert.equal((await call('c1', 'PATCH', `/api/contempladas/${a1.id}`, { status: 'reservada' })).status, 403);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/${ct.letters.A3}`, { notes: 'Confirmar com o parceiro', credit: 1 })).status, 200);
+    const a3 = (await call('c1', 'GET', `/api/contempladas/${ct.letters.A3}`)).data;
+    assert.equal(a3.credit, 80000, 'o crédito da coletada vem do site');
+    assert.equal(a3.notes, 'Confirmar com o parceiro');
+    assert.equal(a3.events[0].kind, 'manual');
+    assert.equal((await call('c1', 'POST', '/api/contempladas', { credit: 70000, down_payment: 18000 })).status, 403);
+    assert.equal((await call('gestor', 'POST', '/api/contempladas', { segment: 'veiculo', credit: 70000, down_payment: 80000 })).status, 400);
+    const man = await call('gestor', 'POST', '/api/contempladas', { segment: 'veiculo', administrator_name: 'Rodobens', credit: 70000, down_payment: 18000, term: 48, installment: 1450, notes: 'Oferta recebida por WhatsApp' });
+    assert.equal(man.status, 200, JSON.stringify(man.data));
+    assert.match(man.data.code, /^CT/);
+    ct.letters.M = man.data.id;
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/${man.data.id}`, { installment: 1400 })).status, 200);
+    const md = (await call('c1', 'GET', `/api/contempladas/${man.data.id}`)).data;
+    assert.equal(md.installment, 1400);
+    assert.equal(md.can_edit_all, true);
+    assert.equal(md.origin, 'manual');
+
+    // Alertas da coleta por e-mail (antes das 8h): SMTP simulado
+    await call('admin', 'PUT', '/api/email/config', { host: '127.0.0.1', port: smtp.port, security: 'none', user: 'noreply@veroconsorciosbr.com.br', password: 'segredo' });
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { alerta_emails: 'alertas@t.com', queda_alerta_pct: 50 })).status, 200);
+
+    // Queda brusca: o site mostra só uma carta; o estoque anterior fica como "dado desatualizado" (nada some)
+    site.st.page1 = ['A1'];
+    site.st.page2 = [];
+    const drop = (await call('gestor', 'POST', `/api/contempladas/fontes/${s1.data.id}/coletar`, {})).data;
+    assert.equal(drop.done, true);
+    assert.equal(drop.summary.alertas, 1);
+    const r2 = (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${s1.data.id}`)).data.runs[0];
+    assert.equal(r2.status, 'alerta');
+    assert.match(r2.error, /Queda brusca/);
+    const afterDrop = (await call('c1', 'GET', '/api/contempladas?limit=200')).data;
+    assert.equal(afterDrop.total, 8, 'nenhuma carta sumiu');
+    assert.equal(afterDrop.counts.desatualizadas, 4);
+    assert.equal(afterDrop.rows.find((r) => r.id === ct.letters.B0).stale, true);
+    assert.equal(afterDrop.rows.find((r) => r.id === a1.id).stale, false, 'a carta vista nesta coleta não fica desatualizada');
+    assert.equal((await call('c1', 'GET', '/api/contempladas/destaques')).data.imovel.total, 2, 'desatualizadas ficam fora dos destaques (fica a A1 e a mesma A2 do outro parceiro)');
+    const alertMail = smtp.got.join('\n');
+    assert.ok(alertMail.includes('RCPT TO:<alertas@t.com>'), 'alerta por e-mail');
+    assert.match(mailBodies(smtp.got), /Queda brusca/);
+    const notes = (await call('admin', 'GET', '/api/notificacoes')).data;
+    assert.ok(JSON.stringify(notes).includes('Coleta de contempladas'), 'administrador avisado no CRM');
+
+    // Site fora do ar: duas tentativas (a segunda no fim da fila), erro e cartas desatualizadas
+    site.st.down = true;
+    const down = (await call('gestor', 'POST', `/api/contempladas/fontes/${s1.data.id}/coletar`, {})).data;
+    assert.equal(down.summary.erros, 1);
+    const r3 = (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${s1.data.id}`)).data.runs;
+    assert.deepEqual(r3.slice(0, 2).map((r) => r.status), ['erro', 'erro'], 'segunda tentativa');
+    assert.match(r3[0].error, /503/);
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${a1.id}`)).data.stale, true);
+    site.st.down = false;
+
+    // Coleta normal: a parcela da A1 mudou e a B1 saiu do site (fica indisponível, com o histórico)
+    site.st.page1 = ['A1', 'A2', 'A3', 'X'];
+    site.st.page2 = ['B0', 'X'];
+    site.st.a1Parcela = '2.150,00';
+    const ok3 = (await call('gestor', 'POST', `/api/contempladas/fontes/${s1.data.id}/coletar`, {})).data;
+    assert.equal(ok3.summary.erros + ok3.summary.alertas, 0, JSON.stringify(ok3.summary));
+    assert.equal(ok3.summary.alteradas, 1);
+    assert.equal(ok3.summary.sumiram, 1);
+    const a1b = (await call('c1', 'GET', `/api/contempladas/${a1.id}`)).data;
+    assert.equal(a1b.installment, 2150);
+    assert.equal(a1b.stale, false);
+    assert.deepEqual(a1b.events.find((e) => e.kind === 'alterada').changes.installment, { de: 2100, para: 2150 });
+    const b1 = (await call('c1', 'GET', `/api/contempladas/${ct.letters.B1}`)).data;
+    assert.equal(b1.status, 'indisponivel');
+    assert.equal(b1.events[0].kind, 'sumiu');
+    assert.equal((await call('c1', 'GET', '/api/contempladas?limit=200')).data.counts.desatualizadas, 0);
+
+    // Agendamento das 05h (cron da Vercel ou n8n) com o segredo: uma coleta por dia
+    process.env.CRON_SECRET = 'cron-teste-contemplada';
+    const auth = { authorization: 'Bearer cron-teste-contemplada' };
+    assert.equal((await fetch(`${base}/api/cron/contempladas`)).status, 401);
+    const cron = await (await fetch(`${base}/api/cron/contempladas`, { headers: auth })).json();
+    assert.equal(cron.ok, true);
+    assert.equal(cron.contempladas.done, true, JSON.stringify(cron));
+    assert.equal(cron.contempladas.summary.trigger, 'agendada');
+    assert.equal(cron.contempladas.summary.fontes, 2);
+    const again = await (await fetch(`${base}/api/cron/contempladas`, { headers: auth })).json();
+    assert.equal(again.contempladas.idle, true, 'a coleta do dia roda uma vez');
+    const cont = await (await fetch(`${base}/api/cron/contempladas?continuar=1`, { headers: auth })).json();
+    assert.equal(cont.contempladas.idle, true);
+    assert.equal((await call('gestor', 'GET', '/api/contempladas/coletas')).data.runs[0].trigger, 'agendada');
+
+    // Parceiro sem cartas é apagado; com cartas, só desativado
+    const p3 = (await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Sem Cartas', site: P })).data;
+    assert.deepEqual((await call('gestor', 'DELETE', `/api/contempladas/parceiros/${p3.id}`)).data, { removed: true });
+    assert.equal((await call('gestor', 'DELETE', `/api/contempladas/fontes/${s2.data.id}`)).data.deactivated, true);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/fontes/${s2.data.id}`, { active: true })).status, 200);
+  } finally {
+    site.st.down = false;
+    delete process.env.CRON_SECRET;
+    await call('admin', 'PUT', '/api/email/config', { host: '', user: '', password: '', clear_password: true });
+    await call('admin', 'PUT', '/api/contempladas/config', { alerta_emails: '' });
+    smtp.close();
+  }
+});
+
+test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, proposta por link com o cliente, comunidade no WhatsApp e compra de cartas (LP com aprovação por e-mail, proposta, aceite e extrato)', async () => {
+  const L = ct.letters;
+  assert.ok(L, 'depende do teste da coleta');
+  const smtp = await fakeSmtp();
+  const llm = require('../server/services/llm');
+  try {
+    // Junção manual (carrinho): somas, valores por carta, parceiro de cada uma e o fluxo "do mês tal ao tal"
+    const j = await call('c1', 'POST', '/api/contempladas/juncao', { ids: [L.A2, L.B0], comissao: 0 });
+    assert.equal(j.status, 200, JSON.stringify(j.data));
+    assert.deepEqual([j.data.totals.credit, j.data.totals.down_payment, j.data.totals.installment_initial, j.data.totals.term], [300000, 80000, 3300, 120]);
+    assert.deepEqual(j.data.ranges, [{ from: 1, to: 100, value: 3300, count: 2 }, { from: 101, to: 120, value: 1900, count: 1 }]);
+    assert.equal(j.data.totals.balance, 368000);
+    assert.ok(j.data.totals.cet_month > 0);
+    assert.ok(j.data.items.every((i) => i.partner_name), 'a equipe vê o parceiro de cada carta');
+    assert.equal(j.data.warnings.length, 1, 'administradoras diferentes');
+    const j3 = (await call('c1', 'POST', '/api/contempladas/juncao', { ids: [L.A2, L.B0], comissao: 3 })).data;
+    assert.deepEqual([j3.totals.commission_value, j3.totals.down_payment], [2400, 82400]);
+    assert.equal((await call('c1', 'POST', '/api/contempladas/juncao', { ids: [] })).status, 400);
+
+    // Junção automática: crédito desejado, entrada disponível e parcela máxima
+    const auto = async (b) => (await call('c1', 'POST', '/api/contempladas/juncao/automatica', { comissao: 0, segmento: 'imovel', ...b })).data;
+    const o1 = await auto({ alvo: 500000, tolerancia: 5 });
+    assert.equal(o1.options.length, 1);
+    assert.deepEqual(o1.options[0].items.map((i) => i.id).sort(), [L.A1, L.A2].sort());
+    assert.equal(o1.options[0].totals.credit, 500000);
+    assert.equal(o1.options[0].ranges[0].value, 4050);
+    assert.equal((await auto({ alvo: 500000, tolerancia: 5, entrada_max: 100000 })).options.length, 0, 'entrada disponível');
+    assert.equal((await auto({ alvo: 500000, tolerancia: 5, parcela_max: 4000 })).options.length, 0, 'parcela máxima');
+    assert.equal((await auto({ alvo_tipo: 'entrada', alvo: 140000, tolerancia: 1 })).options.length, 1);
+    assert.equal((await auto({ alvo: 400000, tolerancia: 1 })).options.length, 1);
+    assert.equal((await auto({ alvo: 400000, tolerancia: 1, mesma_administradora: true })).options.length, 0);
+    assert.equal((await call('c1', 'POST', '/api/contempladas/juncao/automatica', {})).status, 400);
+
+    // Proposta (simulador módulo contemplado): o cliente vem antes; link sem PDF e sem o parceiro
+    assert.equal((await call('c1', 'POST', '/api/contempladas/proposta', { ids: [L.A1, L.A2] })).status, 400);
+    const cli = await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Carta Contemplada', phone1: '11 98123-7788', origin: 'site', relationship: 'lead' });
+    assert.equal(cli.status, 200, JSON.stringify(cli.data));
+    assert.equal((await call('leitor', 'POST', '/api/contempladas/proposta', { contact_id: cli.data.id, ids: [L.A1] })).status, 403);
+    const off = await call('c1', 'POST', '/api/contempladas/proposta', { contact_id: cli.data.id, ids: [L.B1] });
+    assert.equal(off.status, 400);
+    assert.match(off.data.error, /não está mais disponível/);
+    const prop = await call('c1', 'POST', '/api/contempladas/proposta', { contact_id: cli.data.id, ids: [L.A1, L.A2], comissao: 3 });
+    assert.equal(prop.status, 200, JSON.stringify(prop.data));
+    assert.ok(prop.data.link.token);
+    assert.equal(prop.data.totals.credit, 500000);
+    assert.equal(prop.data.totals.down_payment, 144200);
+    const pdet = (await call('c1', 'GET', `/api/propostas/${prop.data.id}`)).data;
+    assert.equal(pdet.consortium_kind, 'contemplada');
+    assert.equal(pdet.credit_value, 500000);
+    const pub = await call(null, 'GET', `/api/publico/proposta?token=${prop.data.link.token}`);
+    assert.equal(pub.status, 200);
+    const pubText = JSON.stringify(pub.data);
+    assert.match(pubText, /Junção de 2 cartas contempladas/);
+    assert.match(pubText, /Meses 1 a 120/);
+    assert.ok(!/Parceiro Formulário|API Parceira/.test(pubText), 'o cliente não vê o parceiro');
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${L.A1}`)).data.events[0].kind, 'proposta');
+
+    // Comunidade: texto editável (sem o parceiro), uma carta ou a junção
+    const tx1 = (await call('c1', 'POST', '/api/contempladas/comunidade/texto', { ids: [L.A1], comissao: 0 })).data;
+    assert.match(tx1.text, /R\$\s300\.000,00/);
+    assert.match(tx1.text, /IMÓVEL/);
+    assert.ok(!/Parceiro|API Parceira/.test(tx1.text));
+    const tx2 = (await call('c1', 'POST', '/api/contempladas/comunidade/texto', { ids: [L.A1, L.A2], modo: 'juncao', comissao: 0 })).data;
+    assert.equal(tx2.mode, 'juncao');
+    assert.match(tx2.text, /R\$\s500\.000,00/);
+    assert.match(tx2.text, /Meses 1 a 120/);
+    const notCfg = (await call('c1', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: tx1.text })).data;
+    assert.equal(notCfg.sent, false);
+    assert.match(notCfg.reason, /não está configurada/);
+    assert.equal((await call('leitor', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: tx1.text })).status, 403);
+    // O administrador escolhe o número do WhatsApp Lite e o grupo de avisos da comunidade
+    await call('admin', 'PUT', '/api/whatsapp/lite/config', { url: '', clear_key: true, sandbox: true });
+    const inst = await call('admin', 'POST', '/api/whatsapp/lite/instancias', { name: 'Comunidade Contempladas' });
+    await call('admin', 'POST', `/api/whatsapp/lite/instancias/${inst.data.id}/simular-conexao`, { phone: '5511977770000' });
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/comunidade/grupos?instancia=${inst.data.id}`)).status, 403);
+    const groups = (await call('admin', 'GET', `/api/contempladas/comunidade/grupos?instancia=${inst.data.id}`)).data.groups;
+    assert.equal(groups[0].id, '120363000000000001@g.us');
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { group_jid: 'grupo-invalido' } })).status, 400);
+    const saved = (await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { instance_id: inst.data.id, group_jid: groups[0].id, group_name: 'Comunidade Vero', modelo: 'Oferta {codigo}: {credito} com entrada de {entrada}' } })).data;
+    assert.equal(saved.community.configured, true);
+    assert.equal(saved.community.instance_connected, true);
+    const tx3 = (await call('c1', 'POST', '/api/contempladas/comunidade/texto', { ids: [L.A1], comissao: 0 })).data;
+    assert.match(tx3.text, /^Oferta CT\S+: R\$\s300\.000,00 com entrada de R\$\s90\.000,00$/);
+    const sent = (await call('c1', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: tx3.text })).data;
+    assert.deepEqual(sent, { sent: true, simulated: true, group: 'Comunidade Vero' });
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${L.A1}`)).data.events[0].kind, 'comunidade');
+    assert.equal((await call('c1', 'POST', '/api/contempladas/comunidade/enviar', { ids: [L.A1], text: 'curto' })).status, 400);
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { comunidade: { modelo: '' } })).data.templates.modelo.includes('{credito}'), true, 'modelo padrão de volta');
+
+    // Compras: LP → aprovação por e-mail (link pessoal de cada aprovador) → painel de compras
+    await call('admin', 'PUT', '/api/email/config', { host: '127.0.0.1', port: smtp.port, security: 'none', user: 'noreply@veroconsorciosbr.com.br', password: 'segredo' });
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aprovadores: 'aprova@t.com, admin@t.com' })).status, 200);
+    const lp = (body, ip) => call(null, 'POST', '/api/publico/compra-contemplada', body, { 'X-Forwarded-For': ip });
+    const offer = {
+      nome: 'Vendedor Teste Silva', telefone: '(11) 91234-5678', email: 'vendedor.cota@exemplo.com', administradora: 'Porto Seguro', segmento: 'imóvel', grupo: '1234', cota: '567',
+      credito: 'R$ 250.000,00', parcelas_pagas: '30', parcelas_restantes: '150', valor_parcela: '1.800,00', saldo_devedor: '270.000', valor_desejado: '45 mil',
+      utm: { utm_source: 'google', utm_campaign: 'compra-contemplada' }, pagina: 'https://veroconsorciosbr.com.br/vender-carta',
+    };
+    const PDFB64 = Buffer.from('%PDF-1.4 extrato da cota').toString('base64');
+    assert.equal((await lp(offer, '10.9.0.1')).status, 400, 'aceite da privacidade');
+    const trap = await lp({ ...offer, aceite_privacidade: true, website: 'http://spam' }, '10.9.0.2');
+    assert.equal(trap.status, 200);
+    assert.equal(trap.data.codigo, undefined, 'robô: nada gravado');
+    const in1 = await lp({ ...offer, aceite_privacidade: true, extrato: { nome: 'extrato.pdf', tipo: 'application/pdf', base64: PDFB64 } }, '10.9.0.3');
+    assert.equal(in1.status, 200, JSON.stringify(in1.data));
+    assert.match(in1.data.codigo, /^CP/);
+    for (let i = 0; i < 6; i++) await lp({ nome: 'Robô' }, '10.9.0.9');
+    assert.equal((await lp({ nome: 'Robô' }, '10.9.0.9')).status, 429, 'limite de envios por IP');
+    // Só quem aprova vê as que aguardam; o painel principal não mostra
+    assert.equal((await call('gestor', 'GET', '/api/contempladas/compras?status=pendente')).status, 403);
+    const pend = (await call('admin', 'GET', '/api/contempladas/compras?status=pendente')).data;
+    assert.equal(pend.rows.length, 1);
+    const pid = pend.rows[0].id;
+    assert.deepEqual([pend.rows[0].credit, pend.rows[0].asking_price, pend.rows[0].segment, pend.rows[0].has_extract, pend.rows[0].origin], [250000, 45000, 'imovel', 1, 'lp']);
+    assert.equal((await call('gestor', 'GET', '/api/contempladas/compras')).data.rows.some((r) => r.id === pid), false);
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).status, 404);
+    // E-mails de aprovação: um por aprovador, com o extrato anexado e os botões Aprovar e Recusar
+    const raw = smtp.got.join('\n');
+    assert.ok(raw.includes('RCPT TO:<aprova@t.com>') && raw.includes('RCPT TO:<admin@t.com>'));
+    assert.ok(raw.includes('filename="extrato.pdf"'));
+    const tokens = [...new Set([...mailBodies(smtp.got).matchAll(/compra\/decisao\.html\?t=([A-Za-z0-9._-]+)/g)].map((m) => m[1]))];
+    assert.equal(tokens.length, 2, 'link pessoal de cada aprovador');
+    const info = (await call(null, 'GET', `/api/publico/compra-contemplada/decisao?token=${tokens[0]}`)).data;
+    assert.equal(info.status, 'pendente');
+    assert.equal(info.carta.credito, 250000);
+    assert.equal(info.extrato, 'extrato.pdf');
+    assert.ok(['aprova@t.com', 'admin@t.com'].includes(info.aprovador));
+    assert.equal((await call(null, 'GET', '/api/publico/compra-contemplada/decisao?token=1.xxxxxxxxxxxxxxxxxxxxxxxxxxxx')).status, 404);
+    const csrf = await fetch(`${base}/api/publico/compra-contemplada/decisao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tokens[0], acao: 'aprovar' }) });
+    assert.equal(csrf.status, 403, 'a página manda o cabeçalho do CRM');
+    const dec = (await call(null, 'POST', '/api/publico/compra-contemplada/decisao', { token: tokens[0], acao: 'aprovar' })).data;
+    assert.deepEqual([dec.ok, dec.status], [true, 'em_analise']);
+    assert.equal((await call(null, 'POST', '/api/publico/compra-contemplada/decisao', { token: tokens[1], acao: 'recusar' })).data.ja_decidida, true);
+    const panel = (await call('gestor', 'GET', '/api/contempladas/compras')).data;
+    assert.equal(panel.rows.find((r) => r.id === pid).status, 'em_analise');
+    const pd = (await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data;
+    assert.deepEqual(pd.events.map((e) => e.kind).reverse(), ['entrada_lp', 'email_aprovacao', 'aprovada']);
+    assert.equal(pd.meta.utm.utm_campaign, 'compra-contemplada');
+    assert.equal(pd.steps.length, 4);
+    assert.ok(pd.owner_name);
+    // Recusa pelo link do e-mail (com o motivo) e decisão na tela do CRM
+    const in2 = await lp({ ...offer, nome: 'Outro Vendedor', telefone: '11 93456-0001', aceite_privacidade: true }, '10.9.0.4');
+    const in3 = await lp({ ...offer, nome: 'Terceiro Vendedor', telefone: '11 93456-0002', aceite_privacidade: true }, '10.9.0.5');
+    assert.deepEqual([in2.status, in3.status], [200, 200]);
+    const toks2 = [...new Set([...mailBodies(smtp.got).matchAll(/compra\/decisao\.html\?t=([A-Za-z0-9._-]+)/g)].map((m) => m[1]))].filter((t) => !tokens.includes(t));
+    assert.equal(toks2.length, 4);
+    const pend2 = (await call('admin', 'GET', '/api/contempladas/compras?status=pendente')).data.rows;
+    const id2 = pend2.find((r) => r.seller_name === 'Outro Vendedor').id;
+    const id3 = pend2.find((r) => r.seller_name === 'Terceiro Vendedor').id;
+    const t2 = toks2.find((t) => t.startsWith(`${id2}.`));
+    assert.equal((await call(null, 'POST', '/api/publico/compra-contemplada/decisao', { token: t2, acao: 'recusar', motivo: 'Valor fora do mercado' })).data.status, 'recusada');
+    assert.equal((await call('admin', 'GET', '/api/contempladas/compras?status=recusada')).data.rows[0].decline_reason, 'Valor fora do mercado');
+    assert.equal((await call('gestor', 'POST', `/api/contempladas/compras/${id3}/decisao`, { acao: 'aprovar' })).status, 403);
+    assert.equal((await call('admin', 'POST', `/api/contempladas/compras/${id3}/decisao`, { acao: 'aprovar' })).data.status, 'em_analise');
+    assert.equal((await call('admin', 'POST', `/api/contempladas/compras/${id3}/decisao`, { acao: 'aprovar' })).status, 400, 'já decidida');
+
+    // Compra cadastrada pela equipe entra direto em análise
+    assert.equal((await call('c1', 'POST', '/api/contempladas/compras', { seller_name: 'X' })).status, 403);
+    const manual = await call('gestor', 'POST', '/api/contempladas/compras', { seller_name: 'Vendedor Manual', seller_phone: '11 94567-1200', administrator_name: 'Bradesco', segment: 'veiculo', credit: '90.000,00', asking_price: '20.000,00' });
+    assert.equal(manual.status, 200, JSON.stringify(manual.data));
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/compras/${manual.data.id}`)).data.status, 'em_analise');
+
+    // Proposta de compra: valor da oferta, link (vira "Proposta enviada"), visita da equipe não conta, aceite do vendedor
+    assert.match((await call('gestor', 'POST', `/api/contempladas/compras/${pid}/link`, {})).data.error, /valor da oferta/);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/compras/${pid}`, { offered_price: '42.000,00', offer_valid_until: '2099-01-01' })).status, 200);
+    const link = (await call('gestor', 'POST', `/api/contempladas/compras/${pid}/link`, {})).data;
+    assert.match(link.url, /\/compra\/[A-Za-z0-9_-]{16,64}$/);
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data.status, 'proposta');
+    const team = (await call(null, 'GET', `/api/publico/compra?token=${link.token}&equipe=1`)).data;
+    assert.equal(team.oferta.valor, 42000);
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data.link_views, 0, 'a equipe não conta como abertura');
+    const seen = (await call(null, 'GET', `/api/publico/compra?token=${link.token}`)).data;
+    assert.equal(seen.nome, 'Vendedor');
+    assert.equal(seen.passos.length, 4);
+    assert.ok(!JSON.stringify(seen).includes('91234-5678'), 'sem o telefone do vendedor na página');
+    const pd2 = (await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data;
+    assert.equal(pd2.link_views, 1);
+    assert.equal(pd2.events[0].kind, 'link_aberto');
+    assert.equal((await call(null, 'GET', '/api/publico/compra?token=invalido')).status, 404);
+    const acc = await fetch(`${base}/api/publico/compra/aceite`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: link.token }) });
+    assert.equal(acc.status, 403, 'a página manda o cabeçalho do CRM');
+    assert.deepEqual((await call(null, 'POST', '/api/publico/compra/aceite', { token: link.token })).data, { ok: true });
+    assert.equal((await call(null, 'POST', '/api/publico/compra/aceite', { token: link.token })).data.ja_aceita, true);
+    assert.equal((await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data.status, 'negociacao');
+    // Etapas: perdida pede o motivo; comprada fecha a página
+    assert.equal((await call('gestor', 'POST', `/api/contempladas/compras/${pid}/etapa`, { status: 'perdida' })).status, 400);
+    assert.equal((await call('gestor', 'POST', `/api/contempladas/compras/${pid}/etapa`, { status: 'comprada' })).status, 200);
+    assert.equal((await call(null, 'GET', `/api/publico/compra?token=${link.token}`)).data.encerrada, true);
+    assert.equal((await call('gestor', 'POST', `/api/contempladas/compras/${id2}/etapa`, { status: 'proposta' })).status, 400, 'recusada não entra no funil');
+    // Extrato anexado: download na tela
+    const ex = await fetch(`${base}/api/contempladas/compras/${pid}/extrato`, { headers: { Cookie: sessions.gestor } });
+    assert.equal(ex.status, 200);
+    assert.equal(ex.headers.get('content-type'), 'application/pdf');
+    assert.equal(await ex.text(), '%PDF-1.4 extrato da cota');
+
+    // Leitor de extrato: texto colado (padrões, sem IA)
+    const texto = 'Extrato da cota\nAdministradora: Porto Seguro\nSegmento: Imóvel\nGrupo: 1234 Cota: 567\nCrédito atualizado: R$ 250.000,00\nParcelas pagas: 30\nParcelas a pagar: 150\nValor da parcela: R$ 1.850,00\nSaldo devedor: R$ 277.500,00\nValor pago: R$ 55.000,00\nCota contemplada em 10/05/2026';
+    assert.equal((await call('c1', 'POST', '/api/contempladas/extrato', { texto })).status, 403);
+    const rx = (await call('gestor', 'POST', '/api/contempladas/extrato', { texto })).data;
+    assert.equal(rx.via, 'texto');
+    assert.deepEqual(rx.fields, { administradora: 'Porto Seguro', grupo: '1234', cota: '567', credito: 250000, parcelas_pagas: 30, parcelas_restantes: 150, valor_parcela: 1850, saldo_devedor: 277500, valor_pago: 55000, contemplada: true, segmento: 'imovel' });
+    const noAi = (await call('gestor', 'POST', '/api/contempladas/extrato', { arquivo: { nome: 'extrato.pdf', tipo: 'application/pdf', base64: PDFB64 } })).data;
+    assert.equal(noAi.ok, false);
+    assert.match(noAi.reason, /IA/);
+    // Arquivo (PDF) lido pela IA do CRM (Gemini simulado): só os campos da cota, nada de dado pessoal
+    const seenReq = [];
+    llm.setGeminiFetch(async (url, init) => {
+      const body = JSON.parse(init.body);
+      seenReq.push(body);
+      const json = { administradora: 'Porto Seguro', segmento: 'imovel', credito: 'R$ 250.000,00', parcelas_pagas: 30, parcelas_restantes: '150 parcelas', valor_parcela: 1850.5, contemplada: 'sim', nome: 'Fulano de Tal', cpf: '123.456.789-00' };
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: `\`\`\`json\n${JSON.stringify(json)}\n\`\`\`` }] } }] }) };
+    });
+    await call('admin', 'PUT', '/api/ia/config', { enabled: true, provider: 'gemini', gemini_api_key: 'AIza-teste-extrato' });
+    const ai = (await call('gestor', 'POST', '/api/contempladas/extrato', { arquivo: { nome: 'extrato.pdf', tipo: 'application/pdf', base64: PDFB64 } })).data;
+    assert.equal(ai.via, 'ia', JSON.stringify(ai));
+    assert.deepEqual(ai.fields, { administradora: 'Porto Seguro', segmento: 'imovel', credito: 250000, parcelas_pagas: 30, parcelas_restantes: 150, valor_parcela: 1850.5, contemplada: true });
+    assert.equal(seenReq[0].contents[0].parts[0].inlineData.mimeType, 'application/pdf');
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/extrato', { arquivo: { nome: 'virus.exe', tipo: 'application/x-msdownload', base64: PDFB64 } })).status, 400);
+  } finally {
+    llm.setGeminiFetch(null);
+    await call('admin', 'PUT', '/api/ia/config', { enabled: false, clear_gemini_key: true });
+    await call('admin', 'PUT', '/api/whatsapp/lite/config', { sandbox: false });
+    await call('admin', 'PUT', '/api/email/config', { host: '', user: '', password: '', clear_password: true });
+    smtp.close();
+    ct.site?.close();
+    delete process.env.CONT_ALLOW_LOCAL;
+    delete process.env.CONT_PACE;
+  }
+});
