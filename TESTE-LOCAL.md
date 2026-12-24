@@ -348,7 +348,8 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
 Os parceiros, as cartas e as compras da demonstração são fictícios (administradoras Alfa, Beta e Gama).
 
 1. Menu **Contemplada › Painel**: o topo mostra o estoque e a última coleta (a fonte "Ofertas da semana" falhou de
-   propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo, use os
+   propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo (ao lado
+   da quantidade de cartas disponíveis, o **crédito disponível** somado do segmento), use os
    filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. A tabela é enxuta: a coluna
    Carta traz o segmento e o status embaixo do código, e a Fonte só o parceiro com a data e a hora da extração (o resto
    no balão). Arraste a **régua de comissão** discreta no canto superior direito (0 a 10%, de 0,1 em 0,1; as setas do
@@ -395,17 +396,51 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
      <tr><td>Administradora Gama (fictícia)</td><td>R$ 300.000,00</td><td>R$ 90.000,00</td></tr>
    </table><a id="prox" href="?p=2">Próxima</a></body></html>
    ```
-7. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
+7. **Listagem em cards, URL base e parcela composta:** em **+ Configuração**, preencha o nome e um endereço qualquer
+   (ex.: `https://parceiro.exemplo/cartas`); na etapa 3, **Colar HTML** com o exemplo abaixo (dois cards, sem tabela) e
+   **Usar este HTML**. Na etapa 4, escolha **Listagem (cards / blocos)**: o XPath do card fica opcional, aparece **Abrir
+   a página de cada card** e o aviso de que os campos são opcionais. **Testar no HTML anexado**: o **apanhado geral da
+   listagem** mostra 2 cards, 2 com link, o caminho achado sozinho (`//div[contains(@class,"oferta-box")]`) e os campos
+   reconhecidos em cada card; a lista traz a coluna **Card** com o código (1001, 1002) e o **Abrir**. No primeiro card,
+   a entrada antiga riscada (R$ 54.000,00) não conta (fica R$ 45.000,00) e "3 x R$ 2.897,00 + 76 x R$ 2.059,30" vira
+   parcela de R$ 2.091,11 (média ponderada) em 76 meses (o maior prazo, não os 79 do card). Marque **Abrir a página de
+   cada card** e teste de novo: no HTML anexado o teste avisa o que a coleta completaria pela página de cada card (grupo
+   e cota) e que só o "Testar no site" abre as páginas. Na etapa 5, escolha **Trocar a página no endereço (URL base)** e
+   cole `https://parceiro.exemplo/cartas?page=87`: o número sai sozinho (`…/cartas?page=`) e a prévia mostra as páginas
+   1, 2… até o máximo (o limite da varredura). Salve: a lista mostra "listagem (cards) + página de cada card · URL base +
+   número da página". A coleta de verdade (as páginas `?page=N` até a vazia, a página de cada card, o reaproveitamento na
+   coleta seguinte e a retomada quando o tempo acaba) é coberta pelo `npm test` com um site de teste. No detalhe de uma
+   carta coletada com parcela composta, **Parcelas no site** mostra a composição como estava no anúncio.
+
+   ```html
+   <html><body><div class="lista">
+     <div class="oferta-box"><span>Administradora Alfa (fictícia)</span><span>Bens imóveis</span><span>Anúncio 1001</span>
+       <div><span>Entrada</span><s>R$ 54.000,00</s> <span>R$ 45.000,00</span></div>
+       <div><span>Prazo</span><span>79</span></div>
+       <div><span>Parcela</span><span>3 x R$ 2.897,00 + 76 x R$ 2.059,30</span></div>
+       <p>Crédito</p><p>R$ 147.000,00</p><a href="/cota/1001">Ver cota</a></div>
+     <div class="oferta-box"><span>Administradora Beta (fictícia)</span><span>Bens móveis</span><span>Anúncio 1002</span>
+       <div><span>Entrada</span><span>R$ 12.000,00</span></div>
+       <div><span>Prazo</span><span>60</span></div>
+       <div><span>Parcela</span><span>R$ 750,00</span></div>
+       <p>Crédito</p><p>R$ 40.000,00</p><a href="/cota/1002">Ver cota</a></div>
+   </div></body></html>
+   ```
+8. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
    o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
    página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".
-8. LP de compra (sem a LP publicada, pelo terminal):
+9. LP de compra (sem a LP publicada, pelo terminal):
    ```bash
    curl -s -X POST http://localhost:3000/api/publico/compra-contemplada -H 'Content-Type: application/json' \
      -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
    ```
    A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
-   cada aprovador recebe Aprovar e Recusar).
-9. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
+   cada aprovador recebe Aprovar e Recusar; com `"email"` no corpo, o vendedor recebe a confirmação "Recebemos a sua carta").
+   Aviso no grupo: em Parceiros › Configuração do módulo › **Aviso das cartas da LP no WhatsApp**, escolha o número do
+   WhatsApp Lite (no modo de teste, conecte com **Simular leitura** do QR Code), cole um link de convite, **Reconhecer**, **Enviar
+   mensagem de teste** e **Salvar configuração**. O envio seguinte pelo terminal aparece em Integrações › Avisos por
+   WhatsApp ("Carta oferecida pela LP") e no histórico da compra (**Aviso no WhatsApp**).
+10. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
    (celular), cada carta vira um cartão com o rótulo de cada valor.
 
 ### M. Demais módulos

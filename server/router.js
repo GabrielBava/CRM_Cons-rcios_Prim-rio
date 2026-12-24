@@ -577,6 +577,7 @@ function createRouter(db) {
   add('DELETE', '/api/contempladas/termos/:id', ({ user, params }) => contColl.removeTerm(db, user, params.id));
   add('GET', '/api/contempladas/compras', ({ user, query }) => contBuy.list(db, user, query));
   add('POST', '/api/contempladas/compras', ({ user, body }) => contBuy.create(db, user, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/compras/aviso-teste', ({ user, body }) => contBuy.noticeTest(db, user, body));
   add('GET', '/api/contempladas/compras/:id', ({ user, params, req }) => contBuy.get(db, user, params.id, { req }));
   add('PATCH', '/api/contempladas/compras/:id', ({ user, params, body }) => contBuy.update(db, user, params.id, body), { bodyLimit: 4.4e6 });
   add('POST', '/api/contempladas/compras/:id/etapa', ({ user, params, body }) => contBuy.setStage(db, user, params.id, body));

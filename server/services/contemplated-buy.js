@@ -28,6 +28,14 @@ const STEPS = [
 const MIMES = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_FILE = 3 * 1024 * 1024;
 const APPROVAL_DAYS = 15;
+// Dados da LP de venda além da carta (situação, origem, contato), só com valores conhecidos: o texto livre do formulário não
+// vai para o e-mail do vendedor nem para o grupo do WhatsApp
+const SITUACOES = { contemplada: 'Contemplada', em_andamento: 'Em andamento', cancelada: 'Cancelada', nao_informada: 'Não informada (a triagem confirma pelo extrato)' };
+const ORIGENS = { propria: 'Carta própria', intermediacao: 'Intermediação' };
+const CONTATOS = { whatsapp: 'WhatsApp', 'ligação': 'ligação', ligacao: 'ligação', 'e-mail': 'e-mail', email: 'e-mail' };
+const HORARIOS = { 'manhã': 'pela manhã', manha: 'pela manhã', tarde: 'à tarde', noite: 'à noite' };
+// Confirmações para o mesmo e-mail em 24 horas: o formulário é público, então o CRM não vira um disparador de e-mails a terceiros
+const CONFIRM_MAX = 3;
 
 const requireBuy = (user) => perms.requireModule(user, 'contemplada_compras');
 const parseJson = (v, d) => {
@@ -40,6 +48,19 @@ const parseJson = (v, d) => {
 };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+/** Primeiro nome para mensagens fora do CRM: só letras (um "nome" com link ou e-mail vira saudação sem nome). */
+const safeFirstName = (n) => {
+  const f = firstName(n);
+  return /^\p{L}[\p{L}'’-]{0,29}$/u.test(f) ? f : '';
+};
+const oneLine = (v, max = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+/** Nome digitado no formulário só se for texto simples (letras e espaços, até 40 caracteres: sem telefone, link nem e-mail). */
+const plainName = (v) => {
+  const t = oneLine(v, 40);
+  return /^\p{L}[\p{L} &'’-]{1,39}$/u.test(t) ? t : null;
+};
+/** Valor de UTM ou da origem para o WhatsApp: só letras, números, "_" e "-" (o WhatsApp transforma "site.com" em link). */
+const slug = (v, max = 40) => String(v ?? '').trim().replace(/[^\w-]+/g, '').slice(0, max) || null;
 const loose = (v) => {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -204,7 +225,7 @@ function get(db, user, id, { req } = {}) {
   const contact = p.contact_id ? db.prepare('SELECT id, code, name FROM contacts WHERE id = ?').get(p.contact_id) : null;
   const meta = parseJson(p.meta, {});
   return {
-    ...p, public_token: undefined, status_label: STATUS[p.status], extract_data: parseJson(p.extract_data, null), meta: { utm: meta.utm || null, pagina: meta.pagina || null },
+    ...p, public_token: undefined, status_label: STATUS[p.status], extract_data: parseJson(p.extract_data, null), meta: { utm: meta.utm || null, pagina: meta.pagina || null, lp: meta.lp || null },
     contact, events, link: p.public_token ? linkUrl(db, req, p.public_token) : null, steps: STEPS, can_approve: canApprove(db, user),
   };
 }
@@ -422,9 +443,197 @@ function approvalEmail(db, p, url) {
   return { subject, html, text };
 }
 
+/** O que a LP de venda informa além da carta (situação, origem, contato, extrato e aceite da privacidade). */
+function lpInfo(body, hasFile) {
+  const key = (v) => String(v ?? '').trim().toLowerCase();
+  const token = (v, max) => String(v ?? '').trim().replace(/[^\w.-]+/g, '').slice(0, max) || null;
+  const sit = key(body.situacao_carta);
+  const at = Date.parse(body.timestamp);
+  return {
+    situacao: SITUACOES[sit] ? sit : sit === 'nao_sei' ? 'nao_informada' : null,
+    origem_carta: ORIGENS[key(body.origem_carta)] ? key(body.origem_carta) : null,
+    contato: CONTATOS[key(body.preferencia_contato)] || null,
+    horario: HORARIOS[key(body.melhor_horario)] || null,
+    origem_lp: slug(body.origem_lp, 60),
+    sem_extrato: !hasFile,
+    termo: token(body.versao_termo, 12),
+    aceite_em: Number.isFinite(at) ? new Date(at).toISOString() : null,
+  };
+}
+
+/**
+ * Administradora para mensagens fora do CRM: o nome do cadastro quando o informado foi reconhecido; senão o informado,
+ * só se for texto simples (letras e espaços, até 40 caracteres: sem número de telefone, link nem e-mail).
+ */
+function knownAdministrator(db, p) {
+  const a = db && p.administrator_id ? db.prepare('SELECT name FROM administrators WHERE id = ?').get(p.administrator_id) : null;
+  if (a) return require('./contemplated-terms').cleanAdminName(a.name) || a.name;
+  return plainName(p.administrator_name);
+}
+
+/** Endereço público do CRM para as imagens dos e-mails, ou null: um "localhost" não abre na caixa de entrada do cliente. */
+const publicBase = (base) => {
+  const b = String(base || '').replace(/\/+$/, '');
+  return /^https?:\/\/[^\s"'<>]+$/.test(b) && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(b) ? b : null;
+};
+
+/**
+ * E-mail ao vendedor confirmando o recebimento: o logo da Vero, o código do envio, o que ele mandou, os próximos passos,
+ * o e-mail da Vero para dúvidas (a caixa que recebe as respostas ao noreply) e, no rodapé, as redes sociais e o site.
+ * Sem links de ação e sem eco do texto livre do formulário (só o primeiro nome, com letras), para o formulário público
+ * não virar um disparador de mensagens. O logo e os ícones das redes saem do próprio CRM (`base`/img): fora de um
+ * endereço público (localhost), o logo vira texto e as redes ficam só com o nome.
+ */
+function sellerEmail(db, p, lp, base = null) {
+  const mailer = require('./mailer');
+  const company = getSetting(db, 'company_name') || 'Vero Consórcios';
+  const contactEmail = mailer.replyTo(db);
+  const img = publicBase(base);
+  const nome = safeFirstName(p.seller_name);
+  const contato = [lp.contato && (lp.contato === 'WhatsApp' ? 'pelo WhatsApp' : `por ${lp.contato}`), lp.horario].filter(Boolean).join(', ');
+  const rows = [
+    ['Código do envio', p.code], ['Situação da carta', SITUACOES[lp.situacao]], ['Origem', ORIGENS[lp.origem_carta]],
+    ['Administradora', knownAdministrator(db, p)], ['Quanto você quer receber', p.asking_price != null ? cont.BRL(p.asking_price) : null],
+    ['Extrato', p.extract_name ? 'recebido' : 'não enviado'], ['Retorno', contato ? contato.charAt(0).toUpperCase() + contato.slice(1) : null],
+  ].filter(([, v]) => v);
+  const steps = [
+    ['Triagem da carta', p.extract_name ? 'O time da Vero avalia a carta a partir dos dados e do extrato.'
+      : 'O time da Vero avalia a carta a partir dos dados enviados. Sem o extrato, a análise é manual e pode levar mais tempo: se puder, tenha o extrato atualizado em mãos para quando o especialista falar com você.'],
+    ['Retorno da análise', `Um especialista fala com você${contato ? ` ${contato},` : ''} com o resultado: se a Vero compra a carta e em quais condições.`],
+  ];
+  const when = new Date(p.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+  const subject = `${company} · Recebemos a sua carta (${p.code})`;
+  const preheader = `Recebemos a sua carta. Guarde o código ${p.code}: ele identifica o seu envio.`;
+  const note = 'O envio não é uma proposta de compra: a compra depende da análise do extrato, das regras da administradora e da validação documental.';
+  const duvidas = `Dúvidas? Fale com a ${company} pelo e-mail ${contactEmail}, informando o código ${p.code}.`;
+  const automatico = 'Este é um e-mail automático: para falar com a Vero, use o endereço acima.';
+  const footer = `Você recebeu este e-mail porque os dados de uma carta de consórcio foram enviados com este endereço pela página da ${company}, em ${when}. Se não foi você, desconsidere esta mensagem. Os dados são usados só para analisar a compra da carta, conforme a Política de Privacidade.`;
+  const site = mailer.VERO_SITE;
+  const siteLabel = site.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  // Logo da Vero (versão azul e branca, para fundo escuro); sem endereço público, o mesmo logo em texto
+  const logo = img
+    ? `<img src="${esc(img)}/img/vero-logo-dark.png" width="174" height="50" alt="${esc(company)}" style="display:block;width:174px;height:50px;border:0;outline:none;text-decoration:none;margin:0 0 22px;color:#E0E1DD;font-size:18px;letter-spacing:3px">`
+    : `<div style="margin:0 0 22px;color:#E0E1DD;line-height:1"><div style="font-size:26px;letter-spacing:5px">VERO</div><div style="margin-top:5px;font-size:9px;letter-spacing:6px;color:#A9B8CB">CONSÓRCIOS</div></div>`;
+  const social = mailer.VERO_SOCIAL.map(([key, label, url]) => `<a href="${esc(url)}" target="_blank" style="display:inline-block;margin:0 3px 8px;padding:8px 14px;border:1px solid #415A77;border-radius:999px;color:#E0E1DD;text-decoration:none;font-size:13px;line-height:16px">${img ? `<img src="${esc(img)}/img/redes/${key}.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;vertical-align:middle;border:0;margin:0 6px 2px 0">` : ''}${esc(label)}</a>`).join('');
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#E0E1DD;font-family:Poppins,'Segoe UI',Arial,sans-serif;color:#0D1B2A">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${esc(preheader)}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#E0E1DD;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden">
+  <tr><td style="background:#0D1B2A;background-image:linear-gradient(135deg,#0D1B2A,#1B263B);padding:30px 34px">
+    ${logo}
+    <div style="font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#778DA9">Venda da sua carta · ${esc(p.code)}</div>
+    <h1 style="margin:8px 0 6px;font-size:22px;line-height:1.3;color:#ffffff;font-weight:600">Recebemos a sua carta${nome ? `, ${esc(nome)}` : ''}!</h1>
+    <p style="margin:0;color:#A9B8CB;font-size:14px;line-height:1.6">Obrigado por enviar a sua carta para a ${esc(company)}. Guarde o código ${esc(p.code)}: ele identifica o seu envio.</p>
+  </td></tr>
+  <tr><td style="padding:24px 34px 6px">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;line-height:1.5">
+      ${rows.map(([k, v]) => `<tr><td style="padding:7px 0;color:#778DA9;width:44%;border-bottom:1px solid #EEF0EC">${esc(k)}</td><td style="padding:7px 0;color:#0D1B2A;font-weight:500;border-bottom:1px solid #EEF0EC">${esc(v)}</td></tr>`).join('')}
+    </table>
+  </td></tr>
+  <tr><td style="padding:22px 34px 4px">
+    <div style="font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#778DA9;margin-bottom:10px">Próximos passos</div>
+    ${steps.map(([t, d], i) => `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#0D1B2A"><strong>${i + 1}. ${esc(t)}.</strong> ${esc(d)}</p>`).join('')}
+    <p style="margin:4px 0 0;font-size:13px;line-height:1.6;color:#415A77">${esc(note)}</p>
+  </td></tr>
+  <tr><td style="padding:20px 34px 28px">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F4F5F2;border:1px solid #E6E8E3;border-radius:14px"><tr><td style="padding:16px 20px;font-size:14px;line-height:1.6;color:#0D1B2A">
+      <strong>Dúvidas?</strong> Fale com a ${esc(company)} pelo e-mail <a href="mailto:${esc(contactEmail)}" style="color:#1B263B;font-weight:600">${esc(contactEmail)}</a>, informando o código ${esc(p.code)}.
+      <div style="margin-top:6px;font-size:12px;line-height:1.5;color:#778DA9">${esc(automatico)}</div>
+    </td></tr></table>
+  </td></tr>
+  <tr><td align="center" style="background:#0D1B2A;background-image:linear-gradient(135deg,#1B263B,#0D1B2A);padding:28px 26px 26px;text-align:center">
+    <div style="font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#E0E1DD;margin-bottom:6px">Acompanhe a Vero nas redes sociais</div>
+    <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#A9B8CB">Conteúdo sobre consórcio, cartas contempladas e planejamento: @veroconsorcios</p>
+    <div>${social}</div>
+    <a href="${esc(site)}" target="_blank" style="display:inline-block;margin-top:10px;padding:11px 24px;border-radius:999px;background:#E0E1DD;color:#0D1B2A;text-decoration:none;font-size:14px;font-weight:600">Visite o site da Vero</a>
+    <div style="margin-top:10px;font-size:12px"><a href="${esc(site)}" target="_blank" style="color:#A9B8CB;text-decoration:none">${esc(siteLabel)}</a></div>
+  </td></tr>
+</table>
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%"><tr><td style="padding:16px 34px 0;font-size:11px;color:#415A77;line-height:1.6">${esc(footer)}</td></tr></table>
+</td></tr></table></body></html>`;
+  const text = `${subject}\n\nOlá${nome ? `, ${nome}` : ''}! Obrigado por enviar a sua carta para a ${company}. Guarde o código ${p.code}: ele identifica o seu envio.\n\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nPróximos passos\n${steps.map(([t, d], i) => `${i + 1}. ${t}. ${d}`).join('\n')}\n\n${note}\n\n${duvidas}\n${automatico}\n\nAcompanhe a Vero nas redes sociais (@veroconsorcios)\n${mailer.VERO_SOCIAL.map(([, label, url]) => `${label}: ${url}`).join('\n')}\nSite: ${site}\n\n${footer}`;
+  return { subject, html, text };
+}
+
+/** Confirmação ao vendedor (quando ele informou o e-mail). Devolve se foi enviada e a nota do histórico da compra. */
+async function confirmSeller(db, p, lp, base = null) {
+  if (!p.seller_email) return { sent: false, note: 'Sem e-mail do vendedor: confirmação não enviada.' };
+  // Mesmo endereço: sem diferença de maiúsculas nem o "+apelido" (vendedor+1@…), que cai na mesma caixa.
+  const same = (e) => String(e || '').trim().toLowerCase().replace(/\+[^@]*(?=@)/, '');
+  const since = new Date(Date.now() - 864e5).toISOString();
+  const recent = db.prepare("SELECT seller_email FROM cont_purchases WHERE origin = 'lp' AND seller_email IS NOT NULL AND created_at >= ?").all(since)
+    .filter((r) => same(r.seller_email) === same(p.seller_email)).length;
+  if (recent > CONFIRM_MAX) return { sent: false, note: `Confirmação ao vendedor não enviada: o mesmo e-mail já recebeu ${CONFIRM_MAX} confirmações nas últimas 24 horas.` };
+  const r = await require('./mailer').sendMail(db, { to: p.seller_email, ...sellerEmail(db, p, lp, base) }).catch((e) => ({ sent: false, reason: 'erro', error: e.message }));
+  if (r.sent) return { sent: true, note: `Confirmação enviada ao vendedor por e-mail (${p.seller_email}).` };
+  return { sent: false, note: r.reason === 'nao_configurado' ? 'Confirmação ao vendedor não enviada: e-mail do CRM não configurado.' : `Confirmação ao vendedor não enviada (${oneLine(r.error || 'erro no envio', 160)}).` };
+}
+
+/**
+ * Aviso da carta no grupo do WhatsApp (equipe): sem telefone nem e-mail do vendedor, com o link para aprovar no CRM. O texto
+ * livre do formulário só entra se for simples (sem link): o resto a equipe vê no CRM.
+ */
+function noticeText(p, lp, meta, base, db = null) {
+  const utm = meta?.utm || {};
+  const camp = [utm.utm_source, utm.utm_campaign].map((v) => slug(v)).filter(Boolean).join(' / ');
+  const adm = knownAdministrator(db, p) || (p.administrator_name ? 'informada (confira no CRM)' : null);
+  const nome = safeFirstName(p.seller_name);
+  const contato = [lp.contato, lp.horario].filter(Boolean).join(', ');
+  const lines = [
+    `📥 *CARTA OFERECIDA PELA LP* · ${p.code}`, '',
+    lp.situacao ? `*Situação:* ${SITUACOES[lp.situacao]}` : null,
+    lp.origem_carta ? `*Origem:* ${ORIGENS[lp.origem_carta].toLowerCase()}` : null,
+    adm ? `*Administradora:* ${adm}` : null,
+    p.credit != null ? `*Crédito:* ${cont.BRL(p.credit)}` : null,
+    p.asking_price != null ? `*Quer receber:* ${cont.BRL(p.asking_price)}` : null,
+    p.extract_name ? '*Extrato:* anexado ao e-mail de aprovação' : '⚠️ *Sem extrato:* triagem manual',
+    `*Vendedor:* ${nome || 'nome no CRM'}${contato ? ` · prefere ${contato}` : ''}`,
+    lp.origem_lp || camp ? `*Origem do envio:* ${[lp.origem_lp, camp].filter(Boolean).join(' · ')}` : null,
+    '', `Aprovar ou recusar: pelo e-mail dos aprovadores ou no CRM, em Contemplada › Compras: ${base}/#/contemplada/compras?status=pendente`,
+  ];
+  return lines.filter((l) => l !== null).join('\n');
+}
+
+/**
+ * Aviso no grupo do WhatsApp escolhido em Contemplada › Configuração: entra na fila de avisos por WhatsApp e sai na hora;
+ * se falhar, a fila tenta de novo (até 3 vezes em 6 horas). Devolve a nota do histórico da compra (null: aviso desligado).
+ */
+async function groupNotice(db, p, lp, meta, base) {
+  const cfg = cont.config(db).aviso_lp;
+  if (!cfg.ativo || !cfg.instance_id || !cfg.group_jid) return null;
+  const waauto = require('./waautomation');
+  const group = cfg.group_name ? `no grupo "${cfg.group_name}"` : 'no grupo';
+  const id = waauto.enqueueChat(db, 'compra_lp', cfg.group_jid, noticeText(p, lp, meta, base, db));
+  if (!id) return { ok: false, note: 'Aviso no WhatsApp não entrou na fila de envio.' };
+  await waauto.flush(db).catch((e) => console.error('Falha ao enviar os avisos por WhatsApp:', e.message));
+  const row = db.prepare('SELECT status, error FROM wa_automation_log WHERE id = ?').get(id) || {};
+  if (row.status === 'enviada' || row.status === 'simulada') return { ok: true, note: `Aviso enviado ${group} do WhatsApp${row.status === 'simulada' ? ' (modo de teste)' : ''}.` };
+  if (row.status === 'falhou') return { ok: false, note: `Aviso ${group} do WhatsApp falhou (${oneLine(row.error, 160)}). O CRM tenta de novo até 3 vezes nas próximas 6 horas (Integrações › Avisos por WhatsApp).` };
+  if (row.status === 'sem_canal') return { ok: false, note: `Aviso ${group} do WhatsApp não enviado: ${oneLine(row.error, 160)}` };
+  return { ok: true, note: `Aviso ${group} do WhatsApp na fila de envio.` };
+}
+
+/** Teste do aviso das cartas da LP: manda uma mensagem no grupo (o reconhecido na tela, mesmo sem salvar, ou o salvo). */
+async function noticeTest(db, user, body = {}) {
+  if (user.role !== 'admin') throw forbidden('Só o administrador testa o aviso das cartas da LP.');
+  const cfg = cont.config(db).aviso_lp;
+  const instanceId = body.instance_id ? Number(body.instance_id) : cfg.instance_id;
+  const jid = String(body.group_jid || cfg.group_jid || '').trim();
+  if (!instanceId) throw badRequest('Escolha o número do WhatsApp Lite.');
+  if (!/^[\d-]+@g\.us$/.test(jid)) throw badRequest('Reconheça o grupo pelo link de convite antes de testar.');
+  const text = '✅ *Teste do aviso das cartas da LP*\n\nA partir de agora, cada carta oferecida pela LP de venda de carta contemplada chega neste grupo: situação, administradora, valores, se veio o extrato e o link para aprovar no CRM.';
+  const r = await require('./walite').sendToChat(db, instanceId, jid, text);
+  db.prepare('INSERT INTO wa_automation_log (kind, phone, body, status, wamid, attempts, created_at, sent_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+    .run('compra_lp_teste', jid, text, r.simulated ? 'simulada' : 'enviada', r.wamid || null, nowIso(), nowIso());
+  audit(db, user, 'contemplada_config', null, 'aviso_lp_teste', { grupo: body.group_name || cfg.group_name || jid });
+  return { ok: true, simulated: !!r.simulated };
+}
+
 /**
  * Formulário da LP de compra (público): grava a oferta como "aguardando aprovação" e manda o e-mail de aprovação a cada
  * aprovador (link pessoal). Armadilha para robôs (campo "website"), aceite da privacidade e limite de envios por IP.
+ * Depois: a confirmação ao vendedor por e-mail e o aviso no grupo do WhatsApp (quando configurado).
  */
 async function lpIntake(db, body, { ip, req } = {}) {
   rateLimit(ip || 'local');
@@ -441,7 +650,8 @@ async function lpIntake(db, body, { ip, req } = {}) {
   const file = body.extrato ? fileInput(body.extrato) : null;
   if (!o.credit && !o.administrator_name && !file) throw badRequest('Informe a administradora e o crédito da carta, ou envie o extrato.');
   const utm = body.utm && typeof body.utm === 'object' ? Object.fromEntries(Object.entries(body.utm).slice(0, 12).map(([k, v]) => [String(k).slice(0, 30), String(v ?? '').slice(0, 200)])) : null;
-  const meta = { utm, pagina: clean(body.pagina)?.slice(0, 300) || null, ip: ip ? sha256(String(ip)).slice(0, 16) : null };
+  const lp = lpInfo(body, !!file);
+  const meta = { utm, pagina: clean(body.pagina)?.slice(0, 300) || null, ip: ip ? sha256(String(ip)).slice(0, 16) : null, lp };
   const now = nowIso();
   const expires = new Date(Date.now() + APPROVAL_DAYS * 864e5).toISOString();
   const approvers = approverEmails(db);
@@ -469,13 +679,23 @@ async function lpIntake(db, body, { ip, req } = {}) {
     if (r.sent) sent++;
   }
   event(db, res.id, 'email_aprovacao', sent ? `E-mail de aprovação enviado a ${sent} aprovador(es).` : 'E-mail de aprovação não enviado (e-mail do CRM não configurado ou com erro): aprove pela tela do CRM.');
+  // Confirmação ao vendedor e aviso no grupo do WhatsApp: nenhum dos dois impede a entrada da carta
+  const [conf, aviso] = await Promise.all([
+    confirmSeller(db, p, lp, base).catch((e) => ({ sent: false, note: `Confirmação ao vendedor não enviada (${oneLine(e.message, 160)}).` })),
+    groupNotice(db, p, lp, meta, base).catch((e) => ({ ok: false, note: `Aviso no WhatsApp não enviado (${oneLine(e.message, 160)}).` })),
+  ]);
+  event(db, res.id, 'email_vendedor', conf.note);
+  if (aviso) event(db, res.id, 'whatsapp_aviso', aviso.note);
   // Aviso interno só para os administradores (quem aprova), para não depender só do e-mail
   const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all().map((r) => r.id);
   require('./notifications').notify(db, admins, {
     kind: 'contemplada_compra', title: `Carta oferecida pela LP aguardando aprovação (${res.code})`,
     body: `${firstName(p.seller_name)} · ${p.administrator_name || 'administradora não informada'}${p.credit ? ` · ${cont.BRL(p.credit)}` : ''}`, link: '#/contemplada/compras?status=pendente', level: 'info',
   });
-  return { ok: true, codigo: res.code };
+  if (aviso && !aviso.ok) {
+    require('./notifications').notify(db, admins, { kind: 'contemplada_compra', title: `Aviso da carta ${res.code} no WhatsApp não saiu`, body: aviso.note, link: '#/contemplada/compras?status=pendente', level: 'warn' });
+  }
+  return { ok: true, codigo: res.code, confirmacao_email: conf.sent === true };
 }
 
 /* ------------------------- Proposta de compra (link) ------------------------- */
@@ -681,5 +901,5 @@ async function readExtract(db, user, body = {}) {
 
 module.exports = {
   STATUS, FLOW, STEPS, list, get, create, update, setStage, decide, decisionInfo, decideByToken, lpIntake, ensureLink, publicOffer, acceptOffer,
-  extractFile, readExtract, textExtract, cleanExtract, fileInput,
+  extractFile, readExtract, textExtract, cleanExtract, fileInput, noticeTest, sellerEmail, noticeText, lpInfo,
 };

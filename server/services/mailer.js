@@ -1,16 +1,37 @@
 'use strict';
 /**
- * E-mails da Vero Consórcios (remetente padrão noreply@veroconsorciosbr.com.br): ficha cadastral e R1 agendada.
+ * E-mails da Vero Consórcios (remetente padrão noreply@veroconsorciosbr.com.br): ficha cadastral, R1 agendada e,
+ * pelos outros módulos, a confirmação da venda de carta ao vendedor e os avisos internos.
+ * Todos saem com "Responder para" (Reply-To) na caixa da empresa (padrão admin@veroconsorciosbr.com.br): se o cliente
+ * responder ao noreply, a resposta chega ao time.
  *
  * Envio por SMTP (cliente mínimo, sem dependências): TLS direto (porta 465), STARTTLS (587) ou sem criptografia
  * (somente para servidores locais de teste). A senha fica cifrada no banco. Sem SMTP configurado, o CRM devolve o
  * e-mail pronto (HTML e texto) para o especialista enviar pelo próprio programa de e-mail.
  */
-const { HttpError, badRequest, clean, nowIso, sealSecret, openSecret, normalizeEmail } = require('../util');
+const { HttpError, badRequest, clean, nowIso, sealSecret, openSecret, normalizeEmail, isValidEmail } = require('../util');
 const { getSetting } = require('../db');
 const { audit } = require('../core');
 
 const DEFAULT_FROM = 'noreply@veroconsorciosbr.com.br';
+const DEFAULT_REPLY_TO = 'admin@veroconsorciosbr.com.br';
+/** Endereço válido (sem espaços nem quebras de linha, que virariam cabeçalhos extras) ou null. */
+const mailOrNull = (v) => {
+  const e = normalizeEmail(v);
+  return e && isValidEmail(e) ? e : null;
+};
+
+/** Caixa que recebe as respostas ao noreply; os e-mails ao cliente a mostram como o e-mail da Vero para dúvidas. */
+const replyTo = (db, c = getSetting(db, 'smtp') || {}) => mailOrNull(process.env.SMTP_REPLY_TO) || mailOrNull(c.reply_to) || DEFAULT_REPLY_TO;
+
+/** Site e redes sociais da Vero (os mesmos do rodapé das LPs), no rodapé dos e-mails ao cliente. */
+const VERO_SITE = 'https://veroconsorciosbr.com.br/';
+const VERO_SOCIAL = [
+  ['instagram', 'Instagram', 'https://www.instagram.com/veroconsorcios/'],
+  ['facebook', 'Facebook', 'https://www.facebook.com/profile.php?id=61595209915390'],
+  ['linkedin', 'LinkedIn', 'https://www.linkedin.com/company/veroconsorcios'],
+  ['youtube', 'YouTube', 'https://www.youtube.com/@veroconsorcios'],
+];
 
 function smtpConfig(db) {
   const c = getSetting(db, 'smtp') || {};
@@ -22,6 +43,7 @@ function smtpConfig(db) {
     password: process.env.SMTP_PASSWORD || openSecret(c.password_enc) || '',
     from_email: process.env.SMTP_FROM || c.from_email || DEFAULT_FROM,
     from_name: process.env.SMTP_FROM_NAME || c.from_name || getSetting(db, 'company_name') || 'Vero Consórcios',
+    reply_to: replyTo(db, c),
   };
 }
 const configured = (cfg) => !!(cfg.host && cfg.from_email);
@@ -37,6 +59,7 @@ function smtpStatus(db, user) {
     has_password: user.role === 'admin' ? !!cfg.password : undefined,
     from_email: cfg.from_email,
     from_name: cfg.from_name,
+    reply_to: cfg.reply_to,
     from_env: !!process.env.SMTP_HOST,
   };
 }
@@ -49,6 +72,12 @@ function saveSmtp(db, user, data) {
   const security = data.security || cur.security || 'tls';
   if (!['tls', 'starttls', 'none'].includes(security)) throw badRequest('Segurança: tls, starttls ou none.');
   const from = data.from_email !== undefined ? normalizeEmail(data.from_email) || DEFAULT_FROM : cur.from_email || DEFAULT_FROM;
+  // "Responder para": vazio volta ao padrão (admin@); endereço inválido é recusado
+  let replyTo = mailOrNull(cur.reply_to) || DEFAULT_REPLY_TO;
+  if (data.reply_to !== undefined) {
+    replyTo = clean(data.reply_to) ? mailOrNull(data.reply_to) : DEFAULT_REPLY_TO;
+    if (!replyTo) throw badRequest('E-mail para as respostas inválido.');
+  }
   const next = {
     host: data.host !== undefined ? clean(data.host) || '' : cur.host || '',
     port, security,
@@ -56,9 +85,10 @@ function saveSmtp(db, user, data) {
     password_enc: data.password ? sealSecret(String(data.password)) : data.password === '' && data.clear_password ? null : cur.password_enc || null,
     from_email: from,
     from_name: data.from_name !== undefined ? clean(data.from_name) || '' : cur.from_name || '',
+    reply_to: replyTo,
   };
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('smtp', JSON.stringify(next));
-  audit(db, user, 'settings', null, 'smtp_configurado', { host: next.host, remetente: next.from_email });
+  audit(db, user, 'settings', null, 'smtp_configurado', { host: next.host, remetente: next.from_email, respostas: next.reply_to });
   return smtpStatus(db, user);
 }
 
@@ -69,7 +99,7 @@ const encWord = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const wrap76 = (s) => s.replace(/.{1,76}/g, (m) => `${m}\r\n`);
 
 /** Mensagem MIME (texto + HTML e anexos opcionais), em base64 para não depender de 8BITMIME. */
-function buildMime({ fromName, fromEmail, to, subject, text, html, attachments = [] }) {
+function buildMime({ fromName, fromEmail, replyTo, to, subject, text, html, attachments = [] }) {
   const id = () => `vero-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const alt = id();
   const domain = fromEmail.split('@')[1] || 'localhost';
@@ -89,6 +119,7 @@ function buildMime({ fromName, fromEmail, to, subject, text, html, attachments =
   ];
   const head = [
     `From: ${encWord(fromName)} <${fromEmail}>`,
+    ...(replyTo && replyTo !== fromEmail ? [`Reply-To: <${replyTo}>`] : []),
     `To: <${to}>`,
     `Subject: ${encWord(subject)}`,
     `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
@@ -184,7 +215,7 @@ function smtpSend(cfg, { to, subject, text, html, attachments }) {
         await cmd(`MAIL FROM:<${cfg.from_email}>`, [250]);
         await cmd(`RCPT TO:<${to}>`, [250, 251]);
         await cmd('DATA', [354]);
-        const mime = buildMime({ fromName: cfg.from_name, fromEmail: cfg.from_email, to, subject, text, html, attachments }).replace(/^\./gm, '..');
+        const mime = buildMime({ fromName: cfg.from_name, fromEmail: cfg.from_email, replyTo: cfg.reply_to, to, subject, text, html, attachments }).replace(/^\./gm, '..');
         await cmd(`${mime}\r\n.`, [250]);
         await cmd('QUIT', [221]).catch(() => {});
         clearTimeout(timer);
@@ -338,4 +369,7 @@ function icsInvite({ uid, title, description, start, end, url, organizerName, or
   ].filter(Boolean).join('\r\n');
 }
 
-module.exports = { smtpConfig, smtpStatus, saveSmtp, sendMail, smtpSend, buildMime, fichaEmail, fichaWhatsapp, r1Email, icsInvite, DEFAULT_FROM };
+module.exports = {
+  smtpConfig, smtpStatus, saveSmtp, sendMail, smtpSend, buildMime, fichaEmail, fichaWhatsapp, r1Email, icsInvite, replyTo,
+  DEFAULT_FROM, DEFAULT_REPLY_TO, VERO_SITE, VERO_SOCIAL,
+};

@@ -1549,8 +1549,9 @@ const ADDED_COLUMNS = {
     // Identificador da conta Google (presença no Meet) e permissões concedidas
     ['google_sub', 'TEXT'], ['google_scopes', 'TEXT'],
   ],
-  // Contemplada: navegação da listagem (nenhuma, rolar, proxima, carregar_mais) e o XPath do botão
-  cont_sources: [['nav_mode', 'TEXT'], ['nav_xpath', 'TEXT']],
+  // Contemplada: navegação da listagem (nenhuma, rolar, proxima, carregar_mais, endereco) com o XPath do botão ou a URL
+  // padrão das páginas; tipo da página (tabela ou listagem de cards) e abrir a página de cada card para completar
+  cont_sources: [['nav_mode', 'TEXT'], ['nav_xpath', 'TEXT'], ['nav_url', 'TEXT'], ['page_kind', 'TEXT'], ['card_open', 'INTEGER NOT NULL DEFAULT 0']],
   teams: [['leader_id', 'INTEGER REFERENCES users(id)']],
   pipeline_stages: [['key', 'TEXT'], ['playbook', 'TEXT'], ['rot_days', 'INTEGER'], ['training_id', 'INTEGER']],
   tasks: [

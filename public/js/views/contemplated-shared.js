@@ -362,6 +362,7 @@ export async function openLetter(id, ctx) {
         <div><span>No estoque desde</span>${fmtDateTime(l.first_seen_at)}</div>
         <div><span>Confiança da leitura</span>${l.confidence != null ? html`${l.confidence}/100 ${l.confidence < 70 ? html`<span class="badge warn">conferir</span>` : ''}` : '—'}</div>
         <div><span>Custo total</span>${pct(l.total_cost_pct, 1)} do crédito</div>
+        ${l.composition ? html`<div><span>Parcelas no site</span>${l.composition.text}<small class="muted">Parcela pela média ponderada das ${l.composition.count} parcelas e prazo de ${l.composition.term} meses (o maior).</small></div>` : ''}
         <div><span>Observações</span>${l.notes || '—'}</div>
       </div>
       <div class="ct-sum-actions">

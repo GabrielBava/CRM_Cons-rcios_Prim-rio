@@ -4,6 +4,8 @@
  *
  * Cada parceiro (site) tem o login, se precisar, e uma ou mais configurações de coleta (por página ou segmento):
  * endereço, paginação, o caminho da lista de cartas e o caminho de cada campo (XPath no HTML ou caminho no JSON).
+ * Na página do tipo "listagem" (cards), os cards e os campos são reconhecidos sozinhos (contemplated-cards.js) e, se
+ * ligado, o coletor abre a página de cada card para completar o que faltou.
  *
  * Rotina diária (05h, antes do time abrir o CRM às 8h): bruto → normalização → deduplicação → qualificação (confiança
  * 0–100) → gravação idempotente (chave do parceiro ou assinatura) com histórico → alertas.
@@ -20,6 +22,7 @@ const hx = require('./htmlxpath');
 const scrape = require('./contemplated-scrape');
 const cont = require('./contemplated');
 const terms = require('./contemplated-terms');
+const cardsLib = require('./contemplated-cards');
 
 const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
 const FIELDS = {
@@ -75,7 +78,11 @@ const publicPartner = (p) => ({
   login_extra: p.login_extra, login_token_path: p.login_token_path, login_token_header: p.login_token_header, login_token_prefix: p.login_token_prefix,
   login_steps: p.login_steps, headers: p.headers, active: !!p.active, created_at: p.created_at, updated_at: p.updated_at,
 });
-const publicSource = (s) => ({ ...s, fields: parseJson(s.fields, {}), active: !!s.active, nav_mode: s.nav_mode || 'nenhuma' });
+const publicSource = (s) => ({
+  ...s, fields: parseJson(s.fields, {}), active: !!s.active, nav_mode: s.nav_mode || 'nenhuma', page_kind: s.page_kind || 'tabela', card_open: !!s.card_open,
+});
+/** Página do tipo listagem (cards): só na página HTML. */
+const isListing = (src) => src.mode !== 'json' && src.page_kind === 'listagem';
 
 /** Parceiros com as configurações, a última coleta de cada uma e a fila (a senha nunca volta para a tela). */
 function overview(db, user) {
@@ -88,7 +95,7 @@ function overview(db, user) {
   const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'manual' AND status IN ('disponivel','reservada')").get().n;
   const htmls = db.prepare('SELECT source_id, name, size, created_at FROM cont_source_html').all();
   return {
-    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES,
+    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES, page_kinds: cardsLib.PAGE_KINDS,
     partners: partners.map((p) => ({
       ...publicPartner(p),
       sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id), html: htmls.find((h) => h.source_id === s.id) || null })),
@@ -195,6 +202,14 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
     o.method = m;
   }
   for (const f of ['body', 'page_param', 'item_path']) if (data[f] !== undefined) o[f] = clean(data[f]);
+  // A coluna não aceita vazio (null): na listagem, o XPath do card é opcional
+  if (o.item_path === null) o.item_path = '';
+  if (data.page_kind !== undefined) {
+    const k = data.page_kind || 'tabela';
+    if (!cardsLib.PAGE_KINDS[k]) throw badRequest('Tipo da página: tabela ou listagem (cards).');
+    o.page_kind = k;
+  }
+  if (data.card_open !== undefined) o.card_open = data.card_open === true || data.card_open === 'true' || data.card_open === 1 || data.card_open === '1' ? 1 : 0;
   if (data.headers !== undefined) {
     const t = clean(typeof data.headers === 'object' && data.headers ? JSON.stringify(data.headers) : data.headers);
     if (t && !parseJson(t, null)) throw badRequest('Cabeçalhos: use JSON, ex.: {"Accept": "application/json"}.');
@@ -204,10 +219,12 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
   if (data.max_pages !== undefined) o.max_pages = Math.max(1, Math.min(100, Number(data.max_pages) || 1));
   if (data.nav_mode !== undefined) {
     const nav = data.nav_mode || 'nenhuma';
-    if (!scrape.NAV_MODES[nav]) throw badRequest('Navegação: sem nenhuma ação, rolar para baixo, botão de próxima página ou botão de carregar mais.');
+    if (!scrape.NAV_MODES[nav]) throw badRequest('Navegação: sem nenhuma ação, rolar para baixo, botão de próxima página, botão de carregar mais ou trocar a página no endereço.');
     o.nav_mode = nav;
   }
   if (data.nav_xpath !== undefined) o.nav_xpath = clean(data.nav_xpath);
+  // URL padrão das páginas: o endereço com o número da página no fim vira a base (…?page=87 → …?page=)
+  if (data.nav_url !== undefined) o.nav_url = data.nav_url ? scrape.addressBase(clean(data.nav_url) || '') || null : null;
   // Navegação ligada sem o máximo informado: 10 páginas (com 1, a coleta não sairia da primeira página)
   if (o.nav_mode && o.nav_mode !== 'nenhuma' && o.max_pages === undefined && (before?.max_pages ?? 1) <= 1) o.max_pages = 10;
   if (data.fields !== undefined) {
@@ -236,10 +253,16 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
   const m = { mode: 'html', ...(before || {}), ...o };
   if (!m.name) throw badRequest('Dê um nome à configuração (ex.: "Imóveis" ou "Veículos").');
   if (!m.url) throw badRequest('Informe o endereço da lista de cartas.');
-  if (!m.item_path && !lenient) throw badRequest(m.mode === 'json' ? 'Informe o caminho da lista no JSON (ex.: data.cartas).' : 'Informe o XPath de cada carta na página (ex.: //div[contains(@class,"carta")]).');
+  // Listagem (cards): os cards e os campos são reconhecidos pelos nomes; o XPath do card e os campos são opcionais
+  const listing = isListing(m);
+  if (!m.item_path && !lenient && !listing) throw badRequest(m.mode === 'json' ? 'Informe o caminho da lista no JSON (ex.: data.cartas).' : 'Informe o XPath de cada carta na página (ex.: //div[contains(@class,"carta")]).');
   const fields = parseJson(m.fields, {});
-  if (!lenient) for (const k of REQUIRED) if (!fields[k]) throw badRequest(`Informe o caminho do campo "${FIELDS[k]}".`);
+  if (!lenient && !listing) for (const k of REQUIRED) if (!fields[k]) throw badRequest(`Informe o caminho do campo "${FIELDS[k]}".`);
   const nav = m.nav_mode || 'nenhuma';
+  if (nav === 'endereco') {
+    if (!m.nav_url && !lenient) throw badRequest('Informe a URL padrão das páginas (o endereço sem o número da página, ex.: https://site.com.br/cartas?page=).');
+    if (m.nav_url) checkUrl(scrape.addressUrl(m.nav_url, m.page_start ?? 1), 'URL padrão das páginas');
+  }
   if (nav === 'proxima' || nav === 'carregar_mais') {
     if (m.mode === 'json') throw badRequest('Os botões de próxima página e de carregar mais valem para a página HTML. Na API JSON, use a numeração ({pagina}) no endereço.');
     if (!m.nav_xpath && !lenient) throw badRequest(`Informe o XPath do botão de ${nav === 'proxima' ? 'próxima página' : 'carregar mais'}.`);
@@ -287,7 +310,7 @@ function saveSource(db, user, partnerId, id, data) {
     const p = db.prepare('SELECT id FROM cont_partners WHERE id = ?').get(Number(partnerId));
     if (!p) throw notFound('Parceiro não encontrado.');
     const o = sourceInput(db, data);
-    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
+    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', item_path: '', page_kind: 'tabela', card_open: 0, ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
     const cols = Object.keys(full);
     const r = db.prepare(`INSERT INTO cont_sources (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
     const newId = Number(r.lastInsertRowid);
@@ -432,8 +455,11 @@ async function openSession(partner, log = () => {}) {
 
 /* ------------------------- Leitura e normalização ------------------------- */
 
-const hasPaging = (src) => /\{(page|pagina)\}/.test(src.url) || /\{(page|pagina)\}/.test(src.body || '') || !!src.page_param;
+const byAddress = (src) => src.nav_mode === 'endereco' && !!src.nav_url;
+const hasPaging = (src) => byAddress(src) || /\{(page|pagina)\}/.test(src.url) || /\{(page|pagina)\}/.test(src.body || '') || !!src.page_param;
 function pageUrl(src, page) {
+  // Trocar a página no endereço: a URL padrão com o número da página (…?page=1, …?page=2…)
+  if (byAddress(src)) return scrape.addressUrl(src.nav_url, page);
   if (/\{(page|pagina)\}/.test(src.url)) return src.url.replace(/\{(page|pagina)\}/g, String(page));
   if (src.page_param) {
     const x = new URL(src.url);
@@ -448,7 +474,7 @@ function pageUrl(src, page) {
  * copiados do navegador são ajustados (todas as linhas da tabela, campos lidos dentro de cada carta; ver
  * contemplated-scrape.js). prevPlan: o modelo da primeira página, para a continuação que vem só com o trecho das cartas.
  */
-function extractItems(src, text, { prevPlan = null, contentType = '' } = {}) {
+function extractItems(src, text, { prevPlan = null, contentType = '', pageUrl: url = '', admins = [] } = {}) {
   const fields = parseJson(src.fields, {});
   if (src.mode === 'json') {
     const data = parseJson(text, undefined);
@@ -480,6 +506,12 @@ function extractItems(src, text, { prevPlan = null, contentType = '' } = {}) {
   // Continuação em JSON com o HTML das cartas dentro (ex.: {"html": "<tr>…</tr>"})
   if (prevPlan && (/json/i.test(contentType) || /^\s*[[{]/.test(text))) body = scrape.htmlFromJson(text) || text;
   const doc = hx.parseHtml(body);
+  // Listagem (cards): apanhado geral (os cards e o link de cada um) e apanhado de cada card (campos pelos nomes)
+  if (isListing(src)) {
+    const r = cardsLib.readListing(doc, { itemPath: src.item_path, fields, prevPlan, pageUrl: url || src.url, labels: FIELDS, admins });
+    const eff = scrape.effective(r.plan, fields);
+    return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: { ...eff, item_path: r.plan.item_path }, cards: r.cards };
+  }
   let r;
   try {
     r = scrape.readHtml(doc, src.item_path, fields, { prevPlan, labels: FIELDS });
@@ -511,10 +543,23 @@ const parseIntLoose = (s) => {
   const m = String(s ?? '').match(/\d{1,4}/);
   return m ? Number(m[0]) : null;
 };
-/** "120 x R$ 1.500,00" → { term: 120, installment: 1500 } */
+/**
+ * Parcelas juntas: "120 x R$ 1.500,00" → { term: 120, installment: 1500 }. Composição ("3 x R$ 2.897,00 + 76 x
+ * R$ 2.059,30"): a parcela é a média ponderada pelo número de parcelas de cada faixa e o prazo é o maior número de
+ * parcelas → { term: 76, installment: 2091.11, parts: [{ n: 3, value: 2897 }, { n: 76, value: 2059.3 }] }.
+ */
 function parseParcelas(s) {
-  const m = String(s ?? '').match(/(\d{1,4})\s*(?:x|×|parcelas?\s*de)\s*(?:de\s*)?(R\$\s*)?(\d[\d.,]*(?:\s*mil)?)/i);
-  return m ? { term: Number(m[1]), installment: parseMoney(m[3]) } : null;
+  const parts = [];
+  for (const m of String(s ?? '').matchAll(/(\d{1,4})\s*(?:x|×|parcelas?\s*de)\s*(?:de\s*)?(?:R\$\s*)?(\d[\d.,]*\d(?:\s*mil)?|\d)/gi)) {
+    const n = Number(m[1]);
+    const value = parseMoney(m[2]);
+    if (n > 0 && value != null) parts.push({ n, value });
+  }
+  if (!parts.length) return null;
+  if (parts.length === 1) return { term: parts[0].n, installment: parts[0].value };
+  const count = parts.reduce((t, p) => t + p.n, 0);
+  const installment = Math.round((parts.reduce((t, p) => t + p.n * p.value, 0) / count) * 100) / 100;
+  return { term: Math.max(...parts.map((p) => p.n)), installment, parts };
 }
 function parseSegment(s) {
   const f = cont.fold(s);
@@ -528,7 +573,8 @@ function parseSegment(s) {
 function parseStatus(s) {
   const f = cont.fold(s);
   if (!f) return null;
-  if (/reserv/.test(f)) return 'reservada';
+  // "Em negociação" (não "negociável" nem "disponível para negociação")
+  if (/reserv|em negociac|negociac\w* em andamento/.test(f)) return 'reservada';
   if (/vendid/.test(f)) return 'vendida';
   if (/indispon|esgot|bloque|suspens/.test(f)) return 'indisponivel';
   if (/dispon|livre|ativ|venda/.test(f)) return 'disponivel';
@@ -544,17 +590,20 @@ function normalizeItem(db, raw, src, adminCache) {
   if (!adminCache.rules) adminCache.rules = terms.load(db);
   const credit = parseMoney(raw.credito);
   const entry = parseMoney(raw.entrada);
+  // Parcelas juntas ("120 x R$ 1.500,00") no campo da parcela, das parcelas ou do prazo
+  const combos = ['parcela', 'parcelas', 'prazo'].map((k) => (raw[k] ? parseParcelas(raw[k]) : null));
   let term = raw.prazo ? parseIntLoose(raw.prazo) : null;
-  let inst = raw.parcela ? parseMoney(raw.parcela) : null;
-  const combo = raw.parcelas ? parseParcelas(raw.parcelas) : null;
-  if (combo) {
-    if (term == null) term = combo.term;
-    if (inst == null) inst = combo.installment;
+  let inst = raw.parcela && !combos[0] ? parseMoney(raw.parcela) : null;
+  // Composição ("3 x R$ 2.897,00 + 76 x R$ 2.059,30"): parcela pela média ponderada e o maior prazo
+  const composite = combos.find((c) => c && c.parts);
+  if (composite) {
+    term = composite.term;
+    inst = composite.installment;
   }
-  // Campo de prazo no formato "120 x R$ 1.500,00"
-  if (inst == null && raw.prazo) {
-    const c2 = parseParcelas(raw.prazo);
-    if (c2) inst = c2.installment;
+  for (const c of combos) {
+    if (!c) continue;
+    if (term == null) term = c.term;
+    if (inst == null) inst = c.installment;
   }
   const balance = raw.saldo ? parseMoney(raw.saldo) : null;
   if (!(credit > 0)) return { ok: false, reason: 'sem crédito' };
@@ -800,10 +849,11 @@ function followRequest(session, src, nx) {
 
 /**
  * Navegação efetiva da configuração: a numeração ({pagina} ou parâmetro da página) vale em "sem nenhuma ação" e em
- * "rolar para baixo"; os botões (próxima página, carregar mais) só na página HTML.
+ * "rolar para baixo"; os botões (próxima página, carregar mais) só na página HTML; "trocar a página no endereço" lê a
+ * URL padrão com 1, 2, 3… até o máximo de páginas (HTML ou JSON).
  */
 function navigation(src) {
-  const nav = src.nav_mode || 'nenhuma';
+  const nav = src.nav_mode === 'endereco' && !src.nav_url ? 'nenhuma' : src.nav_mode || 'nenhuma';
   const numbering = hasPaging(src);
   const buttons = src.mode !== 'json' && (nav === 'proxima' || nav === 'carregar_mais');
   const scroll = src.mode !== 'json' && nav === 'rolar' && !numbering;
@@ -834,10 +884,85 @@ function nextOf(src, nav, ex, res, last, n) {
 /** Chave curta de uma carta lida (para não contar duas vezes a carta que reaparece na página seguinte). */
 const seenKey = (n, raw) => sha256(n.ok ? `k:${n.key}` : `r:${JSON.stringify(raw)}`).slice(0, 12);
 
+/* ------------------------- Página de cada card (listagem) ------------------------- */
+
+// Páginas de card abertas por coleta (as já abertas antes, com o card igual na lista, são reaproveitadas)
+const CARD_OPEN_MAX = 150;
+// Campos que fazem abrir a página do card quando faltam
+const CARD_NEED = ['credito', 'entrada', 'prazo', 'parcela', 'administradora', 'segmento', 'grupo', 'cota'];
+const hasField = (raw, k) => !!raw[k] || ((k === 'prazo' || k === 'parcela') && !!raw.parcelas);
+const cardMissing = (raw) => CARD_NEED.filter((k) => !hasField(raw, k));
+const opensCards = (src) => isListing(src) && !!src.card_open;
+/** Nomes de administradora do CRM (cadastro e base de termos), para reconhecer o nome solto no card. */
+function knownAdmins(db) {
+  const a = db.prepare('SELECT name FROM administrators WHERE active = 1').all().map((r) => r.name);
+  const t = db.prepare("SELECT term, replacement FROM cont_terms WHERE kind = 'administradora'").all().flatMap((r) => [r.term, r.replacement]);
+  return [...new Set([...a, ...t].filter(Boolean))];
+}
+/** Completa o card com o que a página dele trouxe (só os campos vazios; o código fica o da lista). */
+function fillCard(raw, det) {
+  const got = {};
+  for (const [k, v] of Object.entries(det || {})) {
+    if (!v || k === 'codigo' || k === 'link' || !FIELDS[k] || hasField(raw, k)) continue;
+    if (k === 'parcelas' && (raw.parcela || raw.prazo)) continue;
+    raw[k] = v;
+    got[k] = v;
+  }
+  return got;
+}
+const cardKey = (raw) => (raw.codigo ? `c:${raw.codigo}` : raw.link ? `l:${raw.link}` : null);
+const listSig = (raw) => sha256(JSON.stringify(Object.keys(raw).filter((k) => !k.startsWith('_')).sort().map((k) => [k, raw[k]]))).slice(0, 16);
+
+/**
+ * Abre a página de cada card da lista que está sem algum campo e completa o que faltou. O card já aberto numa coleta
+ * anterior, igual na lista, usa o que foi gravado (sem abrir de novo). Para perto do fim do tempo (pg.i guarda onde
+ * parou). Devolve { done }.
+ */
+async function openCards(db, src, session, pg, cur, deadline, log) {
+  const ctx = cardsLib.context(knownAdmins(db));
+  const headers = parseJson(src.headers, {}) || {};
+  cur.opened = cur.opened || 0;
+  for (; pg.i < pg.items.length; pg.i++) {
+    const raw = pg.items[pg.i];
+    if (!raw.link || raw._card || !cardMissing(raw).length) continue;
+    const sig = listSig(raw);
+    const key = cardKey(raw);
+    const prev = key && db.prepare('SELECT raw FROM cont_letters WHERE source_id = ? AND external_key = ?').get(src.id, key);
+    const old = prev ? parseJson(prev.raw, {}) : null;
+    if (old && old._lista === sig && old._card) {
+      fillCard(raw, old._card);
+      raw._card = old._card;
+      raw._lista = sig;
+      pg.reused = (pg.reused || 0) + 1;
+      continue;
+    }
+    if (cur.opened >= CARD_OPEN_MAX) {
+      pg.capped = true;
+      continue;
+    }
+    if (Date.now() > deadline - 8000) return { done: false };
+    cur.opened++;
+    try {
+      const res = await request(session, raw.link, { headers, timeout: 15000 });
+      if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+      const det = cardsLib.readDetail(hx.parseHtml(scrape.cleanHtml(res.text)), ctx);
+      raw._card = fillCard(raw, det);
+      raw._lista = sig;
+      pg.opened = (pg.opened || 0) + 1;
+    } catch (e) {
+      pg.failed = (pg.failed || 0) + 1;
+      if (pg.failed <= 3) log(`página do card ${raw.codigo || raw.link}: ${e.message}`.slice(0, 300));
+    }
+    await sleep(jitter(300, 800));
+  }
+  return { done: true };
+}
+
 /**
  * Lê as páginas de uma configuração até terminar ou acabar o tempo (a fila guarda onde parou: a página seguinte, o
- * pedido do botão, as cartas já lidas e o modelo da primeira página). Para quando a página não traz carta nova, quando
- * o botão some ou fica desativado, quando aponta para uma página já lida ou no máximo de páginas da configuração.
+ * pedido do botão, as cartas já lidas, o modelo da primeira página e, na listagem com a página de cada card, a página
+ * lida que ainda está abrindo os cards). Para quando a página não traz carta nova, quando o botão some ou fica
+ * desativado, quando aponta para uma página já lida ou no máximo de páginas da configuração.
  */
 async function stepSource(db, cur, deadline, sessions) {
   const src = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(cur.source_id);
@@ -856,6 +981,7 @@ async function stepSource(db, cur, deadline, sessions) {
   const first = src.page_start ?? 1;
   const nav = navigation(src);
   const adminCache = new Map();
+  const admins = isListing(src) ? knownAdmins(db) : [];
   const seen = new Set(cur.seen || []);
   const keep = () => {
     cur.seen = [...seen].slice(-5000);
@@ -866,23 +992,44 @@ async function stepSource(db, cur, deadline, sessions) {
       return { finished: false };
     }
     const n = cur.page - first + 1;
-    let res;
-    try {
-      res = cur.next ? await followRequest(session, src, cur.next) : await sourceRequest(session, src, cur.page);
-    } catch (e) {
-      return { finished: true, error: `Página ${n}: ${e.message}` };
+    let pg = cur.pending || null;
+    if (!pg) {
+      let res;
+      try {
+        res = cur.next ? await followRequest(session, src, cur.next) : await sourceRequest(session, src, cur.page);
+      } catch (e) {
+        return { finished: true, error: `Página ${n}: ${e.message}` };
+      }
+      if (res.status >= 400) return { finished: true, error: `Página ${n}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
+      let ex;
+      try {
+        ex = extractItems(src, res.text, { prevPlan: n > 1 ? cur.plan || null : null, contentType: res.type, pageUrl: res.url, admins });
+      } catch (e) {
+        return { finished: true, error: `Página ${n}: ${e.message}` };
+      }
+      if (ex.plan) cur.plan = ex.plan;
+      if (n === 1 && ex.notes && ex.notes.length) log(`ajustes automáticos: ${ex.notes.join(' ')}`.slice(0, 700));
+      if (ex.cards && (n === 1 || !ex.items.length)) log(`listagem: ${ex.cards.count} card(s) · ${ex.cards.links} com link`);
+      // A navegação sai da página lida (antes de abrir os cards, que pode passar para a execução seguinte)
+      const nx = nav.follow && ex.items.length ? nextOf(src, nav, ex, res, cur.next, n) : null;
+      pg = { n, url: res.url, items: ex.items, i: 0, nx };
     }
-    if (res.status >= 400) return { finished: true, error: `Página ${n}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
-    let ex;
-    try {
-      ex = extractItems(src, res.text, { prevPlan: n > 1 ? cur.plan || null : null, contentType: res.type });
-    } catch (e) {
-      return { finished: true, error: `Página ${n}: ${e.message}` };
+    if (opensCards(src) && pg.i < pg.items.length) {
+      const r = await openCards(db, src, session, pg, cur, deadline, log);
+      if (!r.done) {
+        cur.pending = pg;
+        keep();
+        return { finished: false };
+      }
+      if (pg.opened || pg.reused || pg.failed) log(`página ${n}: páginas dos cards: ${pg.opened || 0} aberta(s)${pg.reused ? ` · ${pg.reused} já conhecida(s)` : ''}${pg.failed ? ` · ${pg.failed} com erro` : ''}`);
+      if (pg.capped && !cur.capped) {
+        log(`páginas dos cards: limite de ${CARD_OPEN_MAX} por coleta (as demais ficam para a próxima coleta)`);
+        cur.capped = true;
+      }
     }
-    if (ex.plan) cur.plan = ex.plan;
-    if (n === 1 && ex.notes && ex.notes.length) log(`ajustes automáticos: ${ex.notes.join(' ')}`.slice(0, 700));
+    cur.pending = null;
     // Cartas já lidas nesta coleta (o "carregar mais" e a rolagem devolvem as anteriores junto) não contam de novo
-    const read = ex.items.map((raw) => {
+    const read = pg.items.map((raw) => {
       const nn = normalizeItem(db, raw, src, adminCache);
       return { raw, nn, key: seenKey(nn, raw) };
     });
@@ -905,22 +1052,22 @@ async function stepSource(db, cur, deadline, sessions) {
           rejected[nn.reason] = (rejected[nn.reason] || 0) + 1;
           continue;
         }
-        counts[upsert(db, src, nn, raw, { runId: cur.run_id, now, pageUrl: res.url })]++;
+        counts[upsert(db, src, nn, raw, { runId: cur.run_id, now, pageUrl: pg.url })]++;
       }
       const found = counts.inserted + counts.updated + counts.unchanged;
       db.prepare('UPDATE cont_runs SET pages = pages + 1, found = found + ?, inserted = inserted + ?, updated = updated + ?, unchanged = unchanged + ?, rejected = rejected + ? WHERE id = ?')
         .run(found, counts.inserted, counts.updated, counts.unchanged, counts.rejected, cur.run_id);
     });
-    log(`página ${n}: ${ex.items.length} carta(s)${counts.repeated ? ` (${counts.repeated} já lida(s) nesta coleta)` : ''} · ${counts.inserted} nova(s) · ${counts.updated} alterada(s)${counts.rejected ? ` · ${counts.rejected} rejeitada(s) (${Object.entries(rejected).map(([k, v]) => `${k}: ${v}`).join(', ')})` : ''}`);
+    log(`página ${n}: ${pg.items.length} carta(s)${counts.repeated ? ` (${counts.repeated} já lida(s) nesta coleta)` : ''} · ${counts.inserted} nova(s) · ${counts.updated} alterada(s)${counts.rejected ? ` · ${counts.rejected} rejeitada(s) (${Object.entries(rejected).map(([k, v]) => `${k}: ${v}`).join(', ')})` : ''}`);
     cur.page++;
     keep();
-    if (!ex.items.length) break;
+    if (!pg.items.length) break;
     if (cur.page >= first + nav.limit) {
       if (nav.limit > 1) log(`parou no máximo de ${nav.limit} página(s) da configuração`);
       break;
     }
     if (nav.follow) {
-      const nx = nextOf(src, nav, ex, res, cur.next, n);
+      const nx = pg.nx || { end: 'fim da listagem' };
       if (nx.end) {
         log(`navegação: ${nx.end}`);
         break;
@@ -936,6 +1083,7 @@ async function stepSource(db, cur, deadline, sessions) {
       if (n === 1 || nx.how !== cur.how) log(`navegação (${scrape.NAV_MODES[nav.nav]}): ${nx.how}`);
       cur.how = nx.how;
     } else if (!nav.numbering) break;
+    else if (n === 1 && byAddress(src)) log(`navegação (${scrape.NAV_MODES.endereco}): ${scrape.addressUrl(src.nav_url, cur.page)} e seguintes, até ${nav.limit} página(s)`);
     await sleep(jitter(400, 1000));
   }
   return { finished: true };
@@ -1189,18 +1337,46 @@ async function testSource(db, user, data = {}) {
     out.sample_html = res.text.slice(0, 1500);
     return out;
   }
-  if (!src.item_path) {
-    out.error = 'Página aberta. Agora informe o XPath (ou o caminho no JSON) de cada carta, usando o trecho abaixo.';
+  const listing = isListing(src);
+  out.kind = listing ? 'listagem' : 'tabela';
+  if (!src.item_path && !listing) {
+    out.error = 'Página aberta. Agora informe o XPath (ou o caminho no JSON) de cada carta, usando o trecho abaixo. Se as cartas aparecem em blocos (cards), escolha o tipo de página "Listagem".';
     out.sample_html = sampleOf(src, res.text);
     return out;
   }
+  const admins = listing ? knownAdmins(db) : [];
   let ex;
   try {
-    ex = extractItems(src, res.text, { contentType: res.type });
+    ex = extractItems(src, res.text, { contentType: res.type, pageUrl: offline ? src.url : res.url, admins });
   } catch (e) {
     out.error = e.message;
     out.sample_html = sampleOf(src, res.text);
     return out;
+  }
+  if (listing) {
+    out.cards = ex.cards;
+    // Página de cada card: no site, abre até 3 para mostrar o que completa; no HTML anexado, mostra o que faria
+    const need = ex.items.filter((raw) => raw.link && cardMissing(raw).length);
+    if (src.card_open && need.length) {
+      if (offline) out.card_pages = { offline: true, count: need.length, missing: [...new Set(need.flatMap(cardMissing))].map((k) => FIELDS[k]) };
+      else {
+        const ctx = cardsLib.context(admins);
+        const pages = [];
+        for (const raw of need.slice(0, 3)) {
+          const before = cardMissing(raw).map((k) => FIELDS[k]);
+          try {
+            await sleep(jitter(300, 800));
+            const r = await request(session, raw.link, { headers: parseJson(src.headers, {}) || {}, timeout: 15000 });
+            if (r.status >= 400) throw new Error(`o site respondeu HTTP ${r.status}`);
+            const got = fillCard(raw, cardsLib.readDetail(hx.parseHtml(scrape.cleanHtml(r.text)), ctx));
+            pages.push({ url: raw.link, missing: before, got: Object.fromEntries(Object.entries(got).map(([k, v]) => [FIELDS[k] || k, v])) });
+          } catch (e) {
+            pages.push({ url: raw.link, missing: before, error: e.message });
+          }
+        }
+        out.card_pages = { offline: false, count: need.length, opened: pages };
+      }
+    } else if (need.length) out.card_pages = { off: true, count: need.length, missing: [...new Set(need.flatMap(cardMissing))].map((k) => FIELDS[k]) };
   }
   const adminCache = new Map();
   const read = ex.items.map((raw) => ({ raw, n: normalizeItem(db, raw, src, adminCache) }));
@@ -1213,19 +1389,23 @@ async function testSource(db, user, data = {}) {
     ok: n.ok, reason: n.reason || null, administradora: n.ok ? n.letter.administrator_name || raw.administradora || '' : raw.administradora || '',
     segmento: n.ok ? n.letter.segment : raw.segmento || '', credito: n.ok ? n.letter.credit : raw.credito || '', entrada: n.ok ? n.letter.down_payment : raw.entrada || '',
     prazo: n.ok ? n.letter.term : raw.prazo || '', parcela: n.ok ? n.letter.installment : raw.parcela || '',
+    ...(listing ? { link: raw.link || null, codigo: raw.codigo || null } : {}),
   }));
-  out.sample = read.slice(0, 5).map(({ raw, n }) => ({ raw, ok: n.ok, reason: n.reason || null, letter: n.ok ? n.letter : null, confidence: n.confidence ?? null, notes: n.notes || [], metrics: n.ok ? cont.metrics(n.letter) : null }));
+  const shown = (raw) => Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')));
+  out.sample = read.slice(0, 5).map(({ raw, n }) => ({ raw: shown(raw), ok: n.ok, reason: n.reason || null, letter: n.ok ? n.letter : null, confidence: n.confidence ?? null, notes: n.notes || [], metrics: n.ok ? cont.metrics(n.letter) : null }));
   if (src.mode === 'json') out.sample_html = (ex.items.length ? JSON.stringify(hx.jsonPath(parseJson(res.text, {}), src.item_path)?.[0] ?? null, null, 2) : res.text).slice(0, 3000);
   else out.sample_html = ex.nodes && ex.nodes.length ? hx.outerHtml(ex.nodes[0], 3000) : hx.outerHtml(ex.doc, 3000);
   out.ok = ex.items.length > 0 && out.sample.some((x) => x.ok);
   if (!ex.items.length) {
-    out.error = 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
+    out.error = listing
+      ? 'Nenhum card com valores em R$ apareceu nesta página. Confira o trecho abaixo (a página pode montar os cards por JavaScript) ou informe o XPath de um card.'
+      : 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
     // No site, nada; no HTML anexado (como o navegador mostra), as cartas: a página monta as cartas por JavaScript
     if (!offline && src.mode === 'html' && saved) {
       const h = db.prepare('SELECT html FROM cont_source_html WHERE source_id = ?').get(saved.id);
       if (h) {
         try {
-          const other = extractItems(src, h.html);
+          const other = extractItems(src, h.html, { admins });
           if (other.items.length) out.hint = `No HTML anexado o mesmo XPath acha ${other.items.length} carta(s), mas na página que o site entrega ao coletor não acha nenhuma: as cartas aparecem por JavaScript. Use o modo API (JSON) com o endereço que a página chama (F12 › Rede › Fetch/XHR) ou a numeração ({pagina}) desse endereço.`;
         } catch {
           /* sem dica */
@@ -1241,6 +1421,10 @@ async function testSource(db, user, data = {}) {
 async function testNav(db, src, { session, offline, ex, res, read, adminCache }) {
   const nav = navigation(src);
   const info = { mode: nav.nav, label: scrape.NAV_MODES[nav.nav], numbering: nav.numbering, limit: nav.limit, pages: [{ n: 1, url: offline ? null : res.url, items: ex.items.length, fresh: ex.items.length }], next: null, end: null };
+  if (byAddress(src)) {
+    const start = src.page_start ?? 1;
+    info.address = { base: src.nav_url, first: pageUrl(src, start), second: pageUrl(src, start + 1), last: pageUrl(src, start + nav.limit - 1), pages: nav.limit };
+  }
   if (src.mode === 'json' && (src.nav_mode === 'proxima' || src.nav_mode === 'carregar_mais')) info.end = 'na API JSON os botões não valem: use a numeração ({pagina})';
   if (nav.limit < 2 || !ex.items.length) {
     if (nav.nav === 'nenhuma' && !nav.numbering) info.end = 'sem nenhuma ação: só esta página';
@@ -1258,7 +1442,7 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
         info.end = nx.end;
         break;
       }
-    } else nx = { url: pageUrl(src, (src.page_start ?? 1) + n - 1), method: src.method || 'GET', how: 'numeração no endereço', numbered: true };
+    } else nx = { url: pageUrl(src, (src.page_start ?? 1) + n - 1), method: src.method || 'GET', how: byAddress(src) ? 'URL padrão + número da página' : 'numeração no endereço', numbered: true };
     if (offline) {
       info.next = { url: nx.url, method: nx.method || 'GET', how: nx.how, fields: nx.form ? nx.form.length : 0 };
       break;
@@ -1277,7 +1461,7 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
     }
     let e2;
     try {
-      e2 = extractItems(src, r.text, { prevPlan: cur.ex.plan || null, contentType: r.type });
+      e2 = extractItems(src, r.text, { prevPlan: cur.ex.plan || null, contentType: r.type, pageUrl: r.url, admins: isListing(src) ? knownAdmins(db) : [] });
     } catch (e) {
       info.end = `página ${n}: ${e.message}`;
       break;
