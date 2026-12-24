@@ -139,7 +139,7 @@ export async function show(view, { cfg }) {
     const st = RUN_STATUS[s.last_status];
     return html`<tr class="${s.active ? '' : 'off'}">
       <td data-label="Configuração"><strong>${s.name}</strong>${s.active ? '' : html` <span class="badge muted">inativa</span>`}<small class="ct-sub">${s.segment ? cfg.segments[s.segment] : 'segmento lido do site'} · ${s.mode === 'json' ? 'API JSON' : 'página (XPath)'}${s.method === 'POST' ? ' · POST' : ''}</small></td>
-      <td data-label="Endereço" class="ct-url"><a href="${s.url.replace(/\{(page|pagina)\}/g, String(s.page_start ?? 1))}" target="_blank" rel="noopener noreferrer">${s.url}</a><small class="ct-sub">${s.max_pages > 1 || /\{(page|pagina)\}/.test(s.url) || s.page_param ? `até ${s.max_pages} página(s)` : '1 página'} · ${Object.keys(s.fields || {}).length} campo(s)</small></td>
+      <td data-label="Endereço" class="ct-url"><a href="${s.url.replace(/\{(page|pagina)\}/g, String(s.page_start ?? 1))}" target="_blank" rel="noopener noreferrer">${s.url}</a><small class="ct-sub">${NAV_SHORT[s.nav_mode] || 'sem ação'}${s.nav_mode !== 'nenhuma' || s.max_pages > 1 || /\{(page|pagina)\}/.test(s.url) || s.page_param ? ` · até ${s.max_pages} página(s)` : ''} · ${Object.keys(s.fields || {}).length} campo(s)${s.html ? html` · <span class="badge">HTML anexado</span>` : ''}</small></td>
       <td data-label="Última coleta">${s.last_run_at ? html`${st ? badge(st[0], st[1]) : s.last_status} <small class="ct-sub">${fmtDateTime(s.last_run_at)} · ${s.last_count ?? 0} carta(s)</small>${s.last_error ? html`<small class="ct-sub danger-text">${s.last_error}</small>` : ''}` : html`<span class="muted small">nunca coletada</span>`}</td>
       <td data-label="Cartas" class="num">${s.letters}${s.stale ? html`<small class="ct-sub warn-text">${s.stale} desatualizada(s)</small>` : ''}</td>
       <td data-label="" class="ct-acts"><button type="button" class="btn small" data-test-src="${s.id}">Testar</button><button type="button" class="btn small" data-collect-src="${s.id}" ${s.active ? '' : 'disabled'}>Coletar</button><button type="button" class="btn small ghost" data-edit-src="${s.id}">Editar</button><button type="button" class="btn small ghost" data-del-src="${s.id}" aria-label="Remover ${s.name}">${icon('lixeira', 14)}</button></td>
@@ -226,18 +226,34 @@ export async function show(view, { cfg }) {
     }
   });
   on(view, 'click', '[data-new-src]', async (e, b) => {
-    if (await sourceForm(data, cfg, partnerById(b.dataset.newSrc))) load();
+    if (await sourceForm(data, cfg, partnerById(b.dataset.newSrc), null, { onPartnerChange: load })) load();
   });
   on(view, 'click', '[data-edit-src]', async (e, b) => {
     const s = sourceById(b.dataset.editSrc);
-    if (await sourceForm(data, cfg, s.partner, s)) load();
+    if (await sourceForm(data, cfg, s.partner, s, { onPartnerChange: load })) load();
   });
   on(view, 'click', '[data-test-src]', async (e, b) => {
     const s = sourceById(b.dataset.testSrc);
     b.disabled = true;
     try {
       const r = await post('/api/contempladas/fontes/testar', { partner_id: s.partner.id, source_id: s.id });
-      await modal({ title: `Teste · ${s.partner.name} · ${s.name}`, wide: true, body: testResult(r, data.fields) });
+      await modal({
+        title: `Teste · ${s.partner.name} · ${s.name}`,
+        wide: true,
+        body: html`${s.html ? html`<div class="ct-sum-actions"><button type="button" class="btn small" data-test-saved-html>${icon('documentos', 14)} Testar no HTML anexado</button><small class="muted">${s.html.name} · ${kbText(s.html.size)}</small></div>` : ''}<div data-test-box>${testResult(r, data.fields)}</div>`,
+        onMount(form) {
+          on(form, 'click', '[data-test-saved-html]', async (ev, btn) => {
+            btn.disabled = true;
+            try {
+              render($('[data-test-box]', form), testResult(await post('/api/contempladas/fontes/testar', { partner_id: s.partner.id, source_id: s.id, use_html: true }), data.fields));
+            } catch (err) {
+              toastError(err);
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        },
+      });
     } catch (err) {
       toastError(err);
     } finally {
@@ -304,6 +320,8 @@ function partnerForm(p = null) {
         </div>
         <p class="small muted" data-auth="form">O coletor abre a página de login, pega os campos escondidos do formulário (ex.: _token), envia o usuário e a senha e guarda os cookies da sessão para as páginas da lista.</p>
         <p class="small muted" data-auth="json">O coletor envia {"usuário", "senha"} em JSON para o endereço da API, lê o token no caminho informado e usa no cabeçalho das próximas chamadas.</p>
+        <div class="ct-sum-actions"><button type="button" class="btn small" data-test-login>${icon('senha', 14)} Testar acesso</button><small class="muted">Faz o login com os dados acima (ainda sem salvar) e abre o site com a sessão. Não grava nada.</small></div>
+        <div data-login-res></div>
       </fieldset>
       ${field({ name: 'headers', label: 'Cabeçalhos extras em todas as chamadas (JSON, opcional)', type: 'textarea', rows: 2, value: p?.headers, placeholder: '{"Accept-Language": "pt-BR"}', full: true })}`,
     onMount(form) {
@@ -313,6 +331,20 @@ function partnerForm(p = null) {
       };
       form.auth_mode.addEventListener('change', sync);
       sync();
+      on(form, 'click', '[data-test-login]', async (e, b) => {
+        const box = $('[data-login-res]', form);
+        const body = { ...formData(form), id: p?.id };
+        if (!body.password) delete body.password;
+        b.disabled = true;
+        render(box, html`<p class="muted small">Entrando no site…</p>`);
+        try {
+          render(box, accessResult(await post('/api/contempladas/parceiros/testar-acesso', body)));
+        } catch (err) {
+          render(box, html`<div class="alert danger small">${err.message}</div>`);
+        } finally {
+          b.disabled = false;
+        }
+      });
     },
     async onSubmit(d) {
       const body = { ...d };
@@ -366,9 +398,46 @@ function termForm(t, x = null) {
 /* ------------------------- Configuração de coleta ------------------------- */
 
 const FIELD_HELP = {
-  html: 'XPath relativo a cada carta, ex.: .//span[@class="credito"] ou .//td[3]. Use "Expressão" para recortar parte do texto (ex.: (\\d+)x) e "Valor fixo" quando o dado não está na página (ex.: segmento "imovel").',
+  html: 'XPath de cada campo dentro da carta, ex.: .//span[@class="credito"] ou td[3]. Pode colar o XPath copiado do navegador (//*[@id="…"]/tbody/tr[1]/td[2]): o coletor ajusta para ler o campo em cada carta. Use "Expressão" para recortar parte do texto (ex.: (\\d+)x) e "Valor fixo" quando o dado não está na página (ex.: segmento "imovel").',
   json: 'Caminho dentro de cada item, ex.: valor_credito ou administradora.nome. "Valor fixo" quando o dado não vem na API.',
 };
+const NAV = {
+  nenhuma: { icon: 'lista', title: 'Sem nenhuma ação (padrão)', desc: 'Todas as cotas estão na mesma página. Coleta só a página do endereço (ou as páginas da numeração, se informada).' },
+  rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais").' },
+  proxima: { icon: 'avancar', title: 'Clique no botão de próxima página (XPath)', desc: 'Informe o XPath do botão "Próxima". O coletor segue o botão página a página até ele sumir ou ficar desativado.' },
+  carregar_mais: { icon: 'adicionar', title: 'Clique no botão de carregar mais (XPath)', desc: 'Informe o XPath do botão "Carregar mais". O coletor busca as cotas que o botão traz, sem contar de novo as que já leu.' },
+};
+const NAV_SHORT = { nenhuma: 'sem ação', rolar: 'rolar para baixo', proxima: 'botão de próxima página', carregar_mais: 'botão de carregar mais' };
+const HTML_MAX = 3e6;
+const kbText = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+
+/** Mesma limpeza do servidor: sem scripts, estilos, comentários, ícones e imagens embutidas (a página fica bem menor). */
+function cleanHtml(text) {
+  return String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style\s*>/gi, '')
+    .replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, '<svg></svg>')
+    .replace(/\s(src|srcset|href)\s*=\s*(["'])data:[^"']*\2/gi, ' $1="data:,"')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
+/** Arquivo .html salvo do navegador: lê como UTF-8 e, se a página declarar outra codificação (ex.: windows-1252), relê. */
+async function readHtmlFile(file) {
+  const buf = await file.arrayBuffer();
+  let text = new TextDecoder('utf-8').decode(buf);
+  const m = /<meta[^>]+charset=["']?\s*([\w-]+)/i.exec(text.slice(0, 4000));
+  if (m && !/^utf-?8$/i.test(m[1])) {
+    try {
+      text = new TextDecoder(m[1].toLowerCase()).decode(buf);
+    } catch {
+      /* codificação desconhecida: fica o UTF-8 */
+    }
+  }
+  return text;
+}
 
 function readSource(form, fields) {
   const d = formData(form);
@@ -382,64 +451,245 @@ function readSource(form, fields) {
   return {
     name: d.name, segment: d.segment || null, mode: d.mode, method: d.method, url: d.url, body: d.body, headers: d.headers, page_param: d.page_param,
     page_start: d.page_start, max_pages: d.max_pages, item_path: d.item_path, active: !!d.active, fields: JSON.stringify(out),
+    nav_mode: d.nav_mode || 'nenhuma', nav_xpath: d.nav_xpath || '',
   };
 }
 
-function sourceForm(data, cfg, partner, s = null) {
+const accessText = (p) => (p.auth_mode === 'none' || !p.auth_mode
+  ? 'Sem login: o coletor abre as páginas como visitante.'
+  : `${AUTH[p.auth_mode]} · usuário ${p.username || '—'} · ${p.login_url || 'sem endereço de login'}${p.has_password ? '' : ' · falta a senha'}`);
+
+/** Resultado do "Testar acesso": o caminho do login, os cookies e a página aberta com a sessão. */
+function accessResult(r) {
+  return html`<div class="ct-test">
+    <p class="${r.ok ? 'ok-text' : 'warn-text'}"><strong>${r.ok ? html`${icon('confirmar', 14)} Acesso funcionando` : r.error ? 'O acesso falhou' : 'Confira o acesso'}</strong>${r.cookies?.length ? html` <small class="muted">· ${r.cookies.length} cookie(s) da sessão</small>` : ''}${r.token ? html` <small class="muted">· token recebido</small>` : ''}</p>
+    ${r.error ? html`<div class="alert danger small">${r.error}</div>` : ''}
+    ${r.warning ? html`<div class="alert warn small">${r.warning}</div>` : ''}
+    ${r.page ? html`<p class="small">${r.page.error ? html`<span class="danger-text">Página ${r.page.url}: ${r.page.error}</span>` : html`Página aberta com o acesso: <a href="${r.page.url}" target="_blank" rel="noopener noreferrer">${r.page.title || r.page.url}</a> · HTTP ${r.page.status} · ${r.page.size}${r.page.asks_password ? ' · ainda pede senha' : ''}`}</p>` : ''}
+    ${r.log?.length ? html`<pre class="ct-pre">${r.log.join('\n')}</pre>` : ''}
+  </div>`;
+}
+
+function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
   const F = data.fields;
   const segs = Object.entries(cfg.segments).map(([value, label]) => ({ value, label }));
   const f = s?.fields || {};
+  const nav = s?.nav_mode || 'nenhuma';
+  let current = partner;
+  // HTML da página: o anexado agora (ainda não salvo), o salvo na configuração ou a remoção pedida
+  const h = { pending: null, saved: s?.html || null, remove: false };
   return modal({
     title: s ? `${partner.name} · ${s.name}` : `${partner.name} · nova configuração`,
     wide: true,
     submitLabel: 'Salvar configuração',
-    body: html`<div class="grid three">
-        ${field({ name: 'name', label: 'Nome da configuração', value: s?.name, required: true, placeholder: 'Ex.: Imóveis' })}
-        ${field({ name: 'segment', label: 'Segmento das cartas', type: 'select', options: segs, value: s?.segment || '', placeholder: 'Vários (lido do site)' })}
-        ${field({ name: 'active', label: 'Ativa (entra na coleta diária)', type: 'checkbox', value: s ? s.active : true })}
-        ${field({ name: 'mode', label: 'Formato', type: 'select', options: [{ value: 'html', label: 'Página HTML (XPath)' }, { value: 'json', label: 'API JSON (caminho)' }], value: s?.mode || 'html', allowEmpty: false })}
-        ${field({ name: 'method', label: 'Método', type: 'select', options: [{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }], value: s?.method || 'GET', allowEmpty: false })}
-        ${field({ name: 'item_path', label: 'Cada carta (XPath ou caminho da lista)', value: s?.item_path, placeholder: '//div[contains(@class,"carta")]  ou  data.cartas' })}
-        ${field({ name: 'url', label: 'Endereço da lista de cartas', type: 'url', value: s?.url, required: true, full: true, placeholder: 'https://parceiro.com/contempladas?pagina={page}' })}
-      </div>
-      <details class="ct-adv" ${s?.body || s?.headers || s?.page_param || (s?.max_pages || 1) > 1 ? 'open' : ''}><summary>Paginação, corpo e cabeçalhos</summary>
+    body: html`<div class="ct-steps">
+      <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">1</span> Acesso ao portal do parceiro</legend>
+        <p class="small" data-access>${accessText(partner)}</p>
+        <div class="ct-sum-actions"><button type="button" class="btn small" data-edit-access>${icon('editar', 14)} Editar acesso</button><button type="button" class="btn small" data-test-access>${icon('senha', 14)} Testar acesso</button><small class="muted">O login vale para todas as configurações deste parceiro. O teste entra no portal e abre a página das cotas (etapa 2) com a sessão.</small></div>
+        <div data-access-res></div>
+      </fieldset>
+      <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">2</span> Página das cotas</legend>
         <div class="grid three">
-          ${field({ name: 'page_param', label: 'Parâmetro da página', value: s?.page_param, placeholder: 'ex.: page (ou use {page} no endereço)' })}
-          ${field({ name: 'page_start', label: 'Primeira página', type: 'number', value: s?.page_start ?? 1, min: 0 })}
-          ${field({ name: 'max_pages', label: 'Máximo de páginas', type: 'number', value: s?.max_pages ?? 1, min: 1 })}
-          ${field({ name: 'body', label: 'Corpo (POST)', type: 'textarea', rows: 2, value: s?.body, placeholder: '{"pagina": {page}}', full: true })}
-          ${field({ name: 'headers', label: 'Cabeçalhos (JSON)', type: 'textarea', rows: 2, value: s?.headers, placeholder: '{"Accept": "application/json"}', full: true })}
+          ${field({ name: 'name', label: 'Nome da configuração', value: s?.name, required: true, placeholder: 'Ex.: Imóveis' })}
+          ${field({ name: 'segment', label: 'Segmento das cartas', type: 'select', options: segs, value: s?.segment || '', placeholder: 'Vários (lido do site)' })}
+          ${field({ name: 'active', label: 'Ativa (entra na coleta diária)', type: 'checkbox', value: s ? s.active : true })}
+          ${field({ name: 'url', label: 'Endereço (link) da tela com as cotas', type: 'url', value: s?.url, required: true, full: true, placeholder: 'https://parceiro.com/area-do-parceiro/cotas' })}
+          ${field({ name: 'mode', label: 'Formato', type: 'select', options: [{ value: 'html', label: 'Página HTML (XPath)' }, { value: 'json', label: 'API JSON (caminho)' }], value: s?.mode || 'html', allowEmpty: false })}
+          ${field({ name: 'method', label: 'Método', type: 'select', options: [{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }], value: s?.method || 'GET', allowEmpty: false })}
         </div>
-        <p class="small muted">A coleta para quando a página volta vazia ou repetida. Entre as páginas há uma pausa curta (coleta educada).</p>
-      </details>
-      <h3 class="block-title">Campos de cada carta</h3>
-      <p class="small muted" data-fhelp>${FIELD_HELP[s?.mode || 'html']}</p>
-      <div class="table-wrap"><table class="compact ct-fields">
-        <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Expressão (opcional)</th><th>Valor fixo</th></tr></thead>
-        <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req">*</span>` : ''}</td>
-          <td><input name="f_${k}_path" value="${f[k]?.path || ''}" aria-label="Caminho de ${label}"></td>
-          <td><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
-          <td><input name="f_${k}_value" value="${f[k]?.value || ''}" aria-label="Valor fixo de ${label}"></td></tr>`)}</tbody></table></div>
-      <div class="ct-sum-actions"><button type="button" class="btn" data-test-now>${icon('confirmar', 15)} Testar agora</button><small class="muted">Abre a primeira página com o login e mostra o que foi lido. Não grava nada.</small></div>
-      <div data-test-res></div>`,
+        <details class="ct-adv" ${s?.body || s?.headers ? 'open' : ''}><summary>Corpo (POST) e cabeçalhos</summary>
+          <div class="grid two">
+            ${field({ name: 'body', label: 'Corpo (POST)', type: 'textarea', rows: 2, value: s?.body, placeholder: '{"pagina": {pagina}}' })}
+            ${field({ name: 'headers', label: 'Cabeçalhos (JSON)', type: 'textarea', rows: 2, value: s?.headers, placeholder: '{"Accept": "application/json"}' })}
+          </div>
+        </details>
+      </fieldset>
+      <fieldset class="ct-fieldset ct-step" data-html-step><legend><span class="ct-step-n">3</span> HTML da página (opcional)</legend>
+        <p class="small muted">Anexe a página das cotas como o navegador mostra (já logado). Assim dá para testar e ajustar os caminhos sem depender do site, e conferir se o coletor acha todas as linhas da tabela.</p>
+        <div data-html-chip></div>
+        <div class="ct-sum-actions">
+          <label class="btn small ct-file-btn">${icon('anexo', 14)} Anexar arquivo .html<input type="file" accept=".html,.htm,text/html" data-html-file></label>
+          <button type="button" class="btn small" data-html-paste>${icon('copiar', 14)} Colar HTML</button>
+        </div>
+        <div class="ct-paste" data-paste-box hidden>
+          <textarea rows="6" data-html-text aria-label="HTML da página" placeholder="Cole aqui o HTML da página (outerHTML)"></textarea>
+          <div class="ct-sum-actions"><button type="button" class="btn small primary" data-html-use>Usar este HTML</button><button type="button" class="btn small ghost" data-html-cancel>Cancelar</button></div>
+        </div>
+        <details class="ct-adv"><summary>Como pegar o HTML da página</summary>
+          <ol class="small ct-howto">
+            <li>Entre no portal do parceiro e abra a tela das cotas, com todas as linhas na tela.</li>
+            <li>Aperte F12 (ou botão direito › Inspecionar). Na aba Elements, clique com o botão direito na primeira linha (<code>&lt;html&gt;</code>) › Copiar › Copiar outerHTML.</li>
+            <li>Aqui, clique em "Colar HTML" e cole. Outra opção: Ctrl+S na página (Página da Web, somente HTML) e "Anexar arquivo .html".</li>
+          </ol>
+          <p class="small muted">Scripts, estilos e imagens saem sozinhos (até 3 MB depois da limpeza). Os dados das cotas ficam guardados só nesta configuração.</p>
+        </details>
+      </fieldset>
+      <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">4</span> Onde estão as cartas</legend>
+        ${field({ name: 'item_path', label: 'Cada carta (XPath da linha da tabela, do card ou caminho da lista no JSON)', value: s?.item_path, full: true, placeholder: '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas' })}
+        <p class="small muted" data-fhelp>${FIELD_HELP[s?.mode || 'html']}</p>
+        <div class="table-wrap"><table class="compact ct-fields">
+          <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Expressão (opcional)</th><th>Valor fixo</th></tr></thead>
+          <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req">*</span>` : ''}</td>
+            <td><input name="f_${k}_path" value="${f[k]?.path || ''}" aria-label="Caminho de ${label}"></td>
+            <td><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
+            <td><input name="f_${k}_value" value="${f[k]?.value || ''}" aria-label="Valor fixo de ${label}"></td></tr>`)}</tbody></table></div>
+      </fieldset>
+      <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">5</span> Navegação da listagem</legend>
+        <div class="ct-nav-modes" role="radiogroup" aria-label="Navegação da listagem">
+          ${Object.entries(NAV).map(([v, t]) => html`<label class="ct-nav-opt"><input type="radio" name="nav_mode" value="${v}" ${v === nav ? 'checked' : ''}><span class="ct-nav-ico" aria-hidden="true">${icon(t.icon, 16)}</span><span><strong>${t.title}</strong><small>${t.desc}</small></span></label>`)}
+        </div>
+        <div class="grid three">
+          <div class="ct-cell ct-span2" data-nav-xpath>${field({ name: 'nav_xpath', label: 'XPath do botão', value: s?.nav_xpath, placeholder: '//a[contains(@class,"next")]  ou  //button[contains(.,"Carregar mais")]', help: 'No navegador: botão direito no botão › Inspecionar › no código, botão direito › Copiar › Copiar XPath.' })}</div>
+          ${field({ name: 'max_pages', label: 'Máximo de páginas (ou cliques/rolagens)', type: 'number', value: s?.max_pages ?? 1, min: 1, max: 100, help: 'Até 100. A coleta para antes se a página vier vazia, só com cotas já lidas ou se o botão sumir.' })}
+        </div>
+        <details class="ct-adv" ${s?.page_param || /\{(page|pagina)\}/.test(s?.url || '') ? 'open' : ''}><summary>Numeração no endereço (opcional)</summary>
+          <div class="grid three">
+            ${field({ name: 'page_param', label: 'Parâmetro da página', value: s?.page_param, placeholder: 'ex.: page (ou {pagina} no endereço)' })}
+            ${field({ name: 'page_start', label: 'Primeira página', type: 'number', value: s?.page_start ?? 1, min: 0 })}
+          </div>
+          <p class="small muted">Com {pagina} no endereço (ex.: …/cotas?pagina={pagina}) ou o parâmetro, o coletor passa as páginas pelo número. Vale em "Sem nenhuma ação" e em "Rolar para baixo"; nos botões, ele segue o botão.</p>
+        </details>
+      </fieldset>
+    </div>
+    <div class="ct-sum-actions ct-test-bar">
+      <button type="button" class="btn" data-test-now>${icon('confirmar', 15)} Testar no site</button>
+      <button type="button" class="btn" data-test-html>${icon('documentos', 15)} Testar no HTML anexado</button>
+      <small class="muted">Mostra todas as cartas lidas, os ajustes dos caminhos e a navegação. Não grava nada.</small>
+    </div>
+    <div data-test-res></div>`,
     onMount(form) {
-      form.mode.addEventListener('change', () => ($('[data-fhelp]', form).textContent = FIELD_HELP[form.mode.value]));
-      on(form, 'click', '[data-test-now]', async (e, b) => {
-        const box = $('[data-test-res]', form);
-        b.disabled = true;
-        render(box, html`<p class="muted">Abrindo a página…</p>`);
+      const syncNav = () => {
+        const v = formData(form).nav_mode || 'nenhuma';
+        $('[data-nav-xpath]', form).hidden = !(v === 'proxima' || v === 'carregar_mais');
+        $$('.ct-nav-opt', form).forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+      };
+      const syncMode = () => {
+        $('[data-fhelp]', form).textContent = FIELD_HELP[form.mode.value];
+        $('[data-html-step]', form).hidden = form.mode.value === 'json';
+        $('[data-test-html]', form).hidden = form.mode.value === 'json';
+      };
+      const drawHtml = () => {
+        const box = $('[data-html-chip]', form);
+        const cur = h.pending || (!h.remove && h.saved);
+        render(box, cur ? html`<div class="ct-html-chip">${icon('documentos', 15)}<span><strong>${cur.name || 'pagina.html'}</strong><small class="muted">${kbText(cur.size)}${h.pending ? ' · ainda não salvo' : cur.created_at ? ` · anexado ${fmtDateTime(cur.created_at)}` : ''}</small></span><button type="button" class="btn small ghost" data-html-remove aria-label="Remover o HTML anexado">${icon('lixeira', 13)} Remover</button></div>`
+          : html`<p class="small muted ct-html-none">${h.remove ? 'O HTML anexado será removido ao salvar.' : 'Nenhum HTML anexado.'}</p>`);
+      };
+      const setHtml = (text, name) => {
+        const clean = cleanHtml(text);
+        if (!/<[a-z][^>]*>/i.test(clean)) return toast('O conteúdo não parece uma página HTML.', 'error');
+        const size = new Blob([clean]).size;
+        if (size > HTML_MAX) return toast(`HTML grande demais (${kbText(size)} sem scripts e estilos; o máximo é 3 MB). Copie só a parte da página com as cotas.`, 'error');
+        h.pending = { html: clean, name, size };
+        h.remove = false;
+        drawHtml();
+        toast(`HTML anexado (${kbText(size)}). Use "Testar no HTML anexado".`);
+        return true;
+      };
+      form.mode.addEventListener('change', syncMode);
+      on(form, 'change', '[name="nav_mode"]', () => {
+        syncNav();
+        // Ao ligar a navegação com o máximo em 1, sugere 10 páginas (com 1, a coleta não sairia da primeira)
+        if ((formData(form).nav_mode || 'nenhuma') !== 'nenhuma' && Number(form.max_pages.value) <= 1) form.max_pages.value = 10;
+      });
+      on(form, 'change', '[data-html-file]', async (e, input) => {
+        const file = input.files[0];
+        input.value = '';
+        if (!file) return;
+        if (file.size > 25e6) return toast('Arquivo grande demais (mais de 25 MB).', 'error');
         try {
-          const r = await post('/api/contempladas/fontes/testar', { partner_id: partner.id, source_id: s?.id, ...readSource(form, F) });
-          render(box, testResult(r, F));
+          setHtml(await readHtmlFile(file), file.name);
+        } catch (err) {
+          toastError(err);
+        }
+      });
+      on(form, 'click', '[data-html-paste]', () => {
+        $('[data-paste-box]', form).hidden = false;
+        $('[data-html-text]', form).focus();
+      });
+      on(form, 'click', '[data-html-cancel]', () => {
+        $('[data-paste-box]', form).hidden = true;
+        $('[data-html-text]', form).value = '';
+      });
+      on(form, 'click', '[data-html-use]', () => {
+        const t = $('[data-html-text]', form);
+        if (!t.value.trim()) return toast('Cole o HTML da página.', 'error');
+        if (setHtml(t.value, 'HTML colado')) {
+          t.value = '';
+          $('[data-paste-box]', form).hidden = true;
+        }
+      });
+      on(form, 'click', '[data-html-remove]', () => {
+        if (h.pending) h.pending = null;
+        else h.remove = true;
+        drawHtml();
+      });
+      // Etapa 1: o acesso do parceiro (editar abre o cadastro do parceiro; testar entra e abre a página das cotas)
+      on(form, 'click', '[data-edit-access]', async () => {
+        const r = await partnerForm(current);
+        if (!r) return;
+        try {
+          const ov = await get('/api/contempladas/parceiros');
+          current = ov.partners.find((p) => p.id === partner.id) || current;
+        } catch {
+          /* mantém o resumo anterior */
+        }
+        $('[data-access]', form).textContent = accessText(current);
+        if (onPartnerChange) onPartnerChange();
+      });
+      on(form, 'click', '[data-test-access]', async (e, b) => {
+        const box = $('[data-access-res]', form);
+        b.disabled = true;
+        render(box, html`<p class="muted small">Entrando no portal…</p>`);
+        try {
+          const url = form.url.value.trim().replace(/\{(page|pagina)\}/g, String(form.page_start.value || 1));
+          render(box, accessResult(await post('/api/contempladas/parceiros/testar-acesso', { id: partner.id, test_url: url || undefined })));
         } catch (err) {
           render(box, html`<div class="alert danger small">${err.message}</div>`);
         } finally {
           b.disabled = false;
         }
       });
+      // Testes (site ou HTML anexado) e "Usar estes caminhos"
+      let last = null;
+      const runTest = async (b, extra) => {
+        const box = $('[data-test-res]', form);
+        b.disabled = true;
+        render(box, html`<p class="muted">${extra ? 'Lendo o HTML anexado…' : 'Abrindo a página…'}</p>`);
+        try {
+          last = await post('/api/contempladas/fontes/testar', { partner_id: partner.id, source_id: s?.id, ...readSource(form, F), ...(extra || {}) });
+          render(box, testResult(last, F, { apply: true }));
+          box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch (err) {
+          render(box, html`<div class="alert danger small">${err.message}</div>`);
+        } finally {
+          b.disabled = false;
+        }
+      };
+      on(form, 'click', '[data-test-now]', (e, b) => runTest(b, null));
+      on(form, 'click', '[data-test-html]', (e, b) => {
+        if (h.pending) return runTest(b, { html: h.pending.html, html_name: h.pending.name });
+        if (h.saved && !h.remove && s?.id) return runTest(b, { use_html: true });
+        toast('Anexe ou cole o HTML da página na etapa 3.', 'error');
+        return undefined;
+      });
+      on(form, 'click', '[data-use-paths]', () => {
+        const eff = last?.effective;
+        if (!eff) return;
+        form.item_path.value = eff.item_path || form.item_path.value;
+        for (const [k, v] of Object.entries(eff.fields || {})) {
+          const input = form.elements[`f_${k}_path`];
+          if (input && v.path) input.value = v.path;
+        }
+        toast('Caminhos atualizados. Salve a configuração para usar na coleta.');
+      });
+      syncNav();
+      syncMode();
+      drawHtml();
     },
     async onSubmit(d, form) {
       const body = readSource(form, F);
+      if (h.pending) Object.assign(body, { page_html: h.pending.html, page_html_name: h.pending.name });
+      else if (h.remove) body.remove_html = true;
       const r = s ? await patch(`/api/contempladas/fontes/${s.id}`, body) : await post(`/api/contempladas/parceiros/${partner.id}/fontes`, body);
       toast(s ? 'Configuração salva.' : 'Configuração cadastrada. Use "Testar" e depois "Coletar".');
       return r;
@@ -447,19 +697,42 @@ function sourceForm(data, cfg, partner, s = null) {
   });
 }
 
-/** Resultado do teste: quantas cartas, as 5 primeiras (bruto e normalizado, com o motivo das rejeitadas) e o trecho da página. */
-function testResult(r, F) {
+const fmtCell = (v, money) => (v == null || v === '' ? '—' : money && typeof v === 'number' ? BRL(v) : String(v));
+
+/** Navegação no teste: as páginas seguidas (no site) ou o pedido seguinte (no HTML anexado) e o motivo de parar. */
+function navSummary(n) {
+  if (!n) return '';
+  return html`<div class="ct-nav-test"><p class="small"><strong>Navegação:</strong> ${n.label}${n.numbering ? ' · numeração no endereço' : ''} · até ${n.limit} página(s)</p>
+    ${n.pages?.length > 1 ? html`<ol class="small ct-nav-pages">${n.pages.map((p) => html`<li>Página ${p.n}: ${p.items} carta(s)${p.n > 1 ? `, ${p.fresh} nova(s)` : ''}${p.how ? html` <small class="muted">· ${p.how}${p.method === 'POST' ? ' (POST)' : ''}</small>` : ''}</li>`)}</ol>` : ''}
+    ${n.next ? html`<p class="small">Próximo pedido: <code>${n.next.method}</code> <span class="ct-url-text">${n.next.url}</span>${n.next.fields ? ` (${n.next.fields} campo(s) do formulário)` : ''} <small class="muted">· ${n.next.how}</small></p><p class="small muted">No HTML anexado o coletor não acessa o site; use "Testar no site" para seguir as páginas.</p>` : ''}
+    ${n.end ? html`<p class="small muted">Fim: ${n.end}</p>` : ''}</div>`;
+}
+
+/**
+ * Resultado do teste: quantas cartas, os ajustes automáticos dos caminhos (com "Usar estes caminhos" no formulário),
+ * a lista de todas as cartas lidas, a navegação, as 5 primeiras em detalhe (bruto e normalizado) e o trecho da página.
+ */
+function testResult(r, F, { apply = false } = {}) {
   const label = (k) => F[k] || k;
+  const fromHtml = r.origin === 'html';
   return html`<div class="ct-test">
-    <p class="${r.ok ? 'ok-text' : 'warn-text'}"><strong>${r.ok ? `${icon('confirmar', 14)} ` : ''}${r.status ? `HTTP ${r.status}` : 'Sem resposta'}${r.items_found != null ? ` · ${r.items_found} carta(s) encontrada(s) na página` : ''}${r.rejected ? ` · ${r.rejected} rejeitada(s)` : ''}</strong></p>
+    <p class="${r.ok ? 'ok-text' : 'warn-text'}"><strong>${r.ok ? html`${icon('confirmar', 14)} ` : ''}${fromHtml ? 'HTML anexado' : r.status ? `HTTP ${r.status}` : 'Sem resposta'}${r.items_found != null ? ` · ${r.items_found} carta(s) encontrada(s) na página` : ''}${r.rejected ? ` · ${r.rejected} rejeitada(s)` : ''}</strong></p>
     ${r.error ? html`<div class="alert ${r.ok ? 'warn' : 'danger'} small">${r.error}</div>` : ''}
-    <p class="small muted">Página testada: ${r.url || '—'}</p>
-    ${r.sample?.length ? html`<div class="table-wrap"><table class="compact ct-test-table"><thead><tr><th>#</th><th>Lido do site</th><th>Normalizado</th><th>Confiança</th></tr></thead><tbody>
+    ${r.hint ? html`<div class="alert warn small">${r.hint}</div>` : ''}
+    ${fromHtml ? '' : html`<p class="small muted">Página testada: ${r.url || '—'}</p>`}
+    ${r.notes?.length ? html`<div class="ct-notes"><p class="small"><strong>Ajustes automáticos dos caminhos</strong></p><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul>
+      ${apply && r.effective ? html`<div class="ct-sum-actions"><button type="button" class="btn small primary" data-use-paths>${icon('confirmar', 13)} Usar estes caminhos</button><small class="muted">Troca os caminhos do formulário pelos ajustados (a coleta já usa os ajustes mesmo sem trocar).</small></div>` : ''}</div>` : ''}
+    ${r.list?.length ? html`<details class="ct-all" open><summary>Todas as cartas lidas (${r.items_found}${r.items_found > r.list.length ? `, mostrando ${r.list.length}` : ''})</summary>
+      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
+        ${r.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td>${i + 1}</td><td>${fmtCell(x.administradora)}</td><td>${fmtCell(x.segmento)}</td><td class="num">${fmtCell(x.credito, true)}</td><td class="num">${fmtCell(x.entrada, true)}</td><td class="num">${fmtCell(x.prazo)}</td><td class="num">${fmtCell(x.parcela, true)}</td><td>${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
+      </tbody></table></div></details>` : ''}
+    ${navSummary(r.nav)}
+    ${r.sample?.length ? html`<details><summary>As ${r.sample.length} primeiras em detalhe (lido e normalizado)</summary><div class="table-wrap"><table class="compact ct-test-table"><thead><tr><th>#</th><th>Lido da página</th><th>Normalizado</th><th>Confiança</th></tr></thead><tbody>
       ${r.sample.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td>${i + 1}</td>
         <td><dl class="ct-raw">${Object.entries(x.raw || {}).map(([k, v]) => html`<div><dt>${label(k)}</dt><dd>${String(v ?? '').slice(0, 120) || '—'}</dd></div>`)}</dl></td>
         <td>${x.ok ? html`<dl class="ct-raw"><div><dt>Administradora</dt><dd>${x.letter.administrator_name || '—'}</dd></div><div><dt>Segmento</dt><dd>${x.letter.segment || '—'}</dd></div><div><dt>Crédito</dt><dd>${BRL(x.letter.credit)}</dd></div><div><dt>Entrada</dt><dd>${BRL(x.letter.down_payment)}</dd></div><div><dt>Parcelas</dt><dd>${parcelText(x.letter)}</dd></div><div><dt>Saldo</dt><dd>${BRL(x.metrics?.balance)}</dd></div><div><dt>CET</dt><dd>${pct(x.metrics?.cet_month)} a.m.</dd></div></dl>` : html`<span class="danger-text small">Rejeitada: ${x.reason}</span>`}</td>
         <td>${x.confidence != null ? html`<strong>${x.confidence}</strong>/100` : '—'}${x.notes?.length ? html`<small class="ct-sub">${x.notes.join('; ')}</small>` : ''}</td></tr>`)}
-    </tbody></table></div>` : ''}
+    </tbody></table></div></details>` : ''}
     ${r.sample_html ? html`<details ${r.items_found ? '' : 'open'}><summary>Trecho da página (para ajustar os caminhos)</summary><pre class="ct-pre">${r.sample_html}</pre></details>` : ''}
     ${r.log?.length ? html`<details><summary>Registro do acesso</summary><pre class="ct-pre">${r.log.join('\n')}</pre></details>` : ''}
   </div>`;

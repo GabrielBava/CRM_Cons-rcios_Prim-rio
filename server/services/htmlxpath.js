@@ -170,6 +170,21 @@ function parseHtml(html) {
       }
       if (found > 0) closeTo(found);
     }
+    // Tabela sem <tbody> (ou sem <tr>) no HTML: o navegador cria os dois, e o XPath copiado do Chrome traz o tbody
+    if (tag === 'tr' && top().tag === 'table') {
+      const tb = makeNode('element', { tag: 'tbody', attrs: {}, implied: true });
+      append(tb);
+      stack.push(tb);
+    } else if ((tag === 'td' || tag === 'th') && ['table', 'tbody', 'thead', 'tfoot'].includes(top().tag)) {
+      if (top().tag === 'table') {
+        const tb = makeNode('element', { tag: 'tbody', attrs: {}, implied: true });
+        append(tb);
+        stack.push(tb);
+      }
+      const tr = makeNode('element', { tag: 'tr', attrs: {}, implied: true });
+      append(tr);
+      stack.push(tr);
+    }
     const el = makeNode('element', { tag, attrs });
     append(el);
     if (VOID.has(tag) || selfClose) continue;
@@ -187,6 +202,23 @@ function parseHtml(html) {
       continue;
     }
     stack.push(el);
+  }
+  // Página sem <html> (ou sem <body>): o navegador cria os dois, e o XPath completo copiado começa em /html/body
+  const tops = doc.children.filter((c) => c.type === 'element');
+  if (tops.length && !tops.some((c) => c.tag === 'html')) {
+    const root = makeNode('element', { tag: 'html', attrs: {}, implied: true });
+    let inner = root;
+    if (!tops.some((c) => c.tag === 'body')) {
+      inner = makeNode('element', { tag: 'body', attrs: {}, implied: true });
+      inner.parent = root;
+      root.children.push(inner);
+    }
+    for (const c of doc.children) {
+      c.parent = inner;
+      inner.children.push(c);
+    }
+    root.parent = doc;
+    doc.children = [root];
   }
   return doc;
 }
@@ -684,7 +716,7 @@ function evalNode(e, ctx) {
         const v = evalNode(e.from, ctx);
         if (!isSet(v)) throw new XPathError('Caminho aplicado a um valor que não é nó.');
         nodes = v;
-      } else nodes = e.abs ? [rootOf(ctx.node)] : [ctx.node];
+      } else nodes = e.abs && !ctx.inside ? [rootOf(ctx.node)] : [ctx.node];
       for (const step of e.steps) {
         const out = [];
         for (const n of nodes) {
@@ -800,7 +832,7 @@ function callFn(e, ctx) {
 
 const cache = new Map();
 /** Avalia a expressão no nó (documento ou elemento). Devolve lista de nós, texto, número ou verdadeiro/falso. */
-function xpath(expr, node) {
+function xpath(expr, node, opts = {}) {
   const key = String(expr || '').trim();
   if (!key) throw new XPathError('Expressão XPath vazia.');
   let tree = cache.get(key);
@@ -809,8 +841,16 @@ function xpath(expr, node) {
     if (cache.size > 500) cache.clear();
     cache.set(key, tree);
   }
-  return evalNode(tree, { node, pos: 1, size: 1 });
+  return evalNode(tree, { node, pos: 1, size: 1, inside: !!opts.inside });
 }
+/**
+ * Avalia dentro do nó: os caminhos que começam em "/" ou "//" partem do próprio nó, e não do documento
+ * ("//td[2]" vira ".//td[2]"; "normalize-space(//td[2])" lê o td da carta). Predicados seguem o XPath normal.
+ */
+function xpathInside(expr, node) {
+  return xpath(expr, node, { inside: true });
+}
+const elementOf = (n) => (n && n.type === 'element' ? n : n && n.parent && n.parent.type === 'element' ? n.parent : null);
 /** Lista de nós (erro se a expressão devolver outro tipo). */
 function xpathNodes(expr, node) {
   const v = xpath(expr, node);
@@ -869,4 +909,4 @@ function jsonPath(obj, path) {
   return multi ? cur.filter((x) => x !== undefined) : cur[0];
 }
 
-module.exports = { parseHtml, decodeEntities, textOf, squash, outerHtml, xpath, xpathNodes, xpathText, checkXPath, jsonPath, XPathError };
+module.exports = { parseHtml, decodeEntities, textOf, squash, outerHtml, xpath, xpathInside, xpathNodes, xpathText, checkXPath, jsonPath, elementOf, toStr, XPathError };

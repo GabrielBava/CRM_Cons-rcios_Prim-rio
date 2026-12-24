@@ -372,17 +372,40 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    avisos da comunidade de teste. **Escolher na lista** mostra "Comunidade › Avisos" primeiro e a comunidade em si
    desabilitada (não recebe mensagens). Com o WhatsApp Lite de verdade, um número fora da comunidade recebe a opção
    **Entrar com o número pelo link**, e o CRM avisa se ele não for administrador do grupo de avisos.
-6. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
+6. **Scraper (HTML da página e navegação):** em Parceiros, **+ Configuração** num parceiro abre o formulário em cinco
+   etapas (acesso ao portal, página das cotas, HTML da página, onde estão as cartas e navegação). Os sites da
+   demonstração não existem, então **Testar acesso** mostra um erro (é o esperado). Teste pelo HTML: preencha o
+   nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`); na etapa 3, **Colar HTML**, cole o exemplo
+   abaixo (uma tabela sem `<tbody>`, como muitos portais mandam) e **Usar este HTML**; na etapa 4, cole os caminhos como o
+   Chrome copia: carta `//*[@id="cotas"]/tbody/tr[2]`, crédito `//*[@id="cotas"]/tbody/tr[2]/td[2]` e entrada
+   `//*[@id="cotas"]/tbody/tr[2]/td[3]`; e clique em **Testar no HTML anexado**: o teste acha as 3 linhas (não só a
+   primeira), lista todas as cartas lidas e os **ajustes automáticos**, e **Usar estes caminhos** troca pelos caminhos
+   ajustados (`//*[@id="cotas"]/tbody/tr[td]` e `td[2]`). Na etapa 5, escolha **Clique no botão de próxima página
+   (XPath)**: aparece o campo do XPath do botão (`//a[@id="prox"]`), o máximo sobe para 10 páginas e o teste mostra a
+   próxima página que o coletor pediria. Salve: a lista mostra "botão de próxima página · até N páginas" e o selo **HTML anexado**; ao editar de novo,
+   o HTML aparece com o nome, o tamanho e a data (o conteúdo não volta para a tela) e **Remover** apaga o anexo. Na
+   etapa 3, "Como pegar o HTML da página" explica como salvar a página de um portal de verdade. A coleta com navegação
+   (próxima página, carregar mais, rolar para baixo e `__doPostBack`) é coberta pelo `npm test` com um site de teste.
+
+   ```html
+   <html><body><table id="cotas">
+     <tr><th>Administradora</th><th>Crédito</th><th>Entrada</th></tr>
+     <tr><td>Administradora Alfa (fictícia)</td><td>R$ 100.000,00</td><td>R$ 30.000,00</td></tr>
+     <tr><td>Administradora Beta (fictícia)</td><td>R$ 200.000,00</td><td>R$ 60.000,00</td></tr>
+     <tr><td>Administradora Gama (fictícia)</td><td>R$ 300.000,00</td><td>R$ 90.000,00</td></tr>
+   </table><a id="prox" href="?p=2">Próxima</a></body></html>
+   ```
+7. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
    o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
    página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".
-7. LP de compra (sem a LP publicada, pelo terminal):
+8. LP de compra (sem a LP publicada, pelo terminal):
    ```bash
    curl -s -X POST http://localhost:3000/api/publico/compra-contemplada -H 'Content-Type: application/json' \
      -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
    ```
    A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
    cada aprovador recebe Aprovar e Recusar).
-8. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
+9. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
    (celular), cada carta vira um cartão com o rótulo de cada valor.
 
 ### M. Demais módulos

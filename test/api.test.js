@@ -4930,6 +4930,14 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     assert.equal(bad.ok, false);
     assert.match(bad.error, /Login.*usuário e a senha/);
     assert.equal((await call('gestor', 'PATCH', `/api/contempladas/parceiros/${p1.data.id}`, { password: 'segredo' })).status, 200);
+    // Testar acesso: com a senha digitada (sem salvar) e com a salva, abrindo a página das cotas com a sessão
+    const accBad = (await call('gestor', 'POST', '/api/contempladas/parceiros/testar-acesso', { id: p1.data.id, password: 'outra' })).data;
+    assert.equal(accBad.ok, false);
+    assert.match(accBad.error, /usuário e a senha/);
+    const accOk = (await call('gestor', 'POST', '/api/contempladas/parceiros/testar-acesso', { id: p1.data.id, test_url: `${P}/estoque` })).data;
+    assert.equal(accOk.ok, true, JSON.stringify(accOk));
+    assert.ok(accOk.cookies.includes('sess'));
+    assert.deepEqual([accOk.page.status, accOk.page.asks_password], [200, false]);
     // Testar: abre a primeira página com o login, lê as cartas pelo XPath e não grava nada
     const t1 = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', srcBody)).data;
     assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 600));
@@ -4976,7 +4984,8 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     assert.equal(runs.length, 2);
     assert.ok(runs.every((r) => r.status === 'ok' && r.log.length > 0));
     assert.equal(runs.find((r) => r.source_id === s1.data.id).inserted, 5);
-    assert.equal(runs.find((r) => r.source_id === s1.data.id).rejected, 2);
+    // A mesma carta rejeitada (sem crédito) aparece nas duas páginas: conta uma vez na coleta
+    assert.equal(runs.find((r) => r.source_id === s1.data.id).rejected, 1);
 
     // Painel: a mesma carta em dois parceiros aparece uma vez (com o outro parceiro em also_in)
     const all = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=0')).data;
@@ -5502,6 +5511,200 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     await call('gestor', 'DELETE', `/api/contempladas/termos/${t2.data.id}`);
     await call('gestor', 'DELETE', `/api/contempladas/termos/${t3.data.id}`);
     assert.equal((await call('gestor', 'PATCH', `/api/contempladas/${man.data.id}`, { status: 'indisponivel' })).status, 200);
+  } finally {
+    site.close();
+  }
+});
+
+/**
+ * Site de parceiro para o scraper: tabela sem <tbody> com "Próxima" (que fica desativado na última página), vitrine com
+ * "Carregar mais" (o trecho seguinte em JSON), rolagem com rel="next", página ASP.NET (__doPostBack) e botão só de JavaScript.
+ */
+async function scraperSite() {
+  const http = require('node:http');
+  const st = { hits: [] };
+  const row = (adm, cred, ent, n, parc) => `<tr><td>${adm}</td><td>R$ ${cred}</td><td>R$ ${ent}</td><td>${n} x R$ ${parc}</td></tr>`;
+  const table = (id, rows) => `<table id="${id}" class="gv"><tr><th>Administradora</th><th>Crédito</th><th>Entrada</th><th>Parcelas</th></tr>${rows.join('')}</table>`;
+  const G1 = [row('Caixa', '150.000,00', '40.000,00', 120, '1.100,00'), row('Caixa', '160.000,00', '42.000,00', 120, '1.150,00'), row('Rodobens', '170.000,00', '45.000,00', 150, '1.000,00')];
+  const G2 = [row('Rodobens', '180.000,00', '47.000,00', 150, '1.050,00'), row('Ademicon', '190.000,00', '50.000,00', 180, '980,00')];
+  const card = (id, adm, cred, ent) => `<div class="carta"><b class="adm">${adm}</b><span class="cred">R$ ${cred}</span><span class="ent">R$ ${ent}</span><a href="/vitrine/carta/${id}">ver</a></div>`;
+  const V = [card(1, 'Porto', '210.000,00', '60.000,00'), card(2, 'Porto', '220.000,00', '61.000,00'), card(3, 'Itaú', '230.000,00', '62.000,00'), card(4, 'Itaú', '240.000,00', '63.000,00'), card(5, 'Itaú', '250.000,00', '64.000,00'), card(6, 'Embracon', '260.000,00', '65.000,00')];
+  const R = [card(11, 'Magalu', '50.000,00', '15.000,00'), card(12, 'Magalu', '51.000,00', '15.500,00'), card(13, 'Magalu', '52.000,00', '16.000,00'), card(14, 'Magalu', '53.000,00', '16.500,00')];
+  const A1 = [row('Sicredi', '300.000,00', '90.000,00', 200, '1.300,00'), row('Sicredi', '310.000,00', '93.000,00', 200, '1.350,00')];
+  const A2 = [row('Sicoob', '320.000,00', '96.000,00', 200, '1.400,00')];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      st.hits.push(`${req.method} ${u.pathname}`);
+      const send = (status, type, text) => {
+        res.writeHead(status, { 'Content-Type': type });
+        res.end(text);
+      };
+      const page = (inner, head = '') => `<!DOCTYPE html><html><head><title>Cotas</title>${head}</head><body><h2 class="titulo">Ofertas</h2>${inner}</body></html>`;
+      if (u.pathname === '/grade') {
+        const p = Number(u.searchParams.get('p') || 1);
+        const next = p === 1 ? '<li><a id="prox" href="/grade?p=2">Próxima ›</a></li>' : '<li class="disabled"><a id="prox" href="#">Próxima ›</a></li>';
+        return send(200, 'text/html; charset=utf-8', page(`${table('grid', p === 1 ? G1 : G2)}<ul class="pagination">${next}</ul>`));
+      }
+      if (u.pathname === '/vitrine') return send(200, 'text/html', page(`<div id="lista">${V.slice(0, 3).join('')}</div><button id="mais" type="button" data-url="/vitrine/mais?offset=3">Carregar mais</button>`));
+      if (u.pathname === '/vitrine/mais') {
+        if (u.searchParams.get('offset') === '3') return send(200, 'application/json', JSON.stringify({ html: V.slice(3, 5).join(''), next: '/vitrine/mais?offset=5' }));
+        return send(200, 'application/json', JSON.stringify({ html: V.slice(5).join(''), has_more: false }));
+      }
+      if (u.pathname === '/rolagem') {
+        const p = Number(u.searchParams.get('pg') || 1);
+        return send(200, 'text/html', page(`<div id="feed">${(p === 1 ? R.slice(0, 2) : R.slice(2)).join('')}</div>`, p === 1 ? '<link rel="next" href="/rolagem?pg=2">' : ''));
+      }
+      if (u.pathname === '/aspx') {
+        const f = new URLSearchParams(body);
+        const second = req.method === 'POST' && f.get('__EVENTTARGET') === 'gv$lnkProx' && f.get('__VIEWSTATE') === 'vs1' && f.get('__EVENTVALIDATION') === 'ev1';
+        const pager = second ? '<a id="lnkProx" class="aspNetDisabled">Próxima</a>' : '<a id="lnkProx" href="javascript:__doPostBack(&#39;gv$lnkProx&#39;,&#39;&#39;)">Próxima</a>';
+        return send(200, 'text/html', page(`<form method="post" action="./aspx" id="form1"><input type="hidden" name="__VIEWSTATE" value="${second ? 'vs2' : 'vs1'}"><input type="hidden" name="__EVENTVALIDATION" value="ev1">${table('gv', second ? A2 : A1)}${pager}</form>`));
+      }
+      if (u.pathname === '/js') return send(200, 'text/html', page(`${table('t', G1)}<button id="maisjs" onclick="carregar()">Carregar mais</button>`));
+      return send(404, 'text/plain', 'nada');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { st, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+test('Tela Contemplada: scraper com o HTML da página anexado (todas as linhas da tabela, XPath copiado do navegador) e navegação da listagem (próxima página, carregar mais, rolar para baixo, __doPostBack)', async () => {
+  const hx = require('../server/services/htmlxpath');
+  // Leitura como o navegador: a tabela sem <tbody> ganha o tbody, a página sem <html>/<body> ganha os dois, e o caminho
+  // a partir da página pode ser lido dentro da carta
+  const d1 = hx.parseHtml('<table id="t"><tr><td>1</td><td>a</td></tr><tr><td>2</td><td>b</td></tr></table>');
+  assert.equal(hx.xpathNodes('//*[@id="t"]/tbody/tr', d1).length, 2);
+  assert.equal(hx.xpathText('/html/body/table/tbody/tr[2]/td[2]', d1), 'b');
+  const row2 = hx.xpathNodes('//tr', d1)[1];
+  assert.equal(hx.xpathText('//td[2]', row2), 'a', 'com "//" o caminho começa na página');
+  assert.equal(hx.squash(hx.toStr(hx.xpathInside('//td[2]', row2))), 'b', 'lido dentro da carta');
+
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const site = await scraperSite();
+  const S = site.url;
+  try {
+    const p = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Scraper', site: S });
+    assert.equal(p.status, 200, JSON.stringify(p.data));
+    // Testar acesso: sem login, abre a página das cotas como visitante
+    const acc = (await call('gestor', 'POST', '/api/contempladas/parceiros/testar-acesso', { id: p.data.id, test_url: `${S}/grade` })).data;
+    assert.equal(acc.ok, true, JSON.stringify(acc));
+    assert.deepEqual([acc.page.title, acc.page.status, acc.page.asks_password], ['Cotas', 200, false]);
+    assert.equal((await call('c1', 'POST', '/api/contempladas/parceiros/testar-acesso', { id: p.data.id })).status, 403);
+
+    // XPath copiado do Chrome (com tbody e tr[2]) numa tabela que vem sem <tbody>: todas as linhas, cada campo na sua linha
+    const chrome = (n) => `//*[@id="grid"]/tbody/tr[2]/td[${n}]`;
+    const gradeBody = {
+      partner_id: p.data.id, name: 'Grade', url: `${S}/grade`, segment: 'imovel', item_path: '//*[@id="grid"]/tbody/tr[2]',
+      fields: { administradora: { path: chrome(1) }, credito: { path: chrome(2) }, entrada: { path: chrome(3) }, parcelas: { path: chrome(4) } },
+    };
+    const t1 = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', gradeBody)).data;
+    assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 800));
+    assert.equal(t1.items_found, 3, 'as 3 linhas da tabela, não só a primeira');
+    assert.deepEqual(t1.list.map((x) => x.credito), [150000, 160000, 170000]);
+    assert.equal(t1.adjusted, true);
+    assert.ok(t1.notes.some((n) => /um item só/.test(n)), t1.notes.join(' | '));
+    assert.equal(t1.effective.item_path, '//*[@id="grid"]/tbody/tr[td]');
+    assert.equal(t1.effective.fields.credito.path, 'td[2]');
+    assert.deepEqual([t1.nav.mode, t1.nav.pages.length], ['nenhuma', 1], 'sem nenhuma ação: só a primeira página');
+
+    // Carta = a tabela inteira e campos com "//td[n]" (que liam sempre a primeira linha): cada linha com o seu valor
+    const t2 = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { ...gradeBody, item_path: '//table[@id="grid"]', fields: { credito: { path: '//td[2]' }, entrada: { path: '//td[3]' } } })).data;
+    assert.deepEqual([t2.items_found, t2.list.map((x) => x.entrada)], [3, [40000, 42000, 45000]], JSON.stringify(t2.notes));
+    assert.equal(t2.effective.fields.entrada.path, './/td[3]');
+
+    // Navegação: o botão de próxima página precisa do XPath, e os botões valem só para a página HTML
+    const newSrc = (b) => call('gestor', 'POST', `/api/contempladas/parceiros/${p.data.id}/fontes`, b);
+    assert.equal((await newSrc({ ...gradeBody, nav_mode: 'proxima' })).status, 400, 'sem o XPath do botão');
+    assert.equal((await newSrc({ ...gradeBody, nav_mode: 'pular' })).status, 400);
+    assert.equal((await newSrc({ ...gradeBody, mode: 'json', item_path: 'itens', nav_mode: 'carregar_mais', nav_xpath: '//a' })).status, 400);
+    const runOf = async (id) => {
+      const c = (await call('gestor', 'POST', `/api/contempladas/fontes/${id}/coletar`, {})).data;
+      assert.equal(c.done, true, JSON.stringify(c));
+      return (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${id}`)).data.runs[0];
+    };
+
+    // Próxima página (XPath): segue o botão até ele ficar desativado
+    const tn = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { ...gradeBody, nav_mode: 'proxima', nav_xpath: '//a[@id="prox"]', max_pages: 10 })).data;
+    assert.deepEqual(tn.nav.pages.map((x) => [x.n, x.items, x.fresh]), [[1, 3, 3], [2, 2, 2]], JSON.stringify(tn.nav));
+    assert.match(tn.nav.end, /desativado/);
+    const g = await newSrc({ ...gradeBody, nav_mode: 'proxima', nav_xpath: '//a[@id="prox"]', max_pages: 10 });
+    assert.equal(g.status, 200, JSON.stringify(g.data));
+    let run = await runOf(g.data.id);
+    assert.deepEqual([run.status, run.pages, run.found, run.inserted], ['ok', 2, 5, 5], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /ajustes automáticos/.test(l)));
+    assert.ok(run.log.some((l) => /desativado/.test(l)));
+    const ov0 = (await call('gestor', 'GET', '/api/contempladas/parceiros')).data;
+    assert.equal(ov0.partners.find((x) => x.id === p.data.id).sources.find((x) => x.id === g.data.id).nav_mode, 'proxima');
+    assert.ok(ov0.nav_modes.carregar_mais);
+
+    // Carregar mais (XPath do botão): segue o trecho seguinte (JSON com o HTML das cartas) até o site dizer que acabou
+    const vitrine = {
+      partner_id: p.data.id, name: 'Vitrine', url: `${S}/vitrine`, segment: 'veiculo', item_path: '//div[@class="carta"]', nav_mode: 'carregar_mais', nav_xpath: '//button[@id="mais"]', max_pages: 10,
+      fields: { administradora: { path: './/b' }, credito: { path: './/span[@class="cred"]' }, entrada: { path: './/span[@class="ent"]' }, link: { path: './/a/@href' } },
+    };
+    const tv = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', vitrine)).data;
+    assert.deepEqual(tv.nav.pages.map((x) => [x.items, x.fresh]), [[3, 3], [2, 2], [1, 1]], JSON.stringify(tv.nav));
+    const v = await newSrc(vitrine);
+    run = await runOf(v.data.id);
+    assert.deepEqual([run.pages, run.found, run.inserted], [3, 6, 6], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /não há mais cartas/.test(l)), run.log.join('\n'));
+
+    // Rolar para baixo: a página indica a próxima carga (rel="next"); sem a indicação, fim
+    const r = await newSrc({ ...vitrine, name: 'Rolagem', url: `${S}/rolagem`, nav_mode: 'rolar', nav_xpath: '' });
+    run = await runOf(r.data.id);
+    assert.deepEqual([run.pages, run.found], [2, 4], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /rel="next"/.test(l)));
+    // Navegação ligada sem o máximo informado: 10 páginas
+    const sm = await newSrc({ ...gradeBody, name: 'Sem máximo', nav_mode: 'proxima', nav_xpath: '//a[@id="prox"]' });
+    assert.equal(sm.status, 200, JSON.stringify(sm.data));
+    const smRow = (await call('gestor', 'GET', '/api/contempladas/parceiros')).data.partners.find((x) => x.id === p.data.id).sources.find((x) => x.id === sm.data.id);
+    assert.equal(smRow.max_pages, 10);
+
+    // ASP.NET: o "Próxima" é um __doPostBack; o coletor envia o formulário da página (com o __VIEWSTATE) como o navegador
+    const a = await newSrc({ ...gradeBody, name: 'ASPX', url: `${S}/aspx`, item_path: '//table[@id="gv"]//tr[td]', fields: { administradora: { path: 'td[1]' }, credito: { path: 'td[2]' }, entrada: { path: 'td[3]' } }, nav_mode: 'proxima', nav_xpath: '//a[@id="lnkProx"]', max_pages: 5 });
+    assert.equal(a.status, 200, JSON.stringify(a.data));
+    run = await runOf(a.data.id);
+    assert.deepEqual([run.pages, run.found], [2, 3], run.log.join('\n'));
+    assert.ok(site.st.hits.includes('POST /aspx'));
+
+    // Botão que só funciona com JavaScript: o teste avisa
+    const tj = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { ...gradeBody, url: `${S}/js`, item_path: '//*[@id="t"]/tbody/tr[2]', fields: { credito: { path: 'td[2]' }, entrada: { path: 'td[3]' } }, nav_mode: 'carregar_mais', nav_xpath: '//button[@id="maisjs"]', max_pages: 5 })).data;
+    assert.equal(tj.items_found, 3);
+    assert.match(tj.nav.end, /JavaScript/);
+
+    // HTML da página anexado: guardado limpo (sem scripts), testado sem acessar o site e nunca devolvido na lista
+    const rows = [['100.000,00', '30.000,00'], ['200.000,00', '60.000,00'], ['300.000,00', '90.000,00']].map(([c, e]) => `<tr><td>Itaú</td><td>R$ ${c}</td><td>R$ ${e}</td></tr>`).join('');
+    const pageHtml = `<html><head><script>var segredo = 1;</script><style>.x { color: red }</style></head><body><table id="cotas"><tr><th>Adm</th><th>Crédito</th><th>Entrada</th></tr>${rows}</table></body></html>`;
+    const tr2 = (n) => `//*[@id="cotas"]/tbody/tr[2]/td[${n}]`;
+    const anexo = { partner_id: p.data.id, name: 'Anexo', url: `${S}/grade`, item_path: '//*[@id="cotas"]/tbody/tr[2]', fields: { administradora: { path: tr2(1) }, credito: { path: tr2(2) }, entrada: { path: tr2(3) } } };
+    const th = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { ...anexo, html: pageHtml, html_name: 'cotas.html' })).data;
+    assert.deepEqual([th.ok, th.origin, th.items_found, th.list.map((x) => x.credito)], [true, 'html', 3, [100000, 200000, 300000]], JSON.stringify(th).slice(0, 600));
+    assert.ok(!th.sample_html.includes('segredo'));
+    const sv = await newSrc({ ...anexo, page_html: pageHtml, page_html_name: 'cotas.html' });
+    assert.equal(sv.status, 200, JSON.stringify(sv.data));
+    let ov = (await call('gestor', 'GET', '/api/contempladas/parceiros')).data;
+    const saved = ov.partners.find((x) => x.id === p.data.id).sources.find((x) => x.id === sv.data.id);
+    assert.equal(saved.html.name, 'cotas.html');
+    assert.ok(saved.html.size > 100 && saved.html.size < pageHtml.length, 'guardado sem scripts e estilos');
+    assert.ok(!JSON.stringify(ov).includes('<td>Itaú</td>'), 'o conteúdo do HTML não volta na lista');
+    const ts = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { source_id: sv.data.id, use_html: true })).data;
+    assert.deepEqual([ts.origin, ts.items_found, ts.rejected], ['html', 3, 0]);
+    assert.ok(!ts.sample_html.includes('segredo'));
+    assert.equal((await call('c1', 'POST', '/api/contempladas/fontes/testar', { source_id: sv.data.id, use_html: true })).status, 403);
+    // No site, a página é outra (as cartas aparecem por JavaScript): o teste aponta a diferença
+    const live = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { source_id: sv.data.id })).data;
+    assert.equal(live.items_found, 0);
+    assert.match(live.hint, /JavaScript/);
+    // Conteúdo que não é página é recusado; remover o HTML
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/fontes/${sv.data.id}`, { page_html: 'só texto' })).status, 400);
+    assert.equal((await call('gestor', 'PATCH', `/api/contempladas/fontes/${sv.data.id}`, { remove_html: true })).status, 200);
+    ov = (await call('gestor', 'GET', '/api/contempladas/parceiros')).data;
+    assert.equal(ov.partners.find((x) => x.id === p.data.id).sources.find((x) => x.id === sv.data.id).html, null);
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/fontes/testar', { source_id: sv.data.id, use_html: true })).status, 400);
   } finally {
     site.close();
   }

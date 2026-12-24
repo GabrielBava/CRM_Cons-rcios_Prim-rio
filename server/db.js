@@ -1549,6 +1549,8 @@ const ADDED_COLUMNS = {
     // Identificador da conta Google (presença no Meet) e permissões concedidas
     ['google_sub', 'TEXT'], ['google_scopes', 'TEXT'],
   ],
+  // Contemplada: navegação da listagem (nenhuma, rolar, proxima, carregar_mais) e o XPath do botão
+  cont_sources: [['nav_mode', 'TEXT'], ['nav_xpath', 'TEXT']],
   teams: [['leader_id', 'INTEGER REFERENCES users(id)']],
   pipeline_stages: [['key', 'TEXT'], ['playbook', 'TEXT'], ['rot_days', 'INTEGER'], ['training_id', 'INTEGER']],
   tasks: [
@@ -2805,6 +2807,18 @@ CREATE TABLE IF NOT EXISTS cont_purchase_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cont_purchase_events ON cont_purchase_events(purchase_id, id);
+
+-- HTML da página das cotas anexado à configuração de coleta (salvo do navegador, sem scripts nem estilos): base para
+-- testar e ajustar os caminhos sem depender do site
+CREATE TABLE IF NOT EXISTS cont_source_html (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL UNIQUE REFERENCES cont_sources(id),
+  name TEXT,
+  html TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
 
 -- Base de termos das contempladas: como o parceiro escreve a administradora ou o segmento → o padrão do CRM
 -- (partner_id vazio: vale para todos os parceiros; term_key: o termo sem acento e em minúsculas, para comparar)
