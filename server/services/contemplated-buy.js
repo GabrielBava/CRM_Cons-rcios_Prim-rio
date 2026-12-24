@@ -471,13 +471,24 @@ function knownAdministrator(db, p) {
   return plainName(p.administrator_name);
 }
 
+/** Endereço público do CRM para as imagens dos e-mails, ou null: um "localhost" não abre na caixa de entrada do cliente. */
+const publicBase = (base) => {
+  const b = String(base || '').replace(/\/+$/, '');
+  return /^https?:\/\/[^\s"'<>]+$/.test(b) && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(b) ? b : null;
+};
+
 /**
- * E-mail ao vendedor confirmando o recebimento: o código do envio, o que ele mandou e os próximos passos. Sem links de
- * ação e sem eco do texto livre do formulário (só o primeiro nome, com letras), para o formulário público não virar
- * um disparador de mensagens.
+ * E-mail ao vendedor confirmando o recebimento: o logo da Vero, o código do envio, o que ele mandou, os próximos passos,
+ * o e-mail da Vero para dúvidas (a caixa que recebe as respostas ao noreply) e, no rodapé, as redes sociais e o site.
+ * Sem links de ação e sem eco do texto livre do formulário (só o primeiro nome, com letras), para o formulário público
+ * não virar um disparador de mensagens. O logo e os ícones das redes saem do próprio CRM (`base`/img): fora de um
+ * endereço público (localhost), o logo vira texto e as redes ficam só com o nome.
  */
-function sellerEmail(db, p, lp) {
+function sellerEmail(db, p, lp, base = null) {
+  const mailer = require('./mailer');
   const company = getSetting(db, 'company_name') || 'Vero Consórcios';
+  const contactEmail = mailer.replyTo(db);
+  const img = publicBase(base);
   const nome = safeFirstName(p.seller_name);
   const contato = [lp.contato && (lp.contato === 'WhatsApp' ? 'pelo WhatsApp' : `por ${lp.contato}`), lp.horario].filter(Boolean).join(', ');
   const rows = [
@@ -492,14 +503,25 @@ function sellerEmail(db, p, lp) {
   ];
   const when = new Date(p.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
   const subject = `${company} · Recebemos a sua carta (${p.code})`;
+  const preheader = `Recebemos a sua carta. Guarde o código ${p.code}: ele identifica o seu envio.`;
   const note = 'O envio não é uma proposta de compra: a compra depende da análise do extrato, das regras da administradora e da validação documental.';
+  const duvidas = `Dúvidas? Fale com a ${company} pelo e-mail ${contactEmail}, informando o código ${p.code}.`;
+  const automatico = 'Este é um e-mail automático: para falar com a Vero, use o endereço acima.';
   const footer = `Você recebeu este e-mail porque os dados de uma carta de consórcio foram enviados com este endereço pela página da ${company}, em ${when}. Se não foi você, desconsidere esta mensagem. Os dados são usados só para analisar a compra da carta, conforme a Política de Privacidade.`;
+  const site = mailer.VERO_SITE;
+  const siteLabel = site.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  // Logo da Vero (versão azul e branca, para fundo escuro); sem endereço público, o mesmo logo em texto
+  const logo = img
+    ? `<img src="${esc(img)}/img/vero-logo-dark.png" width="174" height="50" alt="${esc(company)}" style="display:block;width:174px;height:50px;border:0;outline:none;text-decoration:none;margin:0 0 22px;color:#E0E1DD;font-size:18px;letter-spacing:3px">`
+    : `<div style="margin:0 0 22px;color:#E0E1DD;line-height:1"><div style="font-size:26px;letter-spacing:5px">VERO</div><div style="margin-top:5px;font-size:9px;letter-spacing:6px;color:#A9B8CB">CONSÓRCIOS</div></div>`;
+  const social = mailer.VERO_SOCIAL.map(([key, label, url]) => `<a href="${esc(url)}" target="_blank" style="display:inline-block;margin:0 3px 8px;padding:8px 14px;border:1px solid #415A77;border-radius:999px;color:#E0E1DD;text-decoration:none;font-size:13px;line-height:16px">${img ? `<img src="${esc(img)}/img/redes/${key}.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;vertical-align:middle;border:0;margin:0 6px 2px 0">` : ''}${esc(label)}</a>`).join('');
   const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#E0E1DD;font-family:Poppins,'Segoe UI',Arial,sans-serif;color:#0D1B2A">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#E0E1DD;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden">
-  <tr><td style="background:#0D1B2A;background-image:linear-gradient(135deg,#0D1B2A,#1B263B);padding:28px 34px">
-    <div style="font-size:22px;letter-spacing:4px;color:#E0E1DD;margin-bottom:18px">VERO <span style="font-size:11px;letter-spacing:6px;color:#A9B8CB">CONSÓRCIOS</span></div>
+  <tr><td style="background:#0D1B2A;background-image:linear-gradient(135deg,#0D1B2A,#1B263B);padding:30px 34px">
+    ${logo}
     <div style="font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#778DA9">Venda da sua carta · ${esc(p.code)}</div>
     <h1 style="margin:8px 0 6px;font-size:22px;line-height:1.3;color:#ffffff;font-weight:600">Recebemos a sua carta${nome ? `, ${esc(nome)}` : ''}!</h1>
     <p style="margin:0;color:#A9B8CB;font-size:14px;line-height:1.6">Obrigado por enviar a sua carta para a ${esc(company)}. Guarde o código ${esc(p.code)}: ele identifica o seu envio.</p>
@@ -514,14 +536,28 @@ function sellerEmail(db, p, lp) {
     ${steps.map(([t, d], i) => `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#0D1B2A"><strong>${i + 1}. ${esc(t)}.</strong> ${esc(d)}</p>`).join('')}
     <p style="margin:4px 0 0;font-size:13px;line-height:1.6;color:#415A77">${esc(note)}</p>
   </td></tr>
-  <tr><td style="padding:18px 34px 26px;font-size:12px;color:#778DA9;line-height:1.5">${esc(footer)}</td></tr>
-</table></td></tr></table></body></html>`;
-  const text = `${subject}\n\nOlá${nome ? `, ${nome}` : ''}! Obrigado por enviar a sua carta para a ${company}. Guarde o código ${p.code}: ele identifica o seu envio.\n\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nPróximos passos\n${steps.map(([t, d], i) => `${i + 1}. ${t}. ${d}`).join('\n')}\n\n${note}\n\n${footer}`;
+  <tr><td style="padding:20px 34px 28px">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F4F5F2;border:1px solid #E6E8E3;border-radius:14px"><tr><td style="padding:16px 20px;font-size:14px;line-height:1.6;color:#0D1B2A">
+      <strong>Dúvidas?</strong> Fale com a ${esc(company)} pelo e-mail <a href="mailto:${esc(contactEmail)}" style="color:#1B263B;font-weight:600">${esc(contactEmail)}</a>, informando o código ${esc(p.code)}.
+      <div style="margin-top:6px;font-size:12px;line-height:1.5;color:#778DA9">${esc(automatico)}</div>
+    </td></tr></table>
+  </td></tr>
+  <tr><td align="center" style="background:#0D1B2A;background-image:linear-gradient(135deg,#1B263B,#0D1B2A);padding:28px 26px 26px;text-align:center">
+    <div style="font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#E0E1DD;margin-bottom:6px">Acompanhe a Vero nas redes sociais</div>
+    <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#A9B8CB">Conteúdo sobre consórcio, cartas contempladas e planejamento: @veroconsorcios</p>
+    <div>${social}</div>
+    <a href="${esc(site)}" target="_blank" style="display:inline-block;margin-top:10px;padding:11px 24px;border-radius:999px;background:#E0E1DD;color:#0D1B2A;text-decoration:none;font-size:14px;font-weight:600">Visite o site da Vero</a>
+    <div style="margin-top:10px;font-size:12px"><a href="${esc(site)}" target="_blank" style="color:#A9B8CB;text-decoration:none">${esc(siteLabel)}</a></div>
+  </td></tr>
+</table>
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%"><tr><td style="padding:16px 34px 0;font-size:11px;color:#415A77;line-height:1.6">${esc(footer)}</td></tr></table>
+</td></tr></table></body></html>`;
+  const text = `${subject}\n\nOlá${nome ? `, ${nome}` : ''}! Obrigado por enviar a sua carta para a ${company}. Guarde o código ${p.code}: ele identifica o seu envio.\n\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nPróximos passos\n${steps.map(([t, d], i) => `${i + 1}. ${t}. ${d}`).join('\n')}\n\n${note}\n\n${duvidas}\n${automatico}\n\nAcompanhe a Vero nas redes sociais (@veroconsorcios)\n${mailer.VERO_SOCIAL.map(([, label, url]) => `${label}: ${url}`).join('\n')}\nSite: ${site}\n\n${footer}`;
   return { subject, html, text };
 }
 
 /** Confirmação ao vendedor (quando ele informou o e-mail). Devolve se foi enviada e a nota do histórico da compra. */
-async function confirmSeller(db, p, lp) {
+async function confirmSeller(db, p, lp, base = null) {
   if (!p.seller_email) return { sent: false, note: 'Sem e-mail do vendedor: confirmação não enviada.' };
   // Mesmo endereço: sem diferença de maiúsculas nem o "+apelido" (vendedor+1@…), que cai na mesma caixa.
   const same = (e) => String(e || '').trim().toLowerCase().replace(/\+[^@]*(?=@)/, '');
@@ -529,7 +565,7 @@ async function confirmSeller(db, p, lp) {
   const recent = db.prepare("SELECT seller_email FROM cont_purchases WHERE origin = 'lp' AND seller_email IS NOT NULL AND created_at >= ?").all(since)
     .filter((r) => same(r.seller_email) === same(p.seller_email)).length;
   if (recent > CONFIRM_MAX) return { sent: false, note: `Confirmação ao vendedor não enviada: o mesmo e-mail já recebeu ${CONFIRM_MAX} confirmações nas últimas 24 horas.` };
-  const r = await require('./mailer').sendMail(db, { to: p.seller_email, ...sellerEmail(db, p, lp) }).catch((e) => ({ sent: false, reason: 'erro', error: e.message }));
+  const r = await require('./mailer').sendMail(db, { to: p.seller_email, ...sellerEmail(db, p, lp, base) }).catch((e) => ({ sent: false, reason: 'erro', error: e.message }));
   if (r.sent) return { sent: true, note: `Confirmação enviada ao vendedor por e-mail (${p.seller_email}).` };
   return { sent: false, note: r.reason === 'nao_configurado' ? 'Confirmação ao vendedor não enviada: e-mail do CRM não configurado.' : `Confirmação ao vendedor não enviada (${oneLine(r.error || 'erro no envio', 160)}).` };
 }
@@ -645,7 +681,7 @@ async function lpIntake(db, body, { ip, req } = {}) {
   event(db, res.id, 'email_aprovacao', sent ? `E-mail de aprovação enviado a ${sent} aprovador(es).` : 'E-mail de aprovação não enviado (e-mail do CRM não configurado ou com erro): aprove pela tela do CRM.');
   // Confirmação ao vendedor e aviso no grupo do WhatsApp: nenhum dos dois impede a entrada da carta
   const [conf, aviso] = await Promise.all([
-    confirmSeller(db, p, lp).catch((e) => ({ sent: false, note: `Confirmação ao vendedor não enviada (${oneLine(e.message, 160)}).` })),
+    confirmSeller(db, p, lp, base).catch((e) => ({ sent: false, note: `Confirmação ao vendedor não enviada (${oneLine(e.message, 160)}).` })),
     groupNotice(db, p, lp, meta, base).catch((e) => ({ ok: false, note: `Aviso no WhatsApp não enviado (${oneLine(e.message, 160)}).` })),
   ]);
   event(db, res.id, 'email_vendedor', conf.note);
