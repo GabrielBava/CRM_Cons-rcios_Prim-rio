@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Avisos por WhatsApp para o responsável: novo lead no CRM, R1 agendada e o cliente no link da proposta (aceite pelo
- * botão "Avançar" e dúvida enviada pelo botão "Tirar dúvidas").
+ * botão "Avançar" e dúvida enviada pelo botão "Tirar dúvidas"). Na mesma fila: o aviso de cada carta oferecida pela LP
+ * de venda no grupo escolhido em Contemplada › Configuração (enviado pelo número escolhido lá).
  *
  * O aviso entra numa fila (wa_automation_log) junto com o evento (cadastro, distribuição, agendamento) e é enviado logo
  * depois da requisição (e pelas rotinas, que tentam de novo as falhas), pelo número do WhatsApp Lite escolhido, para o
@@ -30,7 +31,9 @@ const DEFAULTS = {
 const KINDS = {
   novo_lead: 'Novo lead', r1_agendada: 'R1 agendada', proposta_avancar: 'Proposta aceita no link', proposta_duvida: 'Dúvida na proposta',
   novo_lead_teste: 'Teste · novo lead', r1_agendada_teste: 'Teste · R1 agendada', proposta_avancar_teste: 'Teste · proposta aceita', proposta_duvida_teste: 'Teste · dúvida na proposta',
+  compra_lp: 'Carta oferecida pela LP', compra_lp_teste: 'Teste · carta oferecida pela LP',
 };
+const isGroup = (chat) => /^[\d-]+@g\.us$/.test(String(chat || ''));
 const PROPOSAL_VARS = [['nome_lead', 'nome do cliente'], ['proposta', 'código da proposta'], ['valor', 'valor (crédito)'], ['categoria', 'categoria'], ['administradora', 'administradora'],
   ['parcela', 'parcela inicial'], ['telefone_lead', 'telefone do cliente'], ['responsavel', 'responsável'], ['link_lead', 'link do lead no CRM']];
 const VARS = {
@@ -72,6 +75,18 @@ function senderInstance(db, cfg = config(db)) {
     || pick(getSetting(db, 'wa_agent')?.instance_id)
     || db.prepare("SELECT * FROM wa_instances WHERE status = 'conectado' ORDER BY id LIMIT 1").get()
     || null;
+}
+
+/** Número que manda os avisos nos grupos (cartas da LP): o escolhido em Contemplada › Configuração. */
+function groupSender(db) {
+  const id = require('./contemplated').config(db).aviso_lp?.instance_id;
+  return id ? db.prepare('SELECT * FROM wa_instances WHERE id = ?').get(Number(id)) || null : null;
+}
+
+/** Nome do grupo de um aviso (o configurado no aviso das cartas da LP), para o registro da tela. */
+function groupLabel(db, chat) {
+  const a = require('./contemplated').config(db).aviso_lp || {};
+  return a.group_jid === chat && a.group_name ? `grupo "${a.group_name}"` : 'grupo do WhatsApp';
 }
 
 /** Número no formato do WhatsApp (55 + DDD + número), aceitando +55, 0 + DDD e espaços. */
@@ -195,6 +210,22 @@ function enqueue(db, kind, { contactId = null, taskId = null, proposalId = null,
   }
 }
 
+/**
+ * Aviso para um grupo do WhatsApp (…@g.us), fora dos avisos ao responsável (ex.: carta oferecida pela LP): entra na mesma
+ * fila, com as mesmas novas tentativas. Devolve o id do registro (null: não entrou).
+ */
+function enqueueChat(db, kind, chat, body) {
+  try {
+    const text = String(body || '').trim();
+    if (!isGroup(chat) || !text) return null;
+    const r = db.prepare('INSERT INTO wa_automation_log (kind, phone, body, status, created_at) VALUES (?, ?, ?, ?, ?)').run(kind, String(chat), text, 'pendente', nowIso());
+    return Number(r.lastInsertRowid);
+  } catch (e) {
+    console.error('Aviso no grupo do WhatsApp não entrou na fila:', e.message);
+    return null;
+  }
+}
+
 /** Envia os avisos da fila (e tenta de novo, até 3 vezes nas últimas 6 horas, os que falharam). */
 async function flush(db, { limit = 10 } = {}) {
   const since = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
@@ -206,14 +237,19 @@ async function flush(db, { limit = 10 } = {}) {
     OR (status = 'falhou' AND attempts < ? AND created_at >= ?) OR (status = 'enviando' AND sent_at < ?) ORDER BY id LIMIT ?`).all(MAX_TRIES, since, stuck, limit);
   const walite = require('./walite');
   const inst = senderInstance(db);
+  let groupInst;
   let sent = 0;
   for (const row of rows) {
     // Uma instância por vez cuida de cada aviso
     const claimed = db.prepare("UPDATE wa_automation_log SET status = 'enviando', attempts = attempts + 1, sent_at = ? WHERE id = ? AND status = ?").run(nowIso(), row.id, row.status).changes;
     if (!claimed) continue;
     try {
-      if (!inst) throw Object.assign(new Error('Nenhum número do WhatsApp Lite conectado para enviar os avisos.'), { final: true });
-      const r = await walite.sendSystemText(db, inst.id, row.phone, row.body);
+      // Grupo (carta oferecida pela LP): sai pelo número escolhido para o aviso, que participa do grupo
+      const group = isGroup(row.phone);
+      if (group && groupInst === undefined) groupInst = groupSender(db);
+      const from = group ? groupInst : inst;
+      if (!from) throw Object.assign(new Error(group ? 'Nenhum número do WhatsApp Lite escolhido para o aviso das cartas (Contemplada › Configuração).' : 'Nenhum número do WhatsApp Lite conectado para enviar os avisos.'), { final: true });
+      const r = group ? await walite.sendToChat(db, from.id, row.phone, row.body) : await walite.sendSystemText(db, from.id, row.phone, row.body);
       db.prepare('UPDATE wa_automation_log SET status = ?, wamid = ?, error = NULL, sent_at = ? WHERE id = ?').run(r.simulated ? 'simulada' : 'enviada', r.wamid || null, nowIso(), row.id);
       sent++;
     } catch (e) {
@@ -243,9 +279,11 @@ function view(db, user) {
       return { id: u.id, name: u.name, number, source: waNumber(u.whatsapp) ? 'WhatsApp comercial' : number ? 'telefone' : null, same_as_sender: !!(number && inst?.phone && sameNumber(number, inst.phone)) };
     });
   const missing = team.filter((u) => !u.number).map((u) => ({ id: u.id, name: u.name }));
-  const recent = db.prepare(`SELECT l.id, l.kind, l.status, l.error, l.created_at, l.sent_at, u.name AS user_name, c.name AS contact_name
+  const recent = db.prepare(`SELECT l.id, l.kind, l.status, l.error, l.created_at, l.sent_at, l.phone, u.name AS user_name, c.name AS contact_name
     FROM wa_automation_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN contacts c ON c.id = l.contact_id ORDER BY l.id DESC LIMIT 15`).all()
-    .map((r) => ({ ...r, kind_label: KINDS[r.kind] || r.kind, status_label: STATUS_LABEL[r.status] || r.status }));
+    .map(({ phone, ...r }) => ({
+      ...r, user_name: r.user_name || (isGroup(phone) ? groupLabel(db, phone) : null), kind_label: KINDS[r.kind] || r.kind, status_label: STATUS_LABEL[r.status] || r.status,
+    }));
   return {
     config: cfg, can_edit: user.role === 'admin', instances, sender: inst ? { id: inst.id, name: inst.name, phone: inst.phone, connected: inst.status === 'conectado' } : null,
     recipients: team, users_without_number: missing, recent, vars: VARS, defaults: { new_lead: DEFAULT_NEW_LEAD, r1: DEFAULT_R1, proposal: DEFAULT_ADVANCE, question: DEFAULT_QUESTION },
@@ -313,4 +351,4 @@ async function sendTest(db, user, data = {}) {
   return { ok: true, simulated: !!r.simulated, to: phone, body };
 }
 
-module.exports = { config, enqueue, flush, isOwnNotice, view, save, sendTest, fill, waNumber, DEFAULT_NEW_LEAD, DEFAULT_R1, DEFAULT_ADVANCE, DEFAULT_QUESTION };
+module.exports = { config, enqueue, enqueueChat, flush, isOwnNotice, view, save, sendTest, fill, waNumber, DEFAULT_NEW_LEAD, DEFAULT_R1, DEFAULT_ADVANCE, DEFAULT_QUESTION };

@@ -2162,10 +2162,17 @@ test('ficha por e-mail: modelo da Vero enviado pelo SMTP (remetente noreply@vero
     assert.equal(cfg.status, 200, JSON.stringify(cfg.data));
     assert.equal(cfg.data.configured, true);
     assert.equal(cfg.data.from_email, 'noreply@veroconsorciosbr.com.br');
+    // "Responder para": padrão no admin@; endereço inválido (ou com quebra de linha) é recusado; vazio volta ao padrão
+    assert.equal(cfg.data.reply_to, 'admin@veroconsorciosbr.com.br');
+    assert.equal((await call('admin', 'PUT', '/api/email/config', { reply_to: 'sem arroba' })).status, 400);
+    assert.equal((await call('admin', 'PUT', '/api/email/config', { reply_to: 'a@b.com\r\nBcc: x@y.com' })).status, 400);
+    assert.equal((await call('admin', 'PUT', '/api/email/config', { reply_to: ' Time@Vero.test ' })).data.reply_to, 'time@vero.test');
+    assert.equal((await call('admin', 'PUT', '/api/email/config', { reply_to: '' })).data.reply_to, 'admin@veroconsorciosbr.com.br');
     const sent = await call('c1', 'POST', `/api/pre-vendas/${ps.data.id}/enviar-email`, { base: 'https://crm.vero.test/' });
     assert.equal(sent.status, 200, JSON.stringify(sent.data));
     assert.equal(sent.data.sent, true, JSON.stringify(sent.data));
     assert.ok(got.includes('MAIL FROM:<noreply@veroconsorciosbr.com.br>'));
+    assert.ok(got.includes('Reply-To: <admin@veroconsorciosbr.com.br>'), 'resposta do cliente cai no admin@');
     assert.ok(got.includes('RCPT TO:<cliente.ficha@exemplo.com>'));
     assert.ok(got.some((l) => /^Subject: =\?UTF-8\?B\?/.test(l)));
     const html = Buffer.from(got.join('\n').split('Content-Type: text/html; charset=utf-8')[1].split('\n\n')[1].split('--vero')[0].replace(/\s/g, ''), 'base64').toString('utf8');
@@ -5271,6 +5278,20 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     // Compras: LP → aprovação por e-mail (link pessoal de cada aprovador) → painel de compras
     await call('admin', 'PUT', '/api/email/config', { host: '127.0.0.1', port: smtp.port, security: 'none', user: 'noreply@veroconsorciosbr.com.br', password: 'segredo' });
     assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aprovadores: 'aprova@t.com, admin@t.com' })).status, 200);
+    // Aviso de cada carta da LP num grupo do WhatsApp (ex.: VERO Notificações): validações, reconhecimento pelo link e teste
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aviso_lp: { group_jid: 'grupo-invalido' } })).status, 400);
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aviso_lp: { group_jid: '120363000000000002@g.us', group_kind: 'comunidade' } })).status, 400, 'a comunidade em si não recebe mensagens');
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aviso_lp: { group_link: 'link-quebrado' } })).status, 400);
+    assert.equal((await call('admin', 'PUT', '/api/contempladas/config', { aviso_lp: { instance_id: 999999 } })).status, 400);
+    const avisoLink = (await call('admin', 'POST', '/api/contempladas/comunidade/convite', { instance_id: inst.data.id, link: fakeLink, destino: 'aviso' })).data;
+    assert.deepEqual([avisoLink.ok, avisoLink.group.kind], [true, 'avisos']);
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/compras/aviso-teste', { instance_id: inst.data.id, group_jid: '120363000000000003@g.us' })).status, 403);
+    assert.equal((await call('admin', 'POST', '/api/contempladas/compras/aviso-teste', { instance_id: inst.data.id })).status, 400, 'sem grupo reconhecido');
+    assert.deepEqual((await call('admin', 'POST', '/api/contempladas/compras/aviso-teste', { instance_id: inst.data.id, group_jid: '120363000000000003@g.us', group_name: 'VERO Notificações' })).data, { ok: true, simulated: true });
+    const avCfg = (await call('admin', 'PUT', '/api/contempladas/config', {
+      aviso_lp: { ativo: true, instance_id: inst.data.id, group_jid: '120363000000000003@g.us', group_name: 'VERO Notificações', group_kind: 'grupo', group_link: 'https://chat.whatsapp.com/ConviteNotificacoes01' },
+    })).data.settings.aviso_lp;
+    assert.deepEqual([avCfg.ativo, avCfg.instance_id, avCfg.group_jid, avCfg.group_name, avCfg.group_kind], [true, inst.data.id, '120363000000000003@g.us', 'VERO Notificações', 'grupo']);
     const lp = (body, ip) => call(null, 'POST', '/api/publico/compra-contemplada', body, { 'X-Forwarded-For': ip });
     const offer = {
       nome: 'Vendedor Teste Silva', telefone: '(11) 91234-5678', email: 'vendedor.cota@exemplo.com', administradora: 'Porto Seguro', segmento: 'imóvel', grupo: '1234', cota: '567',
@@ -5282,9 +5303,14 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     const trap = await lp({ ...offer, aceite_privacidade: true, website: 'http://spam' }, '10.9.0.2');
     assert.equal(trap.status, 200);
     assert.equal(trap.data.codigo, undefined, 'robô: nada gravado');
-    const in1 = await lp({ ...offer, aceite_privacidade: true, extrato: { nome: 'extrato.pdf', tipo: 'application/pdf', base64: PDFB64 } }, '10.9.0.3');
+    const venda = {
+      situacao_carta: 'contemplada', origem_carta: 'propria', preferencia_contato: 'WhatsApp', melhor_horario: 'Manhã', origem_lp: 'venda-carta-contemplada',
+      versao_termo: '1.0', timestamp: '2026-12-24T12:00:00.000Z', aceite_politica_lgpd: true,
+    };
+    const in1 = await lp({ ...offer, ...venda, aceite_privacidade: true, extrato: { nome: 'extrato.pdf', tipo: 'application/pdf', base64: PDFB64 } }, '10.9.0.3');
     assert.equal(in1.status, 200, JSON.stringify(in1.data));
     assert.match(in1.data.codigo, /^CP/);
+    assert.equal(in1.data.confirmacao_email, true, 'confirmação ao vendedor por e-mail');
     for (let i = 0; i < 6; i++) await lp({ nome: 'Robô' }, '10.9.0.9');
     assert.equal((await lp({ nome: 'Robô' }, '10.9.0.9')).status, 429, 'limite de envios por IP');
     // Só quem aprova vê as que aguardam; o painel principal não mostra
@@ -5298,6 +5324,20 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     // E-mails de aprovação: um por aprovador, com o extrato anexado e os botões Aprovar e Recusar
     const raw = smtp.got.join('\n');
     assert.ok(raw.includes('RCPT TO:<aprova@t.com>') && raw.includes('RCPT TO:<admin@t.com>'));
+    assert.ok(raw.includes('RCPT TO:<vendedor.cota@exemplo.com>'), 'confirmação ao vendedor');
+    const sellerMail = mailBodies(smtp.got).split(/(?=<!doctype html>)/i).find((b) => b.includes(`Venda da sua carta · ${in1.data.codigo}`));
+    assert.ok(sellerMail, 'e-mail de confirmação');
+    assert.ok(sellerMail.includes('Recebemos a sua carta, Vendedor!') && sellerMail.includes(in1.data.codigo));
+    assert.ok(sellerMail.includes('Contemplada') && sellerMail.includes('Carta própria') && sellerMail.includes('Pelo WhatsApp, pela manhã'));
+    assert.ok(!sellerMail.includes('decisao.html') && !sellerMail.includes('91234-5678'), 'sem links de aprovação nem telefone');
+    // Contato da Vero (a caixa das respostas), redes sociais e site; num endereço local, o logo sai em texto (sem imagens)
+    assert.ok(sellerMail.includes('mailto:admin@veroconsorciosbr.com.br') && sellerMail.includes('Acompanhe a Vero nas redes sociais'), 'contato e redes');
+    assert.ok(['https://www.instagram.com/veroconsorcios/', 'https://www.facebook.com/profile.php?id=61595209915390', 'https://www.linkedin.com/company/veroconsorcios',
+      'https://www.youtube.com/@veroconsorcios', 'https://veroconsorciosbr.com.br/'].every((u) => sellerMail.includes(`href="${u}"`)), 'links das redes e do site');
+    assert.ok(!sellerMail.includes('<img'), 'endereço local: sem imagens que não abririam na caixa de entrada');
+    const avisos = (await call('admin', 'GET', '/api/whatsapp/avisos')).data.recent;
+    assert.deepEqual([avisos[0].kind, avisos[0].status, avisos[0].user_name], ['compra_lp', 'simulada', 'grupo "VERO Notificações"']);
+    assert.equal(avisos[1].kind, 'compra_lp_teste');
     assert.ok(raw.includes('filename="extrato.pdf"'));
     const tokens = [...new Set([...mailBodies(smtp.got).matchAll(/compra\/decisao\.html\?t=([A-Za-z0-9._-]+)/g)].map((m) => m[1]))];
     assert.equal(tokens.length, 2, 'link pessoal de cada aprovador');
@@ -5315,8 +5355,13 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     const panel = (await call('gestor', 'GET', '/api/contempladas/compras')).data;
     assert.equal(panel.rows.find((r) => r.id === pid).status, 'em_analise');
     const pd = (await call('gestor', 'GET', `/api/contempladas/compras/${pid}`)).data;
-    assert.deepEqual(pd.events.map((e) => e.kind).reverse(), ['entrada_lp', 'email_aprovacao', 'aprovada']);
+    assert.deepEqual(pd.events.map((e) => e.kind).reverse(), ['entrada_lp', 'email_aprovacao', 'email_vendedor', 'whatsapp_aviso', 'aprovada']);
+    assert.match(pd.events.find((e) => e.kind === 'email_vendedor').note, /^Confirmação enviada ao vendedor/);
+    assert.equal(pd.events.find((e) => e.kind === 'whatsapp_aviso').note, 'Aviso enviado no grupo "VERO Notificações" do WhatsApp (modo de teste).');
     assert.equal(pd.meta.utm.utm_campaign, 'compra-contemplada');
+    assert.deepEqual(pd.meta.lp, {
+      situacao: 'contemplada', origem_carta: 'propria', contato: 'WhatsApp', horario: 'pela manhã', origem_lp: 'venda-carta-contemplada', sem_extrato: false, termo: '1.0', aceite_em: '2026-12-24T12:00:00.000Z',
+    });
     assert.equal(pd.steps.length, 4);
     assert.ok(pd.owner_name);
     // Recusa pelo link do e-mail (com o motivo) e decisão na tela do CRM
@@ -5397,11 +5442,60 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     assert.deepEqual(ai.fields, { administradora: 'Porto Seguro', segmento: 'imovel', credito: 250000, parcelas_pagas: 30, parcelas_restantes: 150, valor_parcela: 1850.5, contemplada: true });
     assert.equal(seenReq[0].contents[0].parts[0].inlineData.mimeType, 'application/pdf');
     assert.equal((await call('gestor', 'POST', '/api/contempladas/extrato', { arquivo: { nome: 'virus.exe', tipo: 'application/x-msdownload', base64: PDFB64 } })).status, 400);
+
+    // Confirmação ao vendedor: no máximo 3 por e-mail em 24 horas (o formulário é público); sem e-mail, só fica registrado
+    const in4 = await lp({ ...offer, nome: 'Quarto Vendedor', email: 'Vendedor.Cota+4@exemplo.com', telefone: '11 93456-0003', aceite_privacidade: true }, '10.9.0.6');
+    assert.deepEqual([in4.status, in4.data.confirmacao_email], [200, false]);
+    const in5 = await lp({ ...offer, ...venda, situacao_carta: 'nao_sei', nome: 'Sem Email', email: '', telefone: '11 93456-0004', aceite_privacidade: true }, '10.9.0.7');
+    assert.deepEqual([in5.status, in5.data.confirmacao_email], [200, false]);
+    const pend5 = (await call('admin', 'GET', '/api/contempladas/compras?status=pendente')).data.rows;
+    const ev = async (name) => (await call('admin', 'GET', `/api/contempladas/compras/${pend5.find((r) => r.seller_name === name).id}`)).data;
+    const d4 = await ev('Quarto Vendedor');
+    assert.match(d4.events.find((e) => e.kind === 'email_vendedor').note, /já recebeu 3 confirmações nas últimas 24 horas/);
+    const d5 = await ev('Sem Email');
+    assert.equal(d5.events.find((e) => e.kind === 'email_vendedor').note, 'Sem e-mail do vendedor: confirmação não enviada.');
+    assert.deepEqual([d5.meta.lp.situacao, d5.meta.lp.sem_extrato], ['nao_informada', true]);
+    // Texto do aviso no grupo: situação, valores e extrato, sem telefone nem e-mail do vendedor
+    const contBuy = require('../server/services/contemplated-buy');
+    const aviso = contBuy.noticeText(
+      { code: 'CP-000099', seller_name: 'Maria <b>Souza</b>', seller_phone: '5511912345678', seller_email: 'maria@exemplo.com', administrator_name: 'Porto Seguro', credit: 250000, asking_price: 45000, extract_name: null },
+      contBuy.lpInfo({ situacao_carta: 'em_andamento', origem_carta: 'intermediacao', preferencia_contato: 'Ligação', melhor_horario: 'Tarde', origem_lp: 'venda-carta-contemplada' }, false),
+      { utm: { utm_source: 'google', utm_campaign: 'contempladas' } }, 'https://crm.vero.test',
+    );
+    assert.match(aviso, /^📥 \*CARTA OFERECIDA PELA LP\* · CP-000099/);
+    for (const part of ['*Situação:* Em andamento', '*Origem:* intermediação', '*Administradora:* Porto Seguro', '*Crédito:* R$', '*Quer receber:* R$', '⚠️ *Sem extrato:* triagem manual',
+      '*Vendedor:* Maria · prefere ligação, à tarde', '*Origem do envio:* venda-carta-contemplada · google / contempladas', 'https://crm.vero.test/#/contemplada/compras?status=pendente']) {
+      assert.ok(aviso.includes(part), `aviso: ${part}`);
+    }
+    assert.ok(!aviso.includes('912345678') && !aviso.includes('maria@exemplo.com'), 'sem telefone nem e-mail no grupo');
+    // Texto livre com link (administradora, UTM) não vira link no grupo
+    const aviso2 = contBuy.noticeText(
+      { code: 'CP-000098', seller_name: 'www.golpe.com', administrator_name: 'Itaú acesse golpe.com/pix', credit: null, asking_price: 1000, extract_name: 'x.pdf' },
+      contBuy.lpInfo({ origem_lp: 'lp.golpe.com' }, true), { utm: { utm_source: 'http://golpe.com', utm_campaign: 'promo' } }, 'https://crm.vero.test',
+    );
+    assert.ok(!aviso2.includes('golpe.com') && aviso2.includes('*Administradora:* informada (confira no CRM)') && aviso2.includes('*Vendedor:* nome no CRM'), aviso2);
+    // Aviso desligado não envia; um "nome" com link não vai para o e-mail do vendedor (saudação sem nome)
+    await call('admin', 'PUT', '/api/contempladas/config', { aviso_lp: { ativo: false } });
+    // Com o endereço público do CRM, o e-mail ao vendedor leva o logo da Vero e os ícones das redes servidos pelo CRM
+    assert.equal((await call('admin', 'PUT', '/api/google/config', { client_id: '', public_url: 'https://crm.vero.test' })).status, 200);
+    const in6 = await lp({ ...offer, nome: 'www.golpe.com', email: 'sexto@exemplo.com', telefone: '11 93456-0006', aceite_privacidade: true }, '10.9.0.8');
+    assert.deepEqual([in6.status, in6.data.confirmacao_email], [200, true]);
+    const mail6 = mailBodies(smtp.got).split(/(?=<!doctype html>)/i).find((b) => b.includes(`Venda da sua carta · ${in6.data.codigo}`));
+    assert.ok(mail6 && mail6.includes('Recebemos a sua carta!') && !mail6.includes('golpe'), 'saudação sem o nome com link');
+    assert.ok(mail6.includes('<img src="https://crm.vero.test/img/vero-logo-dark.png"') && mail6.includes('https://crm.vero.test/img/redes/instagram.png'), 'logo e ícones pelo endereço público');
+    for (const f of ['vero-logo-dark.png', 'redes/instagram.png', 'redes/facebook.png', 'redes/linkedin.png', 'redes/youtube.png']) {
+      const r = await fetch(`${base}/img/${f}`);
+      assert.deepEqual([r.status, r.headers.get('content-type')], [200, 'image/png'], `imagem pública ${f}`);
+    }
+    const pend6 = (await call('admin', 'GET', '/api/contempladas/compras?status=pendente')).data.rows;
+    const d6 = (await call('admin', 'GET', `/api/contempladas/compras/${pend6.find((r) => r.seller_name === 'www.golpe.com').id}`)).data;
+    assert.equal(d6.events.some((e) => e.kind === 'whatsapp_aviso'), false, 'aviso desligado');
   } finally {
     llm.setGeminiFetch(null);
     await call('admin', 'PUT', '/api/ia/config', { enabled: false, clear_gemini_key: true });
     await call('admin', 'PUT', '/api/whatsapp/lite/config', { sandbox: false });
     await call('admin', 'PUT', '/api/email/config', { host: '', user: '', password: '', clear_password: true });
+    await call('admin', 'PUT', '/api/google/config', { client_id: '', public_url: '' });
     smtp.close();
     ct.site?.close();
     delete process.env.CONT_ALLOW_LOCAL;
