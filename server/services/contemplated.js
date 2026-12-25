@@ -51,7 +51,6 @@ const DEFAULTS = {
   coleta_ativa: true,
   queda_alerta_pct: 50,
   aprovadores: [],
-  alerta_emails: [],
   compras_responsavel: null,
   comunidade: { instance_id: null, group_jid: '', group_name: '', group_kind: '', group_link: '', modelo: DEFAULT_TEMPLATE, modelo_juncao: DEFAULT_TEMPLATE_JUNCAO },
   // Aviso de cada carta oferecida pela LP de venda num grupo do WhatsApp (ex.: VERO Notificações), pelo WhatsApp Lite
@@ -520,7 +519,7 @@ function loadLetters(db, ids, { requireAvailable = false } = {}) {
   if (!list.length) throw badRequest('Selecione ao menos uma carta.');
   if (list.length > 12) throw badRequest('Uma junção tem no máximo 12 cartas.');
   const rows = db.prepare(`${LETTER_SELECT} WHERE l.id IN (${list.map(() => '?').join(',')})`).all(...list);
-  if (rows.length !== list.length) throw notFound('Alguma carta selecionada não foi encontrada.');
+  if (rows.length !== list.length) throw notFound('Alguma carta selecionada não está mais no estoque (saiu do site do parceiro na última coleta). Atualize o painel.');
   if (requireAvailable) {
     const off = rows.filter((r) => !['disponivel', 'reservada'].includes(r.status));
     if (off.length) throw badRequest(`Carta ${off.map((r) => r.code).join(', ')} não está mais disponível.`);
@@ -820,7 +819,7 @@ function uiConfig(db, user) {
   if (user.role === 'admin') {
     out.settings = {
       comissao_pct: clampCommission(cfg.comissao_pct), comissao_base: cfg.comissao_base, coleta_ativa: cfg.coleta_ativa !== false,
-      queda_alerta_pct: cfg.queda_alerta_pct, aprovadores: cfg.aprovadores, alerta_emails: cfg.alerta_emails, compras_responsavel: cfg.compras_responsavel,
+      queda_alerta_pct: cfg.queda_alerta_pct, aprovadores: cfg.aprovadores, compras_responsavel: cfg.compras_responsavel,
       comunidade: { instance_id: cfg.comunidade.instance_id, group_jid: cfg.comunidade.group_jid, group_name: cfg.comunidade.group_name, group_kind: cfg.comunidade.group_kind || '', group_link: cfg.comunidade.group_link || '' },
       aviso_lp: { ativo: cfg.aviso_lp.ativo !== false, instance_id: cfg.aviso_lp.instance_id, group_jid: cfg.aviso_lp.group_jid, group_name: cfg.aviso_lp.group_name, group_kind: cfg.aviso_lp.group_kind || '', group_link: cfg.aviso_lp.group_link || '' },
     };
@@ -856,7 +855,6 @@ function saveConfig(db, user, data = {}) {
     next.queda_alerta_pct = q;
   }
   if (data.aprovadores !== undefined) next.aprovadores = emailList(data.aprovadores);
-  if (data.alerta_emails !== undefined) next.alerta_emails = emailList(data.alerta_emails);
   if (data.compras_responsavel !== undefined) {
     const id = data.compras_responsavel ? Number(data.compras_responsavel) : null;
     if (id && !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1').get(id)) throw badRequest('Responsável pelas compras não encontrado.');

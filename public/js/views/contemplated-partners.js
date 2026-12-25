@@ -19,7 +19,7 @@ export async function show(view, { cfg }) {
     return undefined;
   }
   render(view, html`<div class="page wide ct-page">
-    <div class="page-head"><div><h1>Parceiros e coleta</h1><p class="muted">Cadastro dos sites parceiros com o login (quando precisa) e os campos de cada carta por XPath (página) ou caminho (API JSON). Um parceiro pode ter várias configurações (ex.: imóvel e veículo com layouts diferentes). A coleta roda sozinha todo dia às 05h.</p></div>
+    <div class="page-head"><div><h1>Parceiros e coleta</h1><p class="muted">Cadastro dos sites parceiros com o login (quando precisa) e os campos de cada carta por XPath (página) ou caminho (API JSON). Um parceiro pode ter várias configurações (ex.: imóvel e veículo com layouts diferentes). Ao ativar, o CRM testa no site e já coleta; depois, a coleta roda sozinha todo dia às 05h.</p></div>
       <div class="actions">
         <button class="btn" data-manual>${icon('adicionar', 15)} Carta manual</button>
         <button class="btn" data-collect>${icon('importar', 15)} Coletar agora</button>
@@ -34,7 +34,7 @@ export async function show(view, { cfg }) {
       <div data-terms><div class="loading">Carregando…</div></div>
     </section>
     <section class="card"><header class="section-head"><h2>Histórico das coletas</h2></header><div data-runs></div></section>
-    ${cfg.is_admin ? html`<section class="card" data-config-card><header class="section-head"><h2>Configuração do módulo</h2><small class="muted">Comissão padrão da régua, coleta automática e alertas, aprovadores das compras e comunidade no WhatsApp.</small></header><div data-config></div></section>` : ''}
+    ${cfg.is_admin ? html`<section class="card" data-config-card><header class="section-head"><h2>Configuração do módulo</h2><small class="muted">Comissão padrão da régua, coleta automática e alerta de queda, aprovadores das compras e comunidade no WhatsApp.</small></header><div data-config></div></section>` : ''}
   </div>`);
   let data = null;
   let termsData = null;
@@ -130,7 +130,7 @@ export async function show(view, { cfg }) {
     render($('[data-status]', view), html`<div class="ct-status card">
       <div>${collectionLine(data.last_collection)}</div>
       ${progress ? html`<p class="small"><span class="ct-spin" aria-hidden="true"></span> ${progress}</p>` : pending ? html`<p class="small warn-text">${icon('historico', 13)} Coleta em andamento (${TRIGGER[q.trigger] || q.trigger}): ${q.done} concluída(s), ${q.pending} na fila${q.current?.name ? ` · agora: ${q.current.name}, página ${q.current.page}` : ''}. <button type="button" class="btn small" data-continue>Continuar agora</button></p>` : ''}
-      <p class="small muted">Rotina automática todo dia às 05h (Brasília), antes do time abrir o CRM às 8h: coleta → normalização → deduplicação → qualificação (confiança 0–100) → gravação com histórico. Se uma fonte falhar ou a quantidade cair de repente, as cartas dela ficam como "dado desatualizado" (nada é apagado) e os administradores recebem o alerta. Coleta educada: identificada como VeroCRM-Coletor, com pausas e novas tentativas; só dados das ofertas, nenhum dado pessoal.</p>
+      <p class="small muted">Rotina automática todo dia às 05h (Brasília), antes do time abrir o CRM às 8h, só das configurações ativas: coleta → normalização → deduplicação → qualificação (confiança 0–100). Base viva: cada coleta boa substitui as cartas da configuração (as que saíram do site saem do painel). Se uma fonte falhar ou a quantidade cair de repente, as cartas dela ficam como "dado desatualizado" e os administradores recebem o aviso no sino (sem e-mail). Coleta educada: identificada como VeroCRM-Coletor, com pausas e novas tentativas; só dados das ofertas, nenhum dado pessoal.</p>
       <p class="small muted">${data.manual_letters} carta(s) cadastrada(s) à mão no estoque.</p>
     </div>`);
   };
@@ -140,9 +140,9 @@ export async function show(view, { cfg }) {
     return html`<tr class="${s.active ? '' : 'off'}">
       <td data-label="Configuração"><strong>${s.name}</strong>${s.active ? '' : html` <span class="badge muted">inativa</span>`}<small class="ct-sub">${s.segment ? cfg.segments[s.segment] : 'segmento lido do site'} · ${s.mode === 'json' ? 'API JSON' : 'página (XPath)'}${s.method === 'POST' ? ' · POST' : ''}</small></td>
       <td data-label="Endereço" class="ct-url"><a href="${s.url.replace(/\{(page|pagina)\}/g, String(s.page_start ?? 1))}" target="_blank" rel="noopener noreferrer">${s.url}</a><small class="ct-sub">${s.page_kind === 'listagem' && s.mode !== 'json' ? `listagem (cards)${s.card_open ? ' + página de cada card' : ''} · ` : ''}${NAV_SHORT[s.nav_mode] || 'sem ação'}${s.nav_mode !== 'nenhuma' || s.max_pages > 1 || /\{(page|pagina)\}/.test(s.url) || s.page_param ? ` · até ${s.max_pages} página(s)` : ''} · ${s.page_kind === 'listagem' && s.mode !== 'json' && !Object.keys(s.fields || {}).length ? 'campos pelos nomes' : `${Object.keys(s.fields || {}).length} campo(s)`}${s.html ? html` · <span class="badge">HTML anexado</span>` : ''}</small></td>
-      <td data-label="Última coleta">${s.last_run_at ? html`${st ? badge(st[0], st[1]) : s.last_status} <small class="ct-sub">${fmtDateTime(s.last_run_at)} · ${s.last_count ?? 0} carta(s)</small>${s.last_error ? html`<small class="ct-sub danger-text">${s.last_error}</small>` : ''}` : html`<span class="muted small">nunca coletada</span>`}</td>
+      <td data-label="Última coleta">${s.last_run_at ? html`${st ? badge(st[0], st[1]) : s.last_status} <small class="ct-sub">${fmtDateTime(s.last_run_at)} · ${s.last_count ?? 0} carta(s)</small>${s.last_error ? html`<small class="ct-sub danger-text">${s.last_error}</small>` : ''}` : html`<span class="muted small">nunca coletada</span>${s.last_error ? html`<small class="ct-sub danger-text">${s.last_error}</small>` : ''}`}</td>
       <td data-label="Cartas" class="num">${s.letters}${s.stale ? html`<small class="ct-sub warn-text">${s.stale} desatualizada(s)</small>` : ''}</td>
-      <td data-label="" class="ct-acts"><button type="button" class="btn small" data-test-src="${s.id}">Testar</button><button type="button" class="btn small" data-collect-src="${s.id}" ${s.active ? '' : 'disabled'}>Coletar</button><button type="button" class="btn small ghost" data-edit-src="${s.id}">Editar</button><button type="button" class="btn small ghost" data-del-src="${s.id}" aria-label="Remover ${s.name}">${icon('lixeira', 14)}</button></td>
+      <td data-label="" class="ct-acts"><button type="button" class="btn small" data-test-src="${s.id}">Testar</button>${s.active ? html`<button type="button" class="btn small" data-collect-src="${s.id}">Coletar</button>` : html`<button type="button" class="btn small primary" data-activate-src="${s.id}" title="Testa no site; com cartas válidas, ativa e já coleta">Ativar</button>`}<button type="button" class="btn small ghost" data-edit-src="${s.id}">Editar</button><button type="button" class="btn small ghost" data-del-src="${s.id}" aria-label="Remover ${s.name}">${icon('lixeira', 14)}</button></td>
     </tr>`;
   };
 
@@ -216,21 +216,27 @@ export async function show(view, { cfg }) {
   });
   on(view, 'click', '[data-del-partner]', async (e, b) => {
     const p = partnerById(b.dataset.delPartner);
-    if (!(await confirmDialog('Remover parceiro', `Remover ${p.name}? Se já tiver cartas coletadas, o parceiro só é desativado (o histórico fica).`, { danger: true, confirmLabel: 'Remover' }))) return;
+    const n = p.sources.reduce((t, x) => t + (x.letters || 0), 0);
+    if (!(await confirmDialog('Apagar parceiro', `Apagar ${p.name} e tudo dele? Sai do painel e do CRM: ${n ? `as ${n} carta(s) coletada(s) e o histórico delas, ` : ''}as coletas, as configurações, o HTML anexado e os termos do parceiro. As cartas cadastradas à mão ficam (sem o parceiro). Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar tudo' }))) return;
     try {
       const r = await del(`/api/contempladas/parceiros/${p.id}`);
-      toast(r.removed ? 'Parceiro removido.' : 'Parceiro desativado (tem cartas no histórico).');
+      toast(`Parceiro apagado${r.letters ? ` com ${r.letters} carta(s)` : ''}.${r.manual_kept ? ` ${r.manual_kept} carta(s) manual(is) ficaram sem o parceiro.` : ''}`);
       load();
     } catch (err) {
       toastError(err);
     }
   });
+  const afterSourceForm = async (r) => {
+    if (!r) return;
+    if (r.activated !== undefined) await afterActivation(r.id, r);
+    else load();
+  };
   on(view, 'click', '[data-new-src]', async (e, b) => {
-    if (await sourceForm(data, cfg, partnerById(b.dataset.newSrc), null, { onPartnerChange: load })) load();
+    await afterSourceForm(await sourceForm(data, cfg, partnerById(b.dataset.newSrc), null, { onPartnerChange: load }));
   });
   on(view, 'click', '[data-edit-src]', async (e, b) => {
     const s = sourceById(b.dataset.editSrc);
-    if (await sourceForm(data, cfg, s.partner, s, { onPartnerChange: load })) load();
+    await afterSourceForm(await sourceForm(data, cfg, s.partner, s, { onPartnerChange: load }));
   });
   on(view, 'click', '[data-test-src]', async (e, b) => {
     const s = sourceById(b.dataset.testSrc);
@@ -262,13 +268,34 @@ export async function show(view, { cfg }) {
   });
   on(view, 'click', '[data-del-src]', async (e, b) => {
     const s = sourceById(b.dataset.delSrc);
-    if (!(await confirmDialog('Remover configuração', `Remover a configuração "${s.name}" de ${s.partner.name}? Se já tiver cartas, ela só é desativada.`, { danger: true, confirmLabel: 'Remover' }))) return;
+    if (!(await confirmDialog('Apagar configuração', `Apagar a configuração "${s.name}" de ${s.partner.name}? ${s.letters ? `As ${s.letters} carta(s) coletada(s) por ela saem do painel (com o histórico), junto com ` : 'Saem '}as coletas e o HTML anexado. Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar' }))) return;
     try {
       const r = await del(`/api/contempladas/fontes/${s.id}`);
-      toast(r.removed ? 'Configuração removida.' : 'Configuração desativada (tem cartas no histórico).');
+      toast(`Configuração apagada${r.letters ? ` com ${r.letters} carta(s)` : ''}.`);
       load();
     } catch (err) {
       toastError(err);
+    }
+  });
+  /* Ativar com validação: testa no site; com cartas válidas, ativa e já começa a coleta ("segue embora") */
+  const afterActivation = async (id, r) => {
+    if (r.activated) {
+      toast(`Validada no site: ${r.valid} carta(s) válida(s). Ativada${r.partner_activated ? ' (o parceiro também)' : ''}; coletando agora.`);
+      await runCollection(id);
+    } else {
+      toast(`Não ativada: ${r.reason}`, 'error');
+      load();
+    }
+  };
+  on(view, 'click', '[data-activate-src]', async (e, b) => {
+    const id = Number(b.dataset.activateSrc);
+    b.disabled = true;
+    drawStatus('Testando a configuração no site antes de ativar…');
+    try {
+      await afterActivation(id, await post(`/api/contempladas/fontes/${id}/ativar`, {}));
+    } catch (err) {
+      toastError(err);
+      load();
     }
   });
   on(view, 'click', '[data-collect]', () => runCollection());
@@ -276,7 +303,7 @@ export async function show(view, { cfg }) {
   on(view, 'click', '[data-continue]', () => runCollection(null, true));
   on(view, 'click', '[data-run]', (e, tr) => {
     const r = data.runs.find((x) => x.id === Number(tr.dataset.run));
-    modal({ title: `Coleta de ${fmtDateTime(r.started_at)} · ${r.partner_name} · ${r.source_name}`, wide: true, body: html`<p class="small muted">${r.found} encontrada(s) · ${r.inserted} nova(s) · ${r.updated} alterada(s) · ${r.unchanged} sem mudança · ${r.missing} saíram do site · ${r.rejected} rejeitada(s)${r.finished_at ? ` · terminou ${fmtDateTime(r.finished_at)}` : ''}</p>${r.error ? html`<div class="alert danger small">${r.error}</div>` : ''}<pre class="ct-pre">${(r.log || []).join('\n') || 'Sem registro.'}</pre>` });
+    modal({ title: `Coleta de ${fmtDateTime(r.started_at)} · ${r.partner_name} · ${r.source_name}`, wide: true, body: html`<p class="small muted">${r.found} encontrada(s) · ${r.inserted} nova(s) · ${r.updated} alterada(s) · ${r.unchanged} sem mudança · ${r.missing} saíram do site (e do estoque) · ${r.rejected} rejeitada(s)${r.finished_at ? ` · terminou ${fmtDateTime(r.finished_at)}` : ''}</p>${r.error ? html`<div class="alert danger small">${r.error}</div>` : ''}<pre class="ct-pre">${(r.log || []).join('\n') || 'Sem registro.'}</pre>` });
   });
   on(view, 'click', '[data-manual]', async () => {
     const c = await loadConfig();
@@ -398,9 +425,20 @@ function termForm(t, x = null) {
 /* ------------------------- Configuração de coleta ------------------------- */
 
 const FIELD_HELP = {
-  html: 'XPath de cada campo dentro da carta, ex.: .//span[@class="credito"] ou td[3]. Pode colar o XPath copiado do navegador (//*[@id="…"]/tbody/tr[1]/td[2]): o coletor ajusta para ler o campo em cada carta. Use "Expressão" para recortar parte do texto (ex.: (\\d+)x) e "Valor fixo" quando o dado não está na página (ex.: segmento "imovel").',
-  json: 'Caminho dentro de cada item, ex.: valor_credito ou administradora.nome. "Valor fixo" quando o dado não vem na API.',
+  html: 'Caminho (XPath) de cada campo dentro da carta: td[4] é a 4ª coluna da linha; num card, .//span[@class="credito"]. Pode colar o XPath copiado do navegador (//*[@id="…"]/tbody/tr[1]/td[2]): o coletor ajusta para ler o campo em cada carta.',
+  json: 'Caminho dentro de cada item, ex.: valor_credito ou administradora.nome.',
 };
+/** Exemplo de termo fixo de cada campo ({valor} é o valor que o coletor pega). */
+const TERM_HINT = {
+  codigo: 'Cód. {valor}', administradora: 'Adm: {valor}', segmento: 'Tipo: {valor}', credito: 'Crédito R$ {valor}', entrada: 'Entrada R$ {valor}', prazo: '{valor}x',
+  parcela: 'R$ {valor}', parcelas: 'Parcelas: {valor}', saldo: 'Saldo R$ {valor}', status: 'Situação: {valor}', grupo: 'Grupo {valor}', cota: 'Cota {valor}',
+};
+/** De onde o teste leu cada campo (mapa). */
+const WHERE = {
+  coluna: 'coluna', linha: 'na linha (fora das colunas)', grupo: 'linha de grupo acima da carta', fora: 'fora da linha da carta', página: 'página (o mesmo em todas)',
+  carta: 'dentro da carta', 'valor fixo': 'valor fixo', 'texto da carta': 'texto da carta (termo fixo)', json: 'item da API',
+};
+const HOW_COL = { nome: 'pelo nome', formato: 'pelo formato dos valores', grupo: 'linha de grupo' };
 const NAV = {
   nenhuma: { icon: 'lista', title: 'Sem nenhuma ação (padrão)', desc: 'Todas as cotas estão na mesma página. Coleta só a página do endereço (ou as páginas da numeração, se informada).' },
   rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais").' },
@@ -410,12 +448,18 @@ const NAV = {
 };
 const NAV_SHORT = { nenhuma: 'sem ação', rolar: 'rolar para baixo', proxima: 'botão de próxima página', carregar_mais: 'botão de carregar mais', endereco: 'URL base + número da página' };
 const KINDS = {
-  tabela: { icon: 'lista', title: 'Tabela', desc: 'Cada carta é uma linha da tabela (colunas Crédito, Entrada, Prazo…). Informe o XPath da linha e o de cada campo.' },
+  tabela: { icon: 'lista', title: 'Tabela', desc: 'Cada carta é uma linha da tabela (colunas Crédito, Entrada, Prazo…). Informe o XPath da tabela ou use "Reconhecer campos": cada linha com dados vira uma carta e cada coluna, um campo.' },
   listagem: { icon: 'kanban', title: 'Listagem (cards / blocos)', desc: 'Cada carta é um bloco. O CRM acha os cards sozinho, pega o link de cada um e reconhece os campos pelos nomes escritos no card ("Crédito", "Entrada", "Parcelas"…).' },
 };
 const ITEM_LABEL = {
-  tabela: 'Cada carta (XPath da linha da tabela, do card ou caminho da lista no JSON)',
+  tabela: 'XPath da tabela (cada linha com dados vira uma carta) ou de cada carta',
   listagem: 'XPath de um card (opcional: sem ele, o CRM acha os cards sozinho)',
+  json: 'Caminho da lista de cartas no JSON',
+};
+const ITEM_HINT = {
+  tabela: '//table[@id="cotas"]  ou  //div[contains(@class,"carta")]',
+  listagem: '//div[contains(@class,"card")]  (opcional)',
+  json: 'data.cartas',
 };
 /** URL padrão a partir de um endereço com o número da página no fim (…?page=87 → …?page=; …/pagina/3 → …/pagina/). */
 const addressBase = (u) => {
@@ -461,9 +505,10 @@ function readSource(form, fields) {
   const out = {};
   for (const k of Object.keys(fields)) {
     const path = String(d[`f_${k}_path`] || '').trim();
+    const term = String(d[`f_${k}_term`] || '').trim();
     const regex = String(d[`f_${k}_regex`] || '').trim();
     const value = String(d[`f_${k}_value`] || '').trim();
-    if (path || value) out[k] = { ...(path ? { path } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
+    if (path || value || term) out[k] = { ...(path ? { path } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
   }
   return {
     name: d.name, segment: d.segment || null, mode: d.mode, method: d.method, url: d.url, body: d.body, headers: d.headers, page_param: d.page_param,
@@ -510,7 +555,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         <div class="grid three">
           ${field({ name: 'name', label: 'Nome da configuração', value: s?.name, required: true, placeholder: 'Ex.: Imóveis' })}
           ${field({ name: 'segment', label: 'Segmento das cartas', type: 'select', options: segs, value: s?.segment || '', placeholder: 'Vários (lido do site)' })}
-          ${field({ name: 'active', label: 'Ativa (entra na coleta diária)', type: 'checkbox', value: s ? s.active : true })}
+          ${field({ name: 'active', label: 'Ativa (entra na coleta diária)', type: 'checkbox', value: s ? s.active : false, help: 'Ao ativar, o CRM testa no site: com cartas válidas, ativa e já coleta; sem, fica desativada e mostra o motivo.' })}
           ${field({ name: 'url', label: 'Endereço (link) da tela com as cotas', type: 'url', value: s?.url, required: true, full: true, placeholder: 'https://parceiro.com/area-do-parceiro/cotas' })}
           ${field({ name: 'mode', label: 'Formato', type: 'select', options: [{ value: 'html', label: 'Página HTML (XPath)' }, { value: 'json', label: 'API JSON (caminho)' }], value: s?.mode || 'html', allowEmpty: false })}
           ${field({ name: 'method', label: 'Método', type: 'select', options: [{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }], value: s?.method || 'GET', allowEmpty: false })}
@@ -549,16 +594,36 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
             ${Object.entries(KINDS).map(([v, t]) => html`<label class="ct-nav-opt ct-kind-opt"><input type="radio" name="page_kind" value="${v}" ${v === kind ? 'checked' : ''}><span class="ct-nav-ico" aria-hidden="true">${icon(t.icon, 16)}</span><span><strong>${t.title}</strong><small>${t.desc}</small></span></label>`)}
           </div>
         </div>
-        <div data-item-field>${field({ name: 'item_path', label: ITEM_LABEL[kind], value: s?.item_path, full: true, placeholder: '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas' })}</div>
+        <div data-item-field>${field({ name: 'item_path', label: ITEM_LABEL[s?.mode === 'json' ? 'json' : kind], value: s?.item_path, full: true, placeholder: ITEM_HINT[s?.mode === 'json' ? 'json' : kind] })}</div>
+        <div class="ct-sum-actions ct-rec-bar" data-rec-bar>
+          <button type="button" class="btn small primary" data-recognize>${icon('confirmar', 14)} Reconhecer campos</button>
+          <small class="muted">Acha a tabela das cotas (no HTML anexado ou no site) e liga cada coluna ao campo do CRM pelo modelo padrão. Depois use "Testar no site" e salve.</small>
+        </div>
+        <div data-rec-res></div>
+        <details class="ct-adv ct-model" data-model><summary>Modelo padrão de campos (os nomes de coluna que o CRM reconhece)</summary>
+          <div class="table-wrap"><table class="compact ct-model-table"><thead><tr><th>Campo do CRM</th><th>Nomes reconhecidos na página</th></tr></thead>
+            <tbody>${(data.model || []).map((m) => html`<tr><td data-label="Campo">${F[m.key] || m.key}${data.required.includes(m.key) ? html` <span class="req">*</span>` : ''}</td><td data-label="Nomes">${m.names.join(' · ')}</td></tr>`)}</tbody></table></div>
+          <p class="small muted">Acento, maiúsculas e o "(R$)" do nome não contam. Coluna sem nome é ligada pelo formato dos valores (R$, "120x", nome de administradora, segmento). Linha de título ("Imóveis", "Veículos") vira o segmento das cartas abaixo dela.</p>
+        </details>
         <div class="ct-card-open" data-card-open>${field({ name: 'card_open', label: 'Abrir a página de cada card para completar o que faltar (grupo, cota, prazo…)', type: 'checkbox', value: !!s?.card_open, help: 'O coletor abre o link de cada card, com pausa entre as páginas, e completa só os campos vazios. Card já aberto e igual na lista não é aberto de novo. Até 150 páginas de card por coleta.' })}</div>
         <p class="small muted" data-fhelp>${FIELD_HELP[s?.mode || 'html']}</p>
         <p class="small ct-kind-note" data-kind-note>Na listagem, os campos abaixo são opcionais: preencha só o que o CRM não reconhecer no card (o que você preencher vale por cima do reconhecido).</p>
-        <div class="table-wrap"><table class="compact ct-fields">
-          <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Expressão (opcional)</th><th>Valor fixo</th></tr></thead>
+        <details class="ct-adv ct-fields-help"><summary>Como cada campo é lido: caminho, termo fixo, valor fixo e expressão</summary>
+          <ul class="small">
+            <li><strong>Caminho</strong>: onde o valor está na carta (na tabela, a coluna: td[4]; na API, o nome do campo).</li>
+            <li><strong>Termo fixo</strong>: o texto que vem sempre junto do valor, com <code>{valor}</code> no lugar dele. Ex.: <code>R$ {valor}</code> pega 2.100,00 em "150x R$ 2.100,00"; <code>{valor}x</code> pega 150; <code>Grupo {valor}</code> pega 1234. Sem <code>{valor}</code>, o valor é o que vem depois do termo. Com caminho, o termo procura no campo (e, se não achar, no texto da carta); sem caminho, no texto da carta inteira. O valor em reais é o número logo depois do "R$".</li>
+            <li><strong>Valor fixo</strong>: vale para todas as cartas (ex.: segmento "imovel") ou quando o caminho e o termo não acham nada.</li>
+            <li><strong>Expressão</strong> (avançado): uma expressão regular que recorta o texto, depois do termo. Ex.: <code>(\\d+)x</code>.</li>
+          </ul>
+        </details>
+        <div class="table-wrap"><table class="compact ct-fields ${Object.values(f).some((x) => x?.regex) ? 'with-regex' : ''}" data-fields-table>
+          <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Termo fixo <small class="muted">({valor} = o valor)</small></th><th class="ct-rx">Expressão</th><th>Valor fixo</th></tr></thead>
           <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req" data-req>*</span>` : ''}</td>
             <td><input name="f_${k}_path" value="${f[k]?.path || ''}" aria-label="Caminho de ${label}"></td>
-            <td><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
+            <td>${k === 'link' ? html`<span class="muted small" title="O link vem do caminho (ex.: td[8]//a/@href)">—</span>` : html`<input name="f_${k}_term" value="${f[k]?.term || ''}" placeholder="${TERM_HINT[k] || ''}" maxlength="120" aria-label="Termo fixo de ${label}">`}</td>
+            <td class="ct-rx"><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
             <td><input name="f_${k}_value" value="${f[k]?.value || ''}" aria-label="Valor fixo de ${label}"></td></tr>`)}</tbody></table></div>
+        <label class="check inline ct-rx-toggle"><input type="checkbox" data-show-regex ${Object.values(f).some((x) => x?.regex) ? 'checked' : ''}> Mostrar a expressão avançada (expressão regular)</label>
       </fieldset>
       <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">5</span> Navegação da listagem</legend>
         <div class="ct-nav-modes" role="radiogroup" aria-label="Navegação da listagem">
@@ -614,8 +679,11 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
           x.hidden = k === 'listagem';
         });
         const lab = $('[data-item-field] label', form);
-        if (lab) lab.textContent = json ? ITEM_LABEL.tabela : ITEM_LABEL[k];
-        form.item_path.placeholder = k === 'listagem' ? '//div[contains(@class,"card")]  (opcional)' : '//table[@id="cotas"]//tr  ou  //div[contains(@class,"carta")]  ou  data.cartas';
+        if (lab) lab.textContent = ITEM_LABEL[json ? 'json' : k];
+        form.item_path.placeholder = ITEM_HINT[json ? 'json' : k];
+        $('[data-rec-bar]', form).hidden = json || k !== 'tabela';
+        $('[data-model]', form).hidden = json || k !== 'tabela';
+        if (json || k !== 'tabela') render($('[data-rec-res]', form), '');
         $$('[name="page_kind"]', form).forEach((i) => i.closest('.ct-nav-opt').classList.toggle('on', i.checked));
       };
       const syncMode = () => {
@@ -630,6 +698,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         render(box, cur ? html`<div class="ct-html-chip">${icon('documentos', 15)}<span><strong>${cur.name || 'pagina.html'}</strong><small class="muted">${kbText(cur.size)}${h.pending ? ' · ainda não salvo' : cur.created_at ? ` · anexado ${fmtDateTime(cur.created_at)}` : ''}</small></span><button type="button" class="btn small ghost" data-html-remove aria-label="Remover o HTML anexado">${icon('lixeira', 13)} Remover</button></div>`
           : html`<p class="small muted ct-html-none">${h.remove ? 'O HTML anexado será removido ao salvar.' : 'Nenhum HTML anexado.'}</p>`);
       };
+      let recognize = async () => {};
       const setHtml = (text, name) => {
         const clean = cleanHtml(text);
         if (!/<[a-z][^>]*>/i.test(clean)) return toast('O conteúdo não parece uma página HTML.', 'error');
@@ -638,7 +707,10 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         h.pending = { html: clean, name, size };
         h.remove = false;
         drawHtml();
-        toast(`HTML anexado (${kbText(size)}). Use "Testar no HTML anexado".`);
+        // Página em tabela: o CRM já procura a tabela e os campos no HTML (preenche sozinho se o formulário estiver vazio)
+        const table = form.mode.value !== 'json' && (formData(form).page_kind || 'tabela') === 'tabela';
+        toast(`HTML anexado (${kbText(size)}).${table ? ' Reconhecendo os campos…' : ' Use "Testar no HTML anexado".'}`);
+        if (table) recognize(null, { auto: true });
         return true;
       };
       form.mode.addEventListener('change', syncMode);
@@ -759,6 +831,50 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         }
         toast('Caminhos atualizados. Salve a configuração para usar na coleta.');
       });
+      // Expressão avançada: a coluna aparece só quando pedida (ou já usada)
+      on(form, 'change', '[data-show-regex]', (e, c) => $('[data-fields-table]', form).classList.toggle('with-regex', c.checked));
+      // Reconhecer campos: acha a tabela das cotas e liga cada coluna ao campo do CRM pelo modelo padrão
+      let rec = null;
+      const formEmpty = () => !form.item_path.value.trim() && !Object.keys(F).some((k) => form.elements[`f_${k}_path`]?.value.trim());
+      const applyMap = (r, { quiet = false } = {}) => {
+        form.item_path.value = r.table_path;
+        const k = $('[name="page_kind"][value="tabela"]', form);
+        if (k && !k.checked) {
+          k.checked = true;
+          syncKind();
+        }
+        for (const [key, v] of Object.entries(r.fields || {})) {
+          const input = form.elements[`f_${key}_path`];
+          if (input) input.value = v.path;
+          const term = form.elements[`f_${key}_term`];
+          if (term && v.term) term.value = v.term;
+        }
+        if (!quiet) toast('Mapa aplicado no formulário. Agora use "Testar no site" e salve a configuração.');
+      };
+      recognize = async (b = null, { auto = false } = {}) => {
+        const box = $('[data-rec-res]', form);
+        const extra = h.pending ? { html: h.pending.html, html_name: h.pending.name } : h.saved && !h.remove && s?.id ? { use_html: true } : {};
+        if (b) b.disabled = true;
+        render(box, html`<p class="muted small"><span class="ct-spin" aria-hidden="true"></span> ${extra.html || extra.use_html ? 'Procurando a tabela das cotas no HTML anexado…' : 'Abrindo a página no site e procurando a tabela das cotas…'}</p>`);
+        try {
+          rec = await post('/api/contempladas/fontes/reconhecer', { partner_id: partner.id, source_id: s?.id, ...readSource(form, F), ...extra });
+          const applied = !!rec.ok && auto && formEmpty();
+          if (applied) applyMap(rec, { quiet: true });
+          render(box, recResult(rec, F, { applied }));
+          if (applied) toast('Campos reconhecidos no HTML e preenchidos. Agora use "Testar no site" e salve a configuração.');
+          if (!auto) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch (err) {
+          render(box, html`<div class="alert danger small">${err.message}</div>`);
+        } finally {
+          if (b) b.disabled = false;
+        }
+      };
+      on(form, 'click', '[data-recognize]', (e, b) => recognize(b));
+      on(form, 'click', '[data-use-map]', (e, b) => {
+        if (!rec?.ok) return;
+        applyMap(rec);
+        b.replaceWith(Object.assign(document.createElement('span'), { className: 'small ok-text', textContent: 'Mapa aplicado no formulário.' }));
+      });
       syncNav();
       syncMode();
       drawHtml();
@@ -802,6 +918,56 @@ function cardsOverview(r, label) {
   </div>`;
 }
 
+/** Resultado do "Reconhecer campos": a tabela achada, o mapa coluna → campo, o que faltou e a prévia das cartas. */
+function recResult(r, F, { applied = false } = {}) {
+  const label = (k) => F[k] || k;
+  if (!r.ok) {
+    return html`<div class="ct-test ct-rec"><div class="alert warn small">${r.error || 'Nenhuma tabela reconhecida nesta página.'}</div>
+      ${r.notes?.length ? html`<ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul>` : ''}
+      ${r.log?.length ? html`<details><summary>Registro do acesso</summary><pre class="ct-pre">${r.log.join('\n')}</pre></details>` : ''}</div>`;
+  }
+  const p = r.preview || {};
+  return html`<div class="ct-test ct-rec">
+    <p class="ok-text"><strong>${icon('confirmar', 14)} Tabela reconhecida ${r.origin === 'html' ? 'no HTML anexado' : 'no site'}</strong> <small class="muted">· ${r.rows} linha(s) com dados${r.groups ? ` · ${r.groups} linha(s) de grupo` : ''}${r.tables > 1 ? ` · ${r.tables} tabelas na página` : ''}</small></p>
+    <p class="small">XPath da tabela: <code>${r.table_path}</code> · ${r.header?.source ? html`nomes das colunas: ${r.header.source}` : html`<span class="warn-text">a tabela não tem nomes nas colunas</span>`}</p>
+    <div class="table-wrap"><table class="compact ct-map"><thead><tr><th>#</th><th>Nome na página</th><th>Campo do CRM</th><th>Como</th><th>Exemplo</th><th>Caminho</th></tr></thead><tbody>
+      ${r.columns.map((c) => {
+        const keys = [...new Set([c.key, ...Object.keys(c.terms || {}), c.link ? 'link' : null].filter(Boolean))];
+        return html`<tr class="${keys.length ? '' : 'free'}"><td data-label="#">${c.n}</td>
+        <td data-label="Nome na página">${c.header || html`<span class="muted">sem nome</span>`}</td>
+        <td data-label="Campo do CRM">${keys.length ? keys.map((k, i) => html`${i ? ' + ' : ''}<strong>${label(k)}</strong>`) : html`<span class="muted">${c.dup ? `nenhum (repete ${label(c.dup)})` : 'nenhum'}</span>`}</td>
+        <td data-label="Como">${[c.key ? HOW_COL[c.how] || c.how : '', c.terms ? 'termo fixo' : '', c.link ? 'link de cada linha' : ''].filter(Boolean).join(' · ')}</td>
+        <td data-label="Exemplo" class="ct-ex">${c.example || '—'}</td>
+        <td data-label="Caminho">${c.key || c.terms ? html`<code>${c.path}</code>` : ''}${Object.values(c.terms || {}).map((t) => html` · <code>${t}</code>`)}${c.link && r.fields.link ? html`${c.key || c.terms ? ' · ' : ''}<code>${r.fields.link.path}</code>` : ''}</td></tr>`;
+      })}
+      ${r.group ? html`<tr><td data-label="#">—</td><td data-label="Nome na página">Linha de grupo</td><td data-label="Campo do CRM"><strong>${label(r.group.key)}</strong></td><td data-label="Como">${HOW_COL.grupo}</td><td data-label="Exemplo" class="ct-ex">${(r.group.examples || []).join(', ')}</td><td data-label="Caminho"><code>${r.group.path}</code></td></tr>` : ''}
+    </tbody></table></div>
+    ${r.missing?.length ? html`<p class="small warn-text">Sem coluna para: ${r.missing.map(label).join(', ')}. Se o dado está junto de outro texto, use o "Termo fixo"; se não está na página, o "Valor fixo".</p>` : ''}
+    ${r.notes?.length ? html`<div class="ct-notes"><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul></div>` : ''}
+    ${p.list?.length ? html`<details class="ct-all" open><summary>Prévia com este mapa: ${p.ok} de ${p.items} carta(s) válida(s)${p.items > p.list.length ? ` (mostrando ${p.list.length})` : ''}</summary>
+      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
+        ${p.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td data-label="">${i + 1}</td><td data-label="Administradora">${fmtCell(x.administradora)}</td><td data-label="Segmento">${fmtCell(x.segmento)}</td><td class="num" data-label="Crédito">${fmtCell(x.credito, true)}</td><td class="num" data-label="Entrada">${fmtCell(x.entrada, true)}</td><td class="num" data-label="Prazo">${fmtCell(x.prazo)}</td><td class="num" data-label="Parcela">${fmtCell(x.parcela, true)}</td><td data-label="">${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
+      </tbody></table></div></details>` : p.error ? html`<div class="alert warn small">${p.error}</div>` : ''}
+    ${r.keep?.length ? html`<p class="small muted">Continuam com o termo ou o valor fixo do formulário: ${r.keep.map(label).join(', ')}.</p>` : ''}
+    <div class="ct-sum-actions">${applied ? html`<span class="small ok-text">${icon('confirmar', 13)} Mapa aplicado no formulário.</span>` : html`<button type="button" class="btn small primary" data-use-map>${icon('confirmar', 13)} Usar este mapa</button>`}<small class="muted">Depois use "Testar no site" para conferir na página de verdade e salve a configuração.</small></div>
+  </div>`;
+}
+
+/** Mapa do teste: de onde veio cada campo (coluna, linha de grupo, termo fixo…), quantas cartas tiveram valor e as colunas livres. */
+function mapSummary(m) {
+  if (!m?.fields?.length) return '';
+  const where = (f) => (f.where === 'coluna' ? html`coluna ${f.column}${f.header ? html` <small class="muted">"${f.header}"</small>` : ''}` : WHERE[f.where] || f.where || '—');
+  const termText = (t) => [t.campo ? `${t.campo} no campo` : '', t.carta ? `${t.carta} no texto da carta` : '', t.nada ? `${t.nada} sem achar` : ''].filter(Boolean).join(' · ');
+  return html`<details class="ct-all ct-map-box" open><summary>De onde vem cada campo${m.header_source ? ` (nomes das colunas: ${m.header_source})` : ''}</summary>
+    <div class="table-wrap"><table class="compact ct-map"><thead><tr><th>Campo</th><th>De onde</th><th>Caminho · termo fixo</th><th class="num">Com valor</th><th>Exemplo</th></tr></thead><tbody>
+      ${m.fields.map((f) => html`<tr class="${f.filled ? '' : 'empty'}"><td data-label="Campo">${f.label}</td><td data-label="De onde">${where(f)}</td>
+        <td data-label="Caminho · termo fixo">${f.path ? html`<code>${f.path}</code>` : ''}${f.term ? html`${f.path ? ' · ' : ''}<code>${f.term}</code>${f.term_found ? html`<small class="ct-sub">termo achado: ${termText(f.term_found) || '—'}</small>` : ''}` : ''}${f.regex ? html` · <code>${f.regex}</code>` : ''}${f.value ? html`<small class="ct-sub">valor fixo: ${f.value}</small>` : ''}</td>
+        <td class="num" data-label="Com valor">${f.filled}/${f.total}</td><td data-label="Exemplo" class="ct-ex">${f.example || '—'}</td></tr>`)}
+    </tbody></table></div>
+    ${m.free_columns?.length ? html`<p class="small muted">Colunas da tabela sem campo: ${m.free_columns.map((c) => `${c.n}${c.header ? ` "${c.header}"` : ''}`).join(' · ')}.</p>` : ''}
+  </details>`;
+}
+
 /**
  * Resultado do teste: quantas cartas, os ajustes automáticos dos caminhos (com "Usar estes caminhos" no formulário),
  * a lista de todas as cartas lidas, a navegação, as 5 primeiras em detalhe (bruto e normalizado) e o trecho da página.
@@ -821,6 +987,7 @@ function testResult(r, F, { apply = false } = {}) {
       <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th>${r.cards ? html`<th>Card</th>` : ''}<th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
         ${r.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td data-label="">${i + 1}</td>${r.cards ? html`<td class="ct-card-cell" data-label="Card">${x.codigo ? html`<span>${x.codigo}</span>` : ''}${x.link ? html`<a href="${x.link}" target="_blank" rel="noopener noreferrer" title="${x.link}">Abrir ${icon('externo', 11)}</a>` : html`<small class="muted">sem link</small>`}</td>` : ''}<td data-label="Administradora">${fmtCell(x.administradora)}</td><td data-label="Segmento">${fmtCell(x.segmento)}</td><td class="num" data-label="Crédito">${fmtCell(x.credito, true)}</td><td class="num" data-label="Entrada">${fmtCell(x.entrada, true)}</td><td class="num" data-label="Prazo">${fmtCell(x.prazo)}</td><td class="num" data-label="Parcela">${fmtCell(x.parcela, true)}</td><td data-label="">${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
       </tbody></table></div></details>` : ''}
+    ${mapSummary(r.map)}
     ${navSummary(r.nav)}
     ${r.sample?.length ? html`<details><summary>As ${r.sample.length} primeiras em detalhe (lido e normalizado)</summary><div class="table-wrap"><table class="compact ct-test-table"><thead><tr><th>#</th><th>Lido da página</th><th>Normalizado</th><th>Confiança</th></tr></thead><tbody>
       ${r.sample.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td>${i + 1}</td>
@@ -846,10 +1013,9 @@ function configSection(box, cfg) {
       ${field({ name: 'comissao_pct', label: 'Comissão padrão (%)', type: 'number', step: '0.1', min: 0, max: 10, value: s.comissao_pct, help: 'Onde a régua começa (de 0% a 10%, de 0,1 em 0,1). Cada pessoa ajusta a sua no canto da tela.' })}
       ${field({ name: 'comissao_base', label: 'Calcular sobre', type: 'select', options: [{ value: 'entrada', label: 'a entrada' }, { value: 'credito', label: 'o crédito' }], value: s.comissao_base, allowEmpty: false, help: 'O valor é sempre somado à entrada.' })}
     </div></fieldset>
-    <fieldset class="ct-fieldset"><legend>Coleta e alertas</legend><div class="grid three">
+    <fieldset class="ct-fieldset"><legend>Coleta e alertas (no sino)</legend><div class="grid three">
       ${field({ name: 'coleta_ativa', label: 'Coleta automática todo dia às 05h', type: 'checkbox', value: s.coleta_ativa })}
-      ${field({ name: 'queda_alerta_pct', label: 'Alerta de queda brusca (%)', type: 'number', min: 10, value: s.queda_alerta_pct, help: 'Se uma fonte trouxer esta porcentagem a menos que na última coleta, as cartas dela ficam como desatualizadas e o alerta é enviado.' })}
-      ${field({ name: 'alerta_emails', label: 'E-mails dos alertas', value: (s.alerta_emails || []).join(', '), help: 'Vazio: os administradores.' })}
+      ${field({ name: 'queda_alerta_pct', label: 'Alerta de queda brusca (%)', type: 'number', min: 10, value: s.queda_alerta_pct, help: 'Se uma fonte trouxer esta porcentagem a menos que na última coleta, as cartas dela ficam como desatualizadas (não saem do painel) e os administradores recebem o aviso no sino. A coleta não manda e-mail.' })}
     </div></fieldset>
     <fieldset class="ct-fieldset"><legend>Compras (LP de compra)</legend><div class="grid three">
       ${field({ name: 'aprovadores', label: 'Quem aprova as cartas da LP (e-mails)', value: (s.aprovadores || []).join(', '), help: 'Vazio: os administradores. Cada um recebe o e-mail com Aprovar e Recusar.' })}
@@ -1008,7 +1174,7 @@ function configSection(box, cfg) {
     try {
       const r = await put('/api/contempladas/config', {
         comissao_pct: d.comissao_pct, comissao_base: d.comissao_base, coleta_ativa: !!d.coleta_ativa, queda_alerta_pct: d.queda_alerta_pct,
-        alerta_emails: d.alerta_emails, aprovadores: d.aprovadores, compras_responsavel: d.compras_responsavel || null,
+        aprovadores: d.aprovadores, compras_responsavel: d.compras_responsavel || null,
         comunidade: { instance_id: d.instance_id || null, group_jid: d.group_jid || '', group_name: d.group_name || '', group_kind: d.group_kind || '', group_link: d.group_link || '', modelo: d.modelo, modelo_juncao: d.modelo_juncao },
         aviso_lp: { ativo: !!d.aviso_ativo, instance_id: d.aviso_instance_id || null, group_jid: d.aviso_group_jid || '', group_name: d.aviso_group_name || '', group_kind: d.aviso_group_kind || '', group_link: d.aviso_group_link || '' },
       });

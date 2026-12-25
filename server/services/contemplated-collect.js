@@ -23,6 +23,7 @@ const scrape = require('./contemplated-scrape');
 const cont = require('./contemplated');
 const terms = require('./contemplated-terms');
 const cardsLib = require('./contemplated-cards');
+const tablesLib = require('./contemplated-tables');
 
 const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
 const FIELDS = {
@@ -95,7 +96,7 @@ function overview(db, user) {
   const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'manual' AND status IN ('disponivel','reservada')").get().n;
   const htmls = db.prepare('SELECT source_id, name, size, created_at FROM cont_source_html').all();
   return {
-    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES, page_kinds: cardsLib.PAGE_KINDS,
+    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES, page_kinds: cardsLib.PAGE_KINDS, model: tablesLib.MODEL,
     partners: partners.map((p) => ({
       ...publicPartner(p),
       sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id), html: htmls.find((h) => h.source_id === s.id) || null })),
@@ -156,7 +157,11 @@ function savePartner(db, user, id, data) {
   const o = partnerInput(data, before);
   const keys = Object.keys(o);
   if (keys.length) db.prepare(`UPDATE cont_partners SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
-  if (o.active === 0) db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE partner_id = ?').run(now, before.id);
+  if (o.active === 0) {
+    db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE partner_id = ?').run(now, before.id);
+    // Desativado: as cartas dele param de ser atualizadas e ficam como desatualizadas (fora dos destaques e do ranking)
+    db.prepare("UPDATE cont_letters SET stale = 1 WHERE origin = 'coleta' AND status IN ('disponivel','reservada') AND source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?)").run(before.id);
+  }
   audit(db, user, 'cont_partner', before.id, 'alterado', { campos: keys.map((k) => (k === 'password_enc' ? 'senha' : k)) });
   return { id: before.id };
 }
@@ -166,22 +171,26 @@ function removePartner(db, user, id) {
   requireManage(user);
   const p = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(id));
   if (!p) throw notFound('Parceiro não encontrado.');
-  const used = db.prepare('SELECT 1 FROM cont_letters WHERE partner_id = ? LIMIT 1').get(p.id);
-  if (used) {
-    db.prepare('UPDATE cont_partners SET active = 0, updated_at = ? WHERE id = ?').run(nowIso(), p.id);
-    db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE partner_id = ?').run(nowIso(), p.id);
-    audit(db, user, 'cont_partner', p.id, 'desativado', { name: p.name });
-    return { removed: false, deactivated: true };
-  }
+  const srcIds = db.prepare('SELECT id FROM cont_sources WHERE partner_id = ?').all(p.id).map((r) => r.id);
+  if (collecting(db, srcIds)) throw badRequest('Uma configuração deste parceiro está sendo coletada agora: espere a coleta terminar para apagar.');
+  // Apagar limpa tudo do parceiro: as cartas coletadas (e o histórico delas), as coletas, o HTML anexado, os termos e as
+  // configurações. As cartas cadastradas à mão ficam, sem o parceiro.
+  const letters = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'coleta' AND (partner_id = ? OR source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?))").get(p.id, p.id).n;
+  const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE partner_id = ? AND origin <> 'coleta'").get(p.id).n;
   tx(db, () => {
-    db.prepare('DELETE FROM cont_runs WHERE partner_id = ?').run(p.id);
+    const mine = "(partner_id = ? OR source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?))";
+    db.prepare(`DELETE FROM cont_letter_events WHERE letter_id IN (SELECT id FROM cont_letters WHERE origin = 'coleta' AND ${mine})`).run(p.id, p.id);
+    db.prepare(`DELETE FROM cont_letters WHERE origin = 'coleta' AND ${mine}`).run(p.id, p.id);
+    db.prepare('UPDATE cont_letters SET partner_id = NULL, source_id = NULL WHERE partner_id = ? OR source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?)').run(p.id, p.id);
+    db.prepare('DELETE FROM cont_runs WHERE partner_id = ? OR source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?)').run(p.id, p.id);
     db.prepare('DELETE FROM cont_terms WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_source_html WHERE source_id IN (SELECT id FROM cont_sources WHERE partner_id = ?)').run(p.id);
     db.prepare('DELETE FROM cont_sources WHERE partner_id = ?').run(p.id);
     db.prepare('DELETE FROM cont_partners WHERE id = ?').run(p.id);
   });
-  audit(db, user, 'cont_partner', p.id, 'removido', { name: p.name });
-  return { removed: true };
+  dropFromQueue(db, srcIds);
+  audit(db, user, 'cont_partner', p.id, 'removido', { name: p.name, cartas: letters, manuais_mantidas: manual });
+  return { removed: true, letters, manual_kept: manual };
 }
 
 function sourceInput(db, data, before = null, { lenient = false } = {}) {
@@ -236,7 +245,18 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
       const path = clean(typeof v === 'string' ? v : v.path);
       const regex = clean(typeof v === 'object' ? v.regex : null);
       const value = clean(typeof v === 'object' ? v.value : null);
-      if (!path && !value) continue;
+      const term = clean(typeof v === 'object' ? v.term : null);
+      if (!path && !value && !term) continue;
+      if (term) {
+        if (term.length > 120) throw badRequest(`Campo ${FIELDS[k]}: termo fixo longo demais.`);
+        if ((term.match(/\{valor\}/gi) || []).length > 1) throw badRequest(`Campo ${FIELDS[k]}: use {valor} uma vez só no termo fixo.`);
+        if (!hx.squash(term.replace(/\{valor\}/gi, ''))) throw badRequest(`Campo ${FIELDS[k]}: escreva o texto fixo junto do {valor} (ex.: R$ {valor}).`);
+        try {
+          scrape.compileTerm(term, k);
+        } catch {
+          throw badRequest(`Campo ${FIELDS[k]}: termo fixo inválido.`);
+        }
+      }
       if (regex) {
         if (regex.length > 200) throw badRequest(`Campo ${FIELDS[k]}: expressão regular longa demais.`);
         try {
@@ -245,7 +265,7 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
           throw badRequest(`Campo ${FIELDS[k]}: expressão regular inválida.`);
         }
       }
-      out[k] = { ...(path ? { path } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
+      out[k] = { ...(path ? { path } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
     }
     o.fields = JSON.stringify(out);
   }
@@ -302,7 +322,12 @@ function storeHtml(db, user, sourceId, h) {
   audit(db, user, 'cont_source', sourceId, h.remove ? 'html_removido' : 'html_anexado', h.remove ? {} : { name: h.name, size: Buffer.byteLength(h.html) });
 }
 
-function saveSource(db, user, partnerId, id, data) {
+/**
+ * Salva a configuração. Ativar (criar com "Ativa" marcada ou marcar depois) passa pela validação: o CRM testa a
+ * configuração no site e só ativa quando ela traz cartas válidas; senão, salva desativada com o motivo. A tela, com a
+ * ativação aprovada, já começa a coleta. Sem "active" no pedido (API), a configuração nasce ativa como antes.
+ */
+async function saveSource(db, user, partnerId, id, data) {
   requireManage(user);
   const now = nowIso();
   const h = htmlInput(data);
@@ -310,39 +335,78 @@ function saveSource(db, user, partnerId, id, data) {
     const p = db.prepare('SELECT id FROM cont_partners WHERE id = ?').get(Number(partnerId));
     if (!p) throw notFound('Parceiro não encontrado.');
     const o = sourceInput(db, data);
-    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', item_path: '', page_kind: 'tabela', card_open: 0, ...o, partner_id: p.id, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
+    const validate = o.active === 1 && data.active !== undefined;
+    const full = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', item_path: '', page_kind: 'tabela', card_open: 0, ...o, partner_id: p.id, active: validate ? 0 : o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
     const cols = Object.keys(full);
     const r = db.prepare(`INSERT INTO cont_sources (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
     const newId = Number(r.lastInsertRowid);
     audit(db, user, 'cont_source', newId, 'criada', { partner_id: p.id, name: o.name });
     if (h && !h.remove) storeHtml(db, user, newId, h);
-    return { id: newId };
+    return validate ? { id: newId, ...(await activateSource(db, user, newId)) } : { id: newId };
   }
   const before = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
   if (!before) throw notFound('Configuração não encontrada.');
   const o = sourceInput(db, data, before);
+  // Ativar passa pela validação (depois de gravar o resto); desativar deixa as cartas como desatualizadas
+  const activating = o.active === 1 && !before.active;
+  if (activating || o.active === before.active) delete o.active;
   const keys = Object.keys(o);
   if (keys.length) db.prepare(`UPDATE cont_sources SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
   if (keys.length) audit(db, user, 'cont_source', before.id, 'alterada', { campos: keys });
+  if (o.active === 0) db.prepare("UPDATE cont_letters SET stale = 1 WHERE source_id = ? AND origin = 'coleta' AND status IN ('disponivel','reservada')").run(before.id);
   storeHtml(db, user, before.id, h);
-  return { id: before.id };
+  return activating ? { id: before.id, ...(await activateSource(db, user, before.id)) } : { id: before.id };
+}
+
+/**
+ * Ativar com validação: testa a configuração no site (como na coleta, sem o HTML anexado). Com cartas válidas, ativa a
+ * configuração (e o parceiro, se estiver desativado) e devolve { activated: true, found, valid }; a tela começa a coleta
+ * em seguida e o agendamento das 05h passa a incluí-la. Sem cartas válidas, fica desativada com o motivo.
+ */
+async function activateSource(db, user, id) {
+  requireManage(user);
+  const src = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
+  if (!src) throw notFound('Configuração não encontrada.');
+  const partner = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(src.partner_id);
+  let r;
+  try {
+    r = await testSource(db, user, { source_id: src.id }, { nav: false });
+  } catch (e) {
+    r = { ok: false, error: e.message };
+  }
+  const valid = (r.list || []).filter((x) => x.ok).length;
+  const now = nowIso();
+  if (!r.ok || !valid) {
+    const reason = r.error || (r.items_found ? `${r.items_found} carta(s) lida(s) no site, nenhuma válida (${[...new Set((r.list || []).map((x) => x.reason).filter(Boolean))].slice(0, 3).join(', ') || 'confira os campos'}).` : 'Nenhuma carta lida no site.');
+    db.prepare('UPDATE cont_sources SET active = 0, last_error = ? WHERE id = ?').run(`Não ativada: ${reason}`.slice(0, 500), src.id);
+    audit(db, user, 'cont_source', src.id, 'ativacao_recusada', { motivo: reason.slice(0, 200) });
+    return { activated: false, reason, found: r.items_found || 0, valid };
+  }
+  db.prepare('UPDATE cont_sources SET active = 1, last_error = NULL, updated_at = ? WHERE id = ?').run(now, src.id);
+  const partnerActivated = !!(partner && !partner.active);
+  if (partnerActivated) db.prepare('UPDATE cont_partners SET active = 1, updated_at = ? WHERE id = ?').run(now, partner.id);
+  audit(db, user, 'cont_source', src.id, 'ativada', { cartas: r.items_found, validas: valid, parceiro_ativado: partnerActivated });
+  return { activated: true, found: r.items_found, valid, partner_activated: partnerActivated };
 }
 
 function removeSource(db, user, id) {
   requireManage(user);
   const s = db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(id));
   if (!s) throw notFound('Configuração não encontrada.');
-  if (db.prepare('SELECT 1 FROM cont_letters WHERE source_id = ? LIMIT 1').get(s.id)) {
-    db.prepare('UPDATE cont_sources SET active = 0, updated_at = ? WHERE id = ?').run(nowIso(), s.id);
-    return { removed: false, deactivated: true };
-  }
+  if (collecting(db, [s.id])) throw badRequest('Esta configuração está sendo coletada agora: espere a coleta terminar para apagar.');
+  // Apagar limpa tudo da configuração: as cartas coletadas por ela (e o histórico delas), as coletas e o HTML anexado
+  const letters = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE source_id = ? AND origin = 'coleta'").get(s.id).n;
   tx(db, () => {
+    db.prepare("DELETE FROM cont_letter_events WHERE letter_id IN (SELECT id FROM cont_letters WHERE source_id = ? AND origin = 'coleta')").run(s.id);
+    db.prepare("DELETE FROM cont_letters WHERE source_id = ? AND origin = 'coleta'").run(s.id);
+    db.prepare('UPDATE cont_letters SET source_id = NULL WHERE source_id = ?').run(s.id);
     db.prepare('DELETE FROM cont_runs WHERE source_id = ?').run(s.id);
     db.prepare('DELETE FROM cont_source_html WHERE source_id = ?').run(s.id);
     db.prepare('DELETE FROM cont_sources WHERE id = ?').run(s.id);
   });
-  audit(db, user, 'cont_source', s.id, 'removida', { name: s.name });
-  return { removed: true };
+  dropFromQueue(db, [s.id]);
+  audit(db, user, 'cont_source', s.id, 'removida', { name: s.name, cartas: letters });
+  return { removed: true, letters };
 }
 
 /* ------------------------- Acesso aos sites ------------------------- */
@@ -481,25 +545,32 @@ function extractItems(src, text, { prevPlan = null, contentType = '', pageUrl: u
     if (data === undefined) throw new CollectError('a resposta não é JSON');
     let items = hx.jsonPath(data, src.item_path);
     if (!Array.isArray(items)) items = items == null ? [] : [items];
-    const read = (get) => {
+    const terms = scrape.compileTerms(fields);
+    const found = {};
+    // Texto do item inteiro para o termo fixo: os valores do JSON separados por " | "
+    const flat = (v, out = []) => {
+      if (out.length > 400) return out;
+      if (v == null) return out;
+      if (typeof v === 'object') Object.values(v).forEach((x) => flat(x, out));
+      else out.push(String(v));
+      return out;
+    };
+    const read = (it, get) => {
       const raw = {};
+      let whole = null;
+      const wholeText = () => (whole === null ? (whole = hx.squash(flat(it).join(' | ')).slice(0, 8000)) : whole);
       for (const [k, f] of Object.entries(fields)) {
-        let v = f.path ? get(f.path) : f.value || '';
-        v = hx.squash(String(v ?? '').slice(0, 2000));
-        if (f.regex && v) {
-          const mm = new RegExp(f.regex, 'i').exec(v);
-          v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
-        }
-        raw[k] = v;
+        if (!f) continue;
+        raw[k] = scrape.fieldValue(k, f, f.path ? get(f.path) : '', terms[k], wholeText, found);
       }
       return raw;
     };
     return {
-      items: items.slice(0, 2000).map((it) => read((p) => {
+      items: items.slice(0, 2000).map((it) => read(it, (p) => {
         const v = hx.jsonPath(it, p);
         return v == null ? '' : Array.isArray(v) ? v.join(' ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
       })),
-      doc: null, notes: [], adjusted: false,
+      doc: null, notes: [], adjusted: false, term_found: found,
     };
   }
   let body = text;
@@ -510,7 +581,7 @@ function extractItems(src, text, { prevPlan = null, contentType = '', pageUrl: u
   if (isListing(src)) {
     const r = cardsLib.readListing(doc, { itemPath: src.item_path, fields, prevPlan, pageUrl: url || src.url, labels: FIELDS, admins });
     const eff = scrape.effective(r.plan, fields);
-    return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: { ...eff, item_path: r.plan.item_path }, cards: r.cards };
+    return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: { ...eff, item_path: r.plan.item_path }, cards: r.cards, term_found: r.term_found || {} };
   }
   let r;
   try {
@@ -518,19 +589,32 @@ function extractItems(src, text, { prevPlan = null, contentType = '', pageUrl: u
   } catch (e) {
     throw new CollectError(`XPath da carta: ${e.message}`);
   }
-  return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: scrape.effective(r.plan, fields) };
+  // Link relativo da linha (ex.: "/carta/101") vira o endereço completo da página
+  if (url) {
+    const base = scrape._h.baseOf(doc, url);
+    for (const it of r.items) if (it.link) it.link = scrape._h.resolveUrl(it.link, base) || it.link;
+  }
+  return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: scrape.effective(r.plan, fields), term_found: r.term_found || {} };
 }
 
 /** "R$ 250.000,00", "250000", "250 mil", "1,2 mi" → número. */
 function parseMoney(s) {
-  let t = String(s ?? '').toLowerCase().replace(/\u00a0/g, ' ');
-  if (!/\d/.test(t)) return null;
-  let mult = 1;
-  if (/\d\s*(mi\b|mi\.|milh)/.test(t)) mult = 1e6;
-  else if (/\d\s*(mil\b|k\b)/.test(t)) mult = 1e3;
-  const m = t.match(/-?\d[\d.,]*/);
+  const text = String(s ?? '').toLowerCase().replace(/\u00a0/g, ' ');
+  if (!/\d/.test(text)) return null;
+  // Com "R$", vale o número logo depois dele ("150x R$ 2.100,00" → 2.100,00; "Cota 12 - R$ 300.000,00" → 300.000,00)
+  const rs = /r\$\s*(-?\d[\d.,]*)/.exec(text);
+  const m = rs ? { num: rs[1], end: rs.index + rs[0].length } : (() => {
+    const x = /-?\d[\d.,]*/.exec(text);
+    return x ? { num: x[0], end: x.index + x[0].length } : null;
+  })();
   if (!m) return null;
-  t = m[0];
+  // "mil" / "mi" / "milhões" logo depois do número
+  const after = text.slice(m.end);
+  let mult = 1;
+  if (/^\s*(mi\b|mi\.|milh)/.test(after)) mult = 1e6;
+  else if (/^\s*(mil\b|k\b)/.test(after)) mult = 1e3;
+  let t = m.num.replace(/[.,]+$/, '');
+  if (!/\d/.test(t)) return null;
   const lastComma = t.lastIndexOf(',');
   const lastDot = t.lastIndexOf('.');
   if (lastComma > -1 && lastDot > -1) t = lastComma > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
@@ -826,6 +910,23 @@ function enqueue(db, sourceIds, { trigger = 'manual', userId = null } = {}) {
   return q;
 }
 
+/** Tira da fila as configurações apagadas (a que estava em andamento para: as coletas dela foram apagadas junto). */
+function dropFromQueue(db, ids) {
+  const q = getSetting(db, QKEY);
+  if (!q || q.finished_at || !ids.length) return;
+  const gone = new Set(ids.map(Number));
+  q.pending = q.pending.filter((id) => !gone.has(Number(id)));
+  if (q.current && gone.has(Number(q.current.source_id))) q.current = null;
+  q.done = q.done.filter((d) => !gone.has(Number(d.source_id)));
+  setSetting(db, QKEY, q);
+}
+/** Alguma destas configurações está sendo coletada neste momento? */
+function collecting(db, ids) {
+  const lock = getSetting(db, 'cont_lock');
+  const q = getSetting(db, QKEY);
+  return !!(lock && lock.until > Date.now() && q && !q.finished_at && q.current && ids.map(Number).includes(Number(q.current.source_id)));
+}
+
 function logLine(db, runId, text) {
   const r = db.prepare('SELECT log FROM cont_runs WHERE id = ?').get(runId);
   const log = parseJson(r?.log, []);
@@ -1093,7 +1194,8 @@ async function stepSource(db, cur, deadline, sessions) {
  * Fim da execução de uma configuração:
  * - erro: as cartas da fonte ficam "desatualizadas" (nada é zerado);
  * - nenhuma carta ou queda brusca (abaixo do limite em relação à última coleta boa): alerta e cartas desatualizadas;
- * - normal: as cartas que sumiram do site ficam indisponíveis (com histórico) e as vistas deixam de estar desatualizadas.
+ * - normal (base viva): as cartas coletadas que não apareceram saem do estoque e do painel, com o histórico delas, e as
+ *   vistas deixam de estar desatualizadas; as cadastradas à mão não mudam.
  */
 function finalizeRun(db, cur, result) {
   const run = db.prepare('SELECT * FROM cont_runs WHERE id = ?').get(cur.run_id);
@@ -1107,26 +1209,28 @@ function finalizeRun(db, cur, result) {
     status = 'erro';
     db.prepare(`UPDATE cont_letters SET stale = 1 WHERE source_id = ? AND ${active}`).run(cur.source_id);
   } else {
-    const prev = db.prepare("SELECT found FROM cont_runs WHERE source_id = ? AND status = 'ok' AND id <> ? ORDER BY id DESC LIMIT 1").get(cur.source_id, run.id);
+    const prev = db.prepare("SELECT found, finished_at FROM cont_runs WHERE source_id = ? AND status = 'ok' AND id <> ? ORDER BY id DESC LIMIT 1").get(cur.source_id, run.id);
     const drop = Number(cont.config(db).queda_alerta_pct) || 50;
+    // Configuração alterada depois da última coleta boa (ajuste do scraper): o número novo vira a referência
+    const adjusted = !!(prev && src && prev.finished_at && src.updated_at > prev.finished_at);
     if (run.found === 0) {
       status = 'alerta';
-      error = 'Nenhuma carta encontrada: o site pode ter mudado o layout (confira o XPath) ou estar sem estoque.';
-    } else if (prev && prev.found >= 5 && run.found < prev.found * (1 - drop / 100)) {
+      error = 'Nenhuma carta encontrada: o site pode ter mudado o layout (confira o XPath) ou estar sem estoque. As cartas da coleta anterior ficaram como desatualizadas.';
+    } else if (!adjusted && prev && prev.found >= 5 && run.found < prev.found * (1 - drop / 100)) {
       status = 'alerta';
-      error = `Queda brusca: ${run.found} carta(s) contra ${prev.found} na última coleta. O estoque anterior foi mantido como desatualizado.`;
+      error = `Queda brusca: ${run.found} carta(s) contra ${prev.found} na última coleta. As cartas que não apareceram ficaram como desatualizadas.`;
     }
-    const notSeen = db.prepare(`SELECT id, status FROM cont_letters WHERE source_id = ? AND ${active} AND (last_seen_at IS NULL OR last_seen_at < ?)`).all(cur.source_id, run.started_at);
     if (status === 'alerta') {
-      for (const l of notSeen) db.prepare('UPDATE cont_letters SET stale = 1 WHERE id = ?').run(l.id);
+      db.prepare(`UPDATE cont_letters SET stale = 1 WHERE source_id = ? AND ${active} AND (last_seen_at IS NULL OR last_seen_at < ?)`).run(cur.source_id, run.started_at);
     } else {
+      // Base viva: a configuração fica só com as cartas desta coleta. As que não apareceram (vendidas ou fora do site)
+      // saem do estoque e do painel, com o histórico delas; as cadastradas à mão não mudam.
+      const gone = "source_id = ? AND origin = 'coleta' AND (last_seen_at IS NULL OR last_seen_at < ?)";
+      missing = db.prepare(`SELECT COUNT(*) AS n FROM cont_letters WHERE ${gone} AND ${active}`).get(cur.source_id, run.started_at).n;
       tx(db, () => {
-        for (const l of notSeen) {
-          db.prepare("UPDATE cont_letters SET status = 'indisponivel', missing_since = COALESCE(missing_since, ?), stale = 0, updated_at = ? WHERE id = ?").run(now, now, l.id);
-          cont.letterEvent(db, l.id, 'sumiu', { status: { de: l.status, para: 'indisponivel' } }, { runId: run.id });
-        }
+        db.prepare(`DELETE FROM cont_letter_events WHERE letter_id IN (SELECT id FROM cont_letters WHERE ${gone})`).run(cur.source_id, run.started_at);
+        db.prepare(`DELETE FROM cont_letters WHERE ${gone}`).run(cur.source_id, run.started_at);
       });
-      missing = notSeen.length;
     }
   }
   db.prepare('UPDATE cont_runs SET status = ?, error = ?, missing = ?, finished_at = ? WHERE id = ?').run(status, error, missing, now, run.id);
@@ -1135,7 +1239,7 @@ function finalizeRun(db, cur, result) {
   return { status, error, missing };
 }
 
-/** Avisos do fim da fila: administradores (e os e-mails de alerta) recebem o resumo quando houve erro ou alerta. */
+/** Aviso do fim da fila: os administradores recebem o resumo no sino quando houve erro ou alerta. */
 async function finishQueue(db, q) {
   // Vale a última execução de cada fonte (a segunda tentativa substitui a primeira)
   const last = [...new Map(q.done.map((d) => [d.source_id, d])).values()];
@@ -1150,17 +1254,9 @@ async function finishQueue(db, q) {
   const lines = [...errors, ...alerts].map((d) => `${d.run.partner_name} · ${d.run.source_name}: ${d.run.error || d.run.status}`);
   const failRate = list.length ? errors.length / list.length : 0;
   const title = errors.length ? `Coleta de contempladas: falha em ${errors.length} de ${list.length} fonte(s)` : `Coleta de contempladas: ${alerts.length} alerta(s)`;
-  const admins = db.prepare("SELECT id, email FROM users WHERE role = 'admin' AND active = 1").all();
+  // O aviso fica só no sino dos administradores (sem e-mail: cada envio tem custo no provedor de e-mail)
+  const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
   require('./notifications').notify(db, admins.map((a) => a.id), { kind: 'contemplada_coleta', title, body: lines.join(' · ').slice(0, 480), link: '#/contemplada/parceiros', level: failRate >= 0.3 || alerts.length ? 'warn' : 'info' });
-  const cfg = cont.config(db);
-  const to = (cfg.alerta_emails && cfg.alerta_emails.length ? cfg.alerta_emails : admins.map((a) => a.email)).filter(Boolean);
-  if (to.length) {
-    const text = `${title}.\n\n${lines.join('\n')}\n\nEncontradas: ${summary.encontradas} · novas: ${summary.novas} · alteradas: ${summary.alteradas} · indisponíveis: ${summary.sumiram}.\nAs cartas das fontes com problema ficaram marcadas como "dado desatualizado" (nada foi apagado). Veja em Contemplada › Parceiros.`;
-    const mailer = require('./mailer');
-    for (const email of [...new Set(to)].slice(0, 10)) {
-      await mailer.sendMail(db, { to: email, subject: title, text }).catch((e) => console.error('Falha ao enviar o alerta da coleta:', e.message));
-    }
-  }
   summary.notified = true;
   setSetting(db, 'cont_ultima_coleta', summary);
   return summary;
@@ -1285,8 +1381,11 @@ const sampleOf = (src, text, doc) => (src.mode === 'json' ? text.slice(0, 3000) 
  * normalizado, com o motivo das rejeitadas), a navegação (no site, segue até 3 páginas; no HTML anexado, mostra para
  * onde iria) e um trecho do HTML para ajustar os caminhos. Não grava nada.
  */
-async function testSource(db, user, data = {}) {
-  requireManage(user);
+/**
+ * Configuração em teste: a salva (source_id) com o que está no formulário por cima (sem gravar) e o HTML anexado (o
+ * enviado agora ou, com use_html, o salvo). Devolve { saved, partner, offline, src }.
+ */
+function testConfig(db, data) {
   const saved = data.source_id ? db.prepare('SELECT * FROM cont_sources WHERE id = ?').get(Number(data.source_id)) : null;
   const partnerId = Number(data.partner_id || saved?.partner_id);
   const partner = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(partnerId);
@@ -1308,28 +1407,40 @@ async function testSource(db, user, data = {}) {
   const src = { mode: 'html', method: 'GET', page_start: 1, max_pages: 1, fields: '{}', nav_mode: 'nenhuma', ...(saved || {}), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
   src.partner_id = partner.id;
   src.id = saved?.id || 0;
-  const log = [];
-  const out = { ok: false, log, origin: offline ? 'html' : 'site', url: offline ? null : pageUrl(src, src.page_start ?? 1) };
-  let session = null;
-  let res;
+  return { saved, partner, offline, src };
+}
+
+/** Primeira página da configuração em teste: o HTML anexado (sem acessar o site) ou a do site (com o login). */
+async function testPage(partner, src, offline, log) {
   if (offline) {
     if (src.mode === 'json') throw badRequest('O HTML anexado vale para a página HTML (XPath). Na API JSON, teste no site.');
     log.push(`HTML anexado: ${offline.name} (${kb(Buffer.byteLength(offline.html))}), sem acessar o site`);
-    res = { status: 200, text: offline.html, url: src.url, type: 'text/html' };
-  } else {
-    try {
-      session = await openSession(partner, (t) => log.push(t));
-    } catch (e) {
-      out.error = `Login: ${e.message}`;
-      return out;
-    }
-    try {
-      res = await sourceRequest(session, src, src.page_start ?? 1);
-    } catch (e) {
-      out.error = e.message;
-      return out;
-    }
+    return { session: null, res: { status: 200, text: offline.html, url: src.url, type: 'text/html' } };
   }
+  let session;
+  try {
+    session = await openSession(partner, (t) => log.push(t));
+  } catch (e) {
+    return { error: `Login: ${e.message}` };
+  }
+  try {
+    return { session, res: await sourceRequest(session, src, src.page_start ?? 1) };
+  } catch (e) {
+    return { session, error: e.message };
+  }
+}
+
+async function testSource(db, user, data = {}, { nav = true } = {}) {
+  requireManage(user);
+  const { saved, partner, offline, src } = testConfig(db, data);
+  const log = [];
+  const out = { ok: false, log, origin: offline ? 'html' : 'site', url: offline ? null : pageUrl(src, src.page_start ?? 1) };
+  const pg = await testPage(partner, src, offline, log);
+  if (pg.error) {
+    out.error = pg.error;
+    return out;
+  }
+  const { session, res } = pg;
   out.status = res.status;
   out.content_type = res.type;
   if (res.status >= 400) {
@@ -1380,6 +1491,23 @@ async function testSource(db, user, data = {}) {
   }
   const adminCache = new Map();
   const read = ex.items.map((raw) => ({ raw, n: normalizeItem(db, raw, src, adminCache) }));
+  // De onde veio cada campo: a coluna da tabela (número e nome), a linha de grupo, a página, o termo ou o valor fixo
+  if (src.mode !== 'json' && ex.doc) {
+    try {
+      out.map = tablesLib.fieldMap(ex.doc, ex.nodes || [], ex.plan, parseJson(src.fields, {}), ex.items, { labels: FIELDS, found: ex.term_found || {} });
+    } catch {
+      out.map = null;
+    }
+  } else if (src.mode === 'json') {
+    const conf = parseJson(src.fields, {});
+    out.map = {
+      fields: Object.entries(conf).filter(([, f]) => f).map(([k, f]) => {
+        const withValue = ex.items.filter((it) => it[k]);
+        return { key: k, label: FIELDS[k] || k, path: f.path || '', term: f.term || '', regex: f.regex || '', value: f.value || '', filled: withValue.length, total: ex.items.length, example: String(withValue[0]?.[k] || '').slice(0, 80), where: f.path ? 'json' : f.term ? 'texto da carta' : 'valor fixo', ...(ex.term_found?.[k] ? { term_found: ex.term_found[k] } : {}) };
+      }),
+      free_columns: [], header_source: null, columns: null,
+    };
+  }
   out.items_found = ex.items.length;
   out.notes = ex.notes || [];
   out.adjusted = !!ex.adjusted;
@@ -1413,7 +1541,7 @@ async function testSource(db, user, data = {}) {
       }
     }
   }
-  out.nav = await testNav(db, src, { session, offline: !!offline, ex, res, read, adminCache });
+  if (nav) out.nav = await testNav(db, src, { session, offline: !!offline, ex, res, read, adminCache });
   return out;
 }
 
@@ -1488,6 +1616,60 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
  * e mostra o caminho: a página de login, os cookies da sessão e, se informada, a página que abre depois do login (com o
  * título e um aviso quando ainda pede a senha). Não grava nada.
  */
+/**
+ * Reconhecer campos (página em tabela): acha a tabela das cartas no HTML anexado (ou na página do site), lê o nome de
+ * cada coluna e liga ao campo do modelo padrão. Devolve o XPath da tabela, o caminho de cada campo, o mapa das colunas e
+ * uma prévia das cartas lidas com esse mapa (os termos e valores fixos já configurados entram também). Não grava nada:
+ * a tela preenche o formulário; o usuário testa no site e salva.
+ */
+async function recognizeSource(db, user, data = {}) {
+  requireManage(user);
+  const { partner, offline, src } = testConfig(db, data);
+  if (src.mode === 'json') throw badRequest('Reconhecer campos vale para a página HTML. Na API JSON, informe o caminho de cada campo.');
+  const log = [];
+  const out = { ok: false, log, origin: offline ? 'html' : 'site' };
+  const pg = await testPage(partner, src, offline, log);
+  if (pg.error) {
+    out.error = pg.error;
+    return out;
+  }
+  const { res } = pg;
+  if (res.status >= 400) {
+    out.error = `O site respondeu HTTP ${res.status}.`;
+    return out;
+  }
+  const doc = hx.parseHtml(res.text);
+  const rec = tablesLib.recognize(doc, { itemPath: src.item_path || '', admins: knownAdmins(db), labels: FIELDS });
+  Object.assign(out, rec);
+  if (!rec.ok) return out;
+  // Prévia com o mapa reconhecido; o campo sem coluna fica com o termo ou o valor fixo que já estava configurado
+  const conf = parseJson(src.fields, {});
+  const fields = { ...rec.fields };
+  for (const [k, f] of Object.entries(conf)) {
+    if (!fields[k] && f && (f.term || f.value)) fields[k] = { ...(f.term ? { term: f.term } : {}), ...(f.value ? { value: f.value } : {}) };
+  }
+  out.keep = Object.keys(fields).filter((k) => !rec.fields[k]);
+  const trial = { ...src, mode: 'html', page_kind: 'tabela', item_path: rec.table_path, fields: JSON.stringify(fields) };
+  try {
+    const ex = extractItems(trial, res.text, { pageUrl: offline ? src.url : res.url });
+    const cache = new Map();
+    const read = ex.items.map((raw) => ({ raw, n: normalizeItem(db, raw, trial, cache) }));
+    out.preview = {
+      items: read.length,
+      ok: read.filter((x) => x.n.ok).length,
+      list: read.slice(0, 8).map(({ raw, n }) => ({
+        ok: n.ok, reason: n.reason || null, administradora: n.ok ? n.letter.administrator_name || raw.administradora || '' : raw.administradora || '',
+        segmento: n.ok ? n.letter.segment : raw.segmento || '', credito: n.ok ? n.letter.credit : raw.credito || '', entrada: n.ok ? n.letter.down_payment : raw.entrada || '',
+        prazo: n.ok ? n.letter.term : raw.prazo || '', parcela: n.ok ? n.letter.installment : raw.parcela || '',
+      })),
+    };
+  } catch (e) {
+    out.preview = { items: 0, ok: 0, list: [], error: e.message };
+  }
+  out.ok = true;
+  return out;
+}
+
 async function testAccess(db, user, data = {}) {
   requireManage(user);
   const saved = data.id ? db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(data.id)) : null;
@@ -1533,7 +1715,7 @@ function listRuns(db, user, q = {}) {
 }
 
 module.exports = {
-  FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, testSource, testAccess, collectNow, continueNow, cronTick, work, runs, queueStatus,
+  FIELDS, listRuns, overview, savePartner, removePartner, saveSource, removeSource, activateSource, testSource, recognizeSource, testAccess, collectNow, continueNow, cronTick, work, runs, queueStatus,
   parseMoney, parseParcelas, parseSegment, parseStatus, normalizeItem, extractItems, checkUrl,
   reapplyTerms, ensureStandard, termsOverview, saveTerm, removeTerm, applyTermsNow,
 };

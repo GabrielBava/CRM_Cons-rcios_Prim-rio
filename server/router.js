@@ -565,8 +565,10 @@ function createRouter(db) {
   // Configuração de coleta: o HTML da página pode vir anexado (até 3 MB, dentro do limite de 4,5 MB da Vercel)
   add('POST', '/api/contempladas/parceiros/:id/fontes', ({ user, params, body }) => contColl.saveSource(db, user, params.id, null, body), { bodyLimit: 4.4e6 });
   add('POST', '/api/contempladas/fontes/testar', ({ user, body }) => contColl.testSource(db, user, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/fontes/reconhecer', ({ user, body }) => contColl.recognizeSource(db, user, body), { bodyLimit: 4.4e6 });
   add('PATCH', '/api/contempladas/fontes/:id', ({ user, params, body }) => contColl.saveSource(db, user, null, params.id, body), { bodyLimit: 4.4e6 });
   add('DELETE', '/api/contempladas/fontes/:id', ({ user, params }) => contColl.removeSource(db, user, params.id));
+  add('POST', '/api/contempladas/fontes/:id/ativar', ({ user, params }) => contColl.activateSource(db, user, params.id));
   add('POST', '/api/contempladas/fontes/:id/coletar', ({ user, params }) => contColl.collectNow(db, user, { sourceId: params.id }));
   add('POST', '/api/contempladas/coletar', ({ user, body }) => (body.continuar ? contColl.continueNow(db, user) : contColl.collectNow(db, user)));
   add('GET', '/api/contempladas/coletas', ({ user, query }) => contColl.listRuns(db, user, query));

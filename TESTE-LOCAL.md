@@ -363,7 +363,8 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
 5. **Parceiros** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por JSON) e
    o histórico das execuções. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
    (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
-   **Configuração do módulo** (comissão padrão, coleta diária, aprovadores, e-mails de alerta e comunidade).
+   **Configuração do módulo** (comissão padrão, coleta diária, alerta de queda, aprovadores e comunidade; os alertas da
+   coleta vão só para o sino, sem e-mail).
    **Base de termos** (na mesma tela): em "Como os parceiros escrevem hoje", clique em **Criar termo** numa linha (ex.:
    "Gama Adm. (fictícia)" → "Administradora Gama (fictícia)") e salve: o aviso conta as cartas padronizadas e o filtro de
    administradora do Painel junta os nomes. No cartão de um parceiro, **+ Termo** cria um termo só dele (ex.: segmento
@@ -426,10 +427,38 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
        <p>Crédito</p><p>R$ 40.000,00</p><a href="/cota/1002">Ver cota</a></div>
    </div></body></html>
    ```
-8. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
+8. **Tabela: reconhecer campos, termo fixo, ativar e apagar:** crie um **Novo parceiro** para o teste (ex.: "Parceiro
+   Teste") e, nele, **+ Configuração**: preencha o nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`). A
+   caixa **Ativa** começa desmarcada (a configuração nova só entra na coleta depois de validada no site). Na etapa 3,
+   **Colar HTML** com o exemplo abaixo (tabela com cabeçalho, parcelas juntas e grupo e cota na mesma coluna) e **Usar
+   este HTML**: no tipo Tabela, o CRM já **reconhece os campos** e, com o formulário vazio, preenche tudo: a tabela
+   (`//table[@id="estoque"]`), o mapa (cada coluna, o nome na página, o campo do CRM, como foi ligado, o exemplo e o
+   caminho; "Ágio" vira entrada, "Parcelas" com "120x R$ 1.500,00" vira parcelas juntas, "Ação" vira o link de cada
+   linha) e a prévia (2 de 2 cartas válidas); grupo e cota saem da mesma coluna pelo termo fixo (`Grupo {valor}` e
+   `Cota {valor}`). O botão **Reconhecer campos** refaz a busca (no HTML anexado ou, sem ele, no site) e **Modelo padrão de
+   campos** lista os nomes que o CRM reconhece. Na tabela de campos, a coluna **Termo fixo** mostra um exemplo em cada
+   campo (`R$ {valor}`, `{valor}x`…), "Como cada campo é lido" explica as colunas e "Mostrar a expressão avançada" mostra
+   a coluna da expressão. **Testar no HTML anexado**: "De onde vem cada campo" mostra a coluna de cada campo e, no grupo e
+   na cota, em quantas cartas o termo foi achado. Salve: a linha aparece como **inativa**, com o botão **Ativar**. Clique
+   em **Ativar**: o CRM testa no site antes; como o site do exemplo não existe, a configuração continua desativada e a
+   linha mostra "Não ativada: …" (com um site de verdade, ela ativa e já começa a coleta). Por fim, a lixeira do
+   **Parceiro Teste**: a confirmação diz que saem as cartas coletadas e o histórico delas, as coletas, as configurações,
+   o HTML e os termos do parceiro (as cartas cadastradas à mão ficam, sem o parceiro). A base viva (a carta que saiu do
+   site sai do painel), a ativação aprovada e o aviso só no sino são cobertos pelo `npm test`.
+
+   ```html
+   <html><body><table id="estoque">
+     <thead><tr><th>Administradora</th><th>Tipo</th><th>Valor do crédito (R$)</th><th>Ágio</th><th>Parcelas</th><th>Grupo/Cota</th><th>Ação</th></tr></thead>
+     <tbody>
+       <tr><td>Administradora Alfa (fictícia)</td><td>Imóvel</td><td>R$ 200.000,00</td><td>R$ 60.000,00</td><td>120x R$ 1.500,00</td><td>Grupo 1010 · Cota 21</td><td><a href="/cota/1">Ver</a></td></tr>
+       <tr><td>Administradora Beta (fictícia)</td><td>Veículo</td><td>R$ 80.000,00</td><td>R$ 24.000,00</td><td>60x R$ 1.100,00</td><td>Grupo 2020 · Cota 7</td><td><a href="/cota/2">Ver</a></td></tr>
+     </tbody>
+   </table></body></html>
+   ```
+9. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
    o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
    página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".
-9. LP de compra (sem a LP publicada, pelo terminal):
+10. LP de compra (sem a LP publicada, pelo terminal):
    ```bash
    curl -s -X POST http://localhost:3000/api/publico/compra-contemplada -H 'Content-Type: application/json' \
      -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
@@ -440,7 +469,7 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    WhatsApp Lite (no modo de teste, conecte com **Simular leitura** do QR Code), cole um link de convite, **Reconhecer**, **Enviar
    mensagem de teste** e **Salvar configuração**. O envio seguinte pelo terminal aparece em Integrações › Avisos por
    WhatsApp ("Carta oferecida pela LP") e no histórico da compra (**Aviso no WhatsApp**).
-10. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
+11. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
    (celular), cada carta vira um cartão com o rótulo de cada valor.
 
 ### M. Demais módulos
