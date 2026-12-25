@@ -47,7 +47,7 @@ function databaseUrl(env = process.env) {
 }
 
 // Rotinas periódicas: [nome no router, intervalo]
-const ROUTINES = [['sweep', 60 * 60 * 1000], ['queueSweep', 15 * 60 * 1000], ['meetSweep', 5 * 60 * 1000]];
+const ROUTINES = [['sweep', 60 * 60 * 1000], ['queueSweep', 15 * 60 * 1000], ['meetSweep', 5 * 60 * 1000], ['blogSweep', 60 * 60 * 1000]];
 
 /**
  * serverless (Vercel): sem processo fixo, as rotinas periódicas rodam quando vencem, no primeiro acesso à API depois do
@@ -72,7 +72,8 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
       const last = Number(getSetting(db, key)) || 0;
       if (!force && Date.now() - last < every) continue;
       setSetting(db, key, Date.now());
-      await router[name]();
+      // Sem servidor, a rotina roda antes do pedido do usuário: a coleta do blog (lenta) fica para o /api/cron e a sincronização do blog
+      await (name === 'blogSweep' && serverless && !force ? router.blogSweep({ collect: false }) : router[name]());
       ran.push(name);
     }
     return ran;

@@ -35,6 +35,10 @@ export async function show(view) {
     if (key === 'instagram') return instagramDialog(() => show(view));
     if (key === 'wa_agent') return agentDialog(() => show(view));
     if (key === 'wa_avisos') return noticesDialog(() => show(view));
+    if (key === 'blog') {
+      location.hash = '#/blog/configuracao';
+      return undefined;
+    }
     if (state.user.role === 'admin') {
       location.hash = '#/configuracoes/integracoes';
       return undefined;

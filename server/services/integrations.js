@@ -85,6 +85,8 @@ const DESCRIPTIONS = {
     'Endpoint genérico para registrar no histórico mensagens de um provedor intermediário (POST /api/integracoes/whatsapp/mensagens). Para conversar pelo número oficial da empresa dentro do CRM, use o cartão "WhatsApp da empresa (API oficial)" acima.',
   bi:
     'Bases de dados para Power BI, Looker Studio ou Excel (GET /api/bi e /api/bi/<base>, em JSON ou CSV): vendas, comissões, funil, propostas, financeiro, colaboradores, benefícios, metas e atividades. Gere o token e use-o no cabeçalho Authorization: Bearer <token> (ou ?token= no endereço). Sem CPF, RG, contato ou dados bancários.',
+  blog:
+    'Blog em veroconsorciosbr.com.br/blog: o blog busca no CRM os posts publicados (GET /api/integracoes/blog/conteudo) e envia os números de cada post e os leads dos formulários (POST /api/integracoes/blog/sincronizar e /leads). O token é gerado em Blog › Configuração.',
   api_leads:
     'Ponto de entrada genérico de leads do próprio CRM (POST /api/integracoes/leads), com deduplicação por ID externo, telefone, e-mail e CPF/CNPJ. Pode ser usado por formulários do site ou ferramentas intermediárias.',
 };
@@ -340,6 +342,7 @@ function panel(db, user, req) {
       action: g.connected ? 'Gerenciar' : 'Conectar' },
     { key: 'email', group: 'sistema', name: 'E-mail (SMTP)', sub: smtp.from_email || 'Envio de e-mails do CRM', icon: 'email', scope: 'geral', ...(smtp.configured ? { status: 'ativo', label: 'Ativo' } : { status: 'nao_configurado', label: 'Não configurado' }), action: 'Configurar' },
     { key: 'ia', group: 'sistema', name: 'IA generativa', sub: 'Gemini ou Claude · IA Vero no lead', icon: 'ia', scope: 'geral', ...(ai.generative ? { status: 'ativo', label: `Ativa · ${ai.provider === 'claude' ? 'Claude' : 'Gemini'}` } : { status: 'disponivel', label: 'Motor interno' }), action: 'Configurar' },
+    { key: 'blog', group: 'marketing', name: 'Blog', sub: 'veroconsorciosbr.com.br/blog', icon: 'link', scope: 'geral', ...intStatus('blog'), action: 'Configurar' },
     { key: 'api_leads', group: 'sistema', name: 'API de leads', sub: 'Site, formulários e conectores', icon: 'link', scope: 'geral', ...intStatus('api_leads'), action: 'Configurar' },
     { key: 'bi', group: 'sistema', name: 'Conexão BI', sub: 'Power BI, Looker Studio, Excel', icon: 'relatorios', scope: 'geral', ...intStatus('bi'), action: 'Configurar' },
   ].filter((c) => (lead || c.scope === 'usuario') && c.available !== false);

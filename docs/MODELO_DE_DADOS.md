@@ -2,7 +2,7 @@
 
 Gerado por `scripts/ddl.js` (rode `node scripts/ddl.js` depois de mudar o esquema). O DDL completo está em [`DDL.sql`](DDL.sql).
 
-**112 tabelas**, **300 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
+**117 tabelas**, **310 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
 
 ## Visão geral do fluxo comercial
 
@@ -377,6 +377,17 @@ erDiagram
 | `administrator_files` | `administrator_id` | `administrators(id)` | — |
 | `administrator_files` | `uploaded_by` | `users(id)` | — |
 | `administrator_files` | `removed_by` | `users(id)` | — |
+| `blog_feed_items` | `source_id` | `blog_sources(id)` | — |
+| `blog_feed_items` | `community_sent_by` | `users(id)` | — |
+| `blog_feed_items` | `post_id` | `blog_posts(id)` | — |
+| `blog_feed_items` | `reviewed_by` | `users(id)` | — |
+| `blog_feed_items` | `created_by` | `users(id)` | — |
+| `blog_media` | `created_by` | `users(id)` | — |
+| `blog_metrics_daily` | — | — | sem chave estrangeira |
+| `blog_posts` | `cover_id` | `blog_media(id)` | — |
+| `blog_posts` | `created_by` | `users(id)` | — |
+| `blog_posts` | `updated_by` | `users(id)` | — |
+| `blog_sources` | `created_by` | `users(id)` | — |
 | `cont_letter_events` | `letter_id` | `cont_letters(id)` | — |
 | `cont_letter_events` | `user_id` | `users(id)` | — |
 | `cont_letters` | `source_id` | `cont_sources(id)` | — |
@@ -665,6 +676,16 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 ### Outras
 
 **`administrator_files`** — `id` (PK), `administrator_id` (FK), `doc_type`, `title`, `filename`, `mime`, `size`, `content`, `notes`, `uploaded_by` (FK), `created_at`, `removed_at`, `removed_by` (FK)
+
+**`blog_feed_items`** — `id` (PK), `source_id` (FK), `kind`, `url`, `url_hash`, `title`, `summary`, `content_html`, `image_url`, `author`, `published_at`, `collected_at`, `area`, `status`, `notes`, `manual`, `community_sent_at`, `community_sent_by` (FK), `post_id` (FK), `reviewed_by` (FK), `reviewed_at`, `created_by` (FK)
+
+**`blog_media`** — `id` (PK), `filename`, `mime`, `size`, `sha`, `content`, `alt`, `created_by` (FK), `created_at`
+
+**`blog_metrics_daily`** — `slug` (PK), `day` (PK), `views`, `likes`, `shares`, `cta`, `leads`, `updated_at`
+
+**`blog_posts`** — `id` (PK), `slug`, `old_slugs`, `title`, `excerpt`, `quick_answer`, `body_md`, `category`, `tags`, `author`, `kind`, `origin`, `status`, `source_name`, `source_url`, `noindex`, `featured`, `seo_title`, `seo_description`, `cover_id` (FK), `cta_lp`, `cta_title`, `cta_text`, `cta_label`, `tools`, `materials`, `scheduled_at`, `published_at`, `first_published_at`, `views_base`, `likes_total`, `feed_item_id`, `created_by` (FK), `updated_by` (FK), `created_at`, `updated_at`
+
+**`blog_sources`** — `id` (PK), `kind`, `name`, `site_url`, `feed_url`, `areas`, `keywords`, `authorized`, `active`, `last_run_at`, `last_status`, `last_error`, `last_new`, `created_by` (FK), `created_at`, `updated_at`
 
 **`cont_letter_events`** — `id` (PK), `letter_id` (FK), `run_id`, `kind`, `changes`, `user_id` (FK), `created_at`
 

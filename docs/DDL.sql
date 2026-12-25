@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Vero Consórcios (ERP/CRM) — DDL completo do banco (SQLite)
 -- Gerado por scripts/ddl.js a partir de um banco novo, com todas as migrações aplicadas.
--- 112 tabelas · 300 chaves estrangeiras declaradas · 103 índices
+-- 117 tabelas · 310 chaves estrangeiras declaradas · 107 índices
 --
 -- Observações
 --  - O SQLite verifica as chaves estrangeiras na gravação (PRAGMA foreign_keys = ON), não na criação:
@@ -1861,6 +1861,117 @@ CREATE TABLE IF NOT EXISTS administrator_files (
   removed_by INTEGER REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_administrator_files ON administrator_files(administrator_id);
+
+CREATE TABLE IF NOT EXISTS blog_feed_items (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES blog_sources(id),
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  url TEXT NOT NULL,
+  url_hash TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  summary TEXT,
+  content_html TEXT,
+  image_url TEXT,
+  author TEXT,
+  published_at TEXT,
+  collected_at TEXT NOT NULL,
+  area TEXT,
+  status TEXT NOT NULL DEFAULT 'nova' CHECK (status IN ('nova','validada','aproveitada','descartada')),
+  notes TEXT,
+  manual INTEGER NOT NULL DEFAULT 0,
+  community_sent_at TEXT,
+  community_sent_by INTEGER REFERENCES users(id),
+  post_id INTEGER REFERENCES blog_posts(id),
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TEXT,
+  created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_items_list ON blog_feed_items(kind, status, collected_at);
+CREATE INDEX IF NOT EXISTS idx_blog_items_source ON blog_feed_items(source_id);
+
+CREATE TABLE IF NOT EXISTS blog_media (
+  id INTEGER PRIMARY KEY,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  content BLOB NOT NULL,
+  alt TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blog_metrics_daily (
+  slug TEXT NOT NULL,
+  day TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  cta INTEGER NOT NULL DEFAULT 0,
+  leads INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (slug, day)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_metrics_day ON blog_metrics_daily(day);
+
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  old_slugs TEXT NOT NULL DEFAULT '[]',
+  title TEXT NOT NULL,
+  excerpt TEXT,
+  quick_answer TEXT,
+  body_md TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'guia',
+  tags TEXT NOT NULL DEFAULT '[]',
+  author TEXT NOT NULL DEFAULT 'redacao',
+  kind TEXT NOT NULL DEFAULT 'artigo' CHECK (kind IN ('artigo','noticia')),
+  origin TEXT NOT NULL DEFAULT 'proprio' CHECK (origin IN ('proprio','mercado','parceiro','importado')),
+  status TEXT NOT NULL DEFAULT 'rascunho' CHECK (status IN ('rascunho','revisao','agendado','publicado','arquivado')),
+  source_name TEXT,
+  source_url TEXT,
+  noindex INTEGER NOT NULL DEFAULT 0,
+  featured INTEGER NOT NULL DEFAULT 0,
+  seo_title TEXT,
+  seo_description TEXT,
+  cover_id INTEGER REFERENCES blog_media(id),
+  cta_lp TEXT,
+  cta_title TEXT,
+  cta_text TEXT,
+  cta_label TEXT,
+  tools TEXT NOT NULL DEFAULT '[]',
+  materials TEXT NOT NULL DEFAULT '[]',
+  scheduled_at TEXT,
+  published_at TEXT,
+  first_published_at TEXT,
+  views_base INTEGER NOT NULL DEFAULT 0,
+  likes_total INTEGER NOT NULL DEFAULT 0,
+  feed_item_id INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_status ON blog_posts(status, published_at);
+
+CREATE TABLE IF NOT EXISTS blog_sources (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  name TEXT NOT NULL,
+  site_url TEXT,
+  feed_url TEXT,
+  areas TEXT NOT NULL DEFAULT '[]',
+  keywords TEXT,
+  authorized INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  last_new INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS cont_letter_events (
   id INTEGER PRIMARY KEY,

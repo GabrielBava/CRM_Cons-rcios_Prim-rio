@@ -40,6 +40,7 @@ import * as integrationsView from './views/integrations.js';
 import * as contemplatedView from './views/contemplated.js';
 import * as engineeringView from './views/engenharia.js';
 import { PAGES as ENGINEERING } from './views/engenharia-tabs.js';
+import * as blogView from './views/blog.js';
 import { icon } from './icons.js';
 
 // Rotas do menu lateral: [rota, rótulo, tela, módulo de permissão]
@@ -58,6 +59,7 @@ const NAV = [
   ['posvenda', 'Pós-venda', postsaleView, 'posvenda'],
   ['contemplada', 'Contemplada', contemplatedView, 'contemplada'],
   ['engenharia', 'Engenharia de Vendas', engineeringView, 'engenharia'],
+  ['blog', 'Blog', blogView, 'blog'],
   ['metas', 'Metas', goals, 'metas'],
   ['comissoes', 'Comissões e cancelamentos', commissions, 'comissoes'],
   ['relatorios', 'Relatórios', reports, 'relatorios'],
@@ -95,6 +97,8 @@ const NAV_GROUPS = () => [
     ['contemplada/compras', 'Compras', 'entrada', 'contemplada_compras'],
     ...(state.user?.role === 'admin' ? [['contemplada/configuracoes', 'Configurações', 'configuracoes', 'contemplada']] : []),
   ]],
+  // Blog: posts e números, notícias de Mercado (comunidade) e Blogs parceiros (coleta), cada um no seu item
+  ['Blog', true, [['blog/posts', 'Posts', 'caneta', 'blog'], ['blog/mercado', 'Mercado', 'investimentos', 'blog'], ['blog/parceiros', 'Blogs parceiros', 'link', 'blog']]],
   ['Consórcios', true, [['administradoras', 'Administradoras', 'administradoras', 'administradoras'], ['planos', 'Planos', 'planos', 'planos']]],
   ['Administração', true, [['integracoes', 'Integrações', 'link', null], ['colaboradores', 'Colaboradores', 'colaboradores', 'colaboradores'], ['documentos', 'Central de documentos', 'documentos', 'documentos'], ['usuarios', 'Usuários', 'usuarios', 'usuarios'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes']]],
 ];
@@ -523,6 +527,7 @@ async function route() {
   if (key === 'financeiro') navKey = parts[1] ? `financeiro/${parts[1]}` : state.user.role === 'admin' && allowed('financeiro') ? 'financeiro' : 'financeiro/pagar';
   if (key === 'time') navKey = `time/${parts[1] || 'organograma'}`;
   if (key === 'comunicacao') navKey = `comunicacao/${parts[1] || 'inbox'}`;
+  if (key === 'blog') navKey = `blog/${['mercado', 'parceiros'].includes(parts[1]) ? parts[1] : 'posts'}`;
   // Cada página do módulo Contemplada tem o seu item no menu (o simulador também abre por Ferramentas)
   if (key === 'contemplada') navKey = `contemplada/${['ranking', 'simulador', 'parceiros', 'compras', 'configuracoes'].includes(parts[1]) ? parts[1] : 'painel'}`;
   if (key === 'engenharia') navKey = `engenharia/${ENGINEERING.some(([k]) => k === parts[1]) ? parts[1] : 'painel'}`;

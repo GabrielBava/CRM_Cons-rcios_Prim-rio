@@ -44,6 +44,8 @@ const engenharia = require('./services/engenharia');
 const engRadar = require('./services/engenharia-radar');
 const engSocial = require('./services/engenharia-social');
 const instagram = require('./services/instagram');
+const blog = require('./services/blog');
+const blogFeeds = require('./services/blog-feeds');
 const academy = require('./services/academy');
 
 function createRouter(db) {
@@ -80,6 +82,22 @@ function createRouter(db) {
     const integ = integrations.authenticate(db, 'api_leads', req);
     return { resultados: inbound.receiveLeads(db, integ, body) };
   }, { integration: true });
+  // Blog (veroconsorciosbr.com.br/blog): conteúdo publicado, capas, números por post e leads dos formulários
+  add('GET', '/api/integracoes/blog/conteudo', ({ req, query }) => blog.content(db, integrations.authenticate(db, 'blog', req), query), { integration: true });
+  add('GET', '/api/integracoes/blog/midia/:id', ({ req, params, res }) => {
+    integrations.authenticate(db, 'blog', req);
+    const m = blog.integrationMedia(db, params.id);
+    res.writeHead(200, { 'Content-Type': m.mime, 'Content-Length': m.content.length, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', ETag: `"${m.sha}"` });
+    res.end(m.content);
+    return undefined;
+  }, { integration: true });
+  add('POST', '/api/integracoes/blog/sincronizar', async ({ req, body }) => {
+    const out = blog.sync(db, integrations.authenticate(db, 'blog', req), body);
+    // A sincronização roda em segundo plano no blog: aproveita para a coleta de Mercado e Parceiros, quando vence
+    out.coleta = await blogFeeds.cronTick(db, { budgetMs: 25000 }).catch((e) => ({ error: e.message }));
+    return out;
+  }, { integration: true, bodyLimit: 8e6 });
+  add('POST', '/api/integracoes/blog/leads', ({ req, body }) => ({ resultados: blog.receiveLeads(db, integrations.authenticate(db, 'blog', req), body) }), { integration: true });
   // Avisos do Vero Academy para o sino do CRM (autenticação pelo segredo compartilhado CRM_ACADEMY_SECRET)
   add('POST', '/api/integracoes/academy/notificacoes', ({ req, body }) => academy.receiveNotifications(db, req, body), { integration: true });
   add('GET', '/api/integracoes/academy/usuarios', ({ req }) => academy.listPeople(db, req), { integration: true });
@@ -861,6 +879,35 @@ function createRouter(db) {
   add('POST', '/api/importacao', ({ user, body }) => io.commit(db, user, body), { bodyLimit: 15e6 });
   add('GET', '/api/importacoes', ({ user }) => io.listImports(db, user));
 
+  /* ---------- Blog: posts, números, Mercado e Parceiros ---------- */
+  add('GET', '/api/blog/config', ({ user }) => blog.uiConfig(db, user));
+  add('PATCH', '/api/blog/config', ({ user, body }) => blog.saveConfig(db, user, body));
+  add('POST', '/api/blog/conectar', ({ user }) => blog.connect(db, user));
+  add('GET', '/api/blog/posts', ({ user, query }) => blog.listPosts(db, user, query));
+  add('POST', '/api/blog/posts', ({ user, body }) => blog.savePost(db, user, body), { bodyLimit: 1e6 });
+  add('GET', '/api/blog/posts/:id', ({ user, params }) => blog.getPost(db, user, params.id));
+  add('PUT', '/api/blog/posts/:id', ({ user, params, body }) => blog.savePost(db, user, { ...body, id: params.id }), { bodyLimit: 1e6 });
+  add('POST', '/api/blog/posts/:id/acao', ({ user, params, body }) => blog.postAction(db, user, params.id, body));
+  add('DELETE', '/api/blog/posts/:id', ({ user, params }) => blog.deletePost(db, user, params.id));
+  add('POST', '/api/blog/midia', ({ user, body }) => blog.uploadMedia(db, user, body), { bodyLimit: 5e6 });
+  add('GET', '/api/blog/midia/:id', ({ user, params, res }) => {
+    perms.requireModule(user, 'blog');
+    const m = blog.media(db, params.id);
+    res.writeHead(200, { 'Content-Type': m.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+    res.end(m.content);
+    return undefined;
+  });
+  add('GET', '/api/blog/itens', ({ user, query }) => blogFeeds.listItems(db, user, query));
+  add('POST', '/api/blog/itens', ({ user, body }) => blogFeeds.addItem(db, user, body));
+  add('PATCH', '/api/blog/itens/:id', ({ user, params, body }) => blogFeeds.updateItem(db, user, params.id, body));
+  add('POST', '/api/blog/itens/:id/rascunho', ({ user, params, body }) => blogFeeds.createDraft(db, user, params.id, body));
+  add('GET', '/api/blog/itens/:id/comunidade', ({ user, params }) => blogFeeds.communityPreview(db, user, params.id));
+  add('POST', '/api/blog/itens/:id/comunidade', ({ user, params, body }) => blogFeeds.sendCommunity(db, user, params.id, body));
+  add('GET', '/api/blog/fontes', ({ user, query }) => blogFeeds.listSources(db, user, query.tipo));
+  add('POST', '/api/blog/fontes', ({ user, body }) => blogFeeds.saveSource(db, user, body));
+  add('DELETE', '/api/blog/fontes/:id', ({ user, params }) => blogFeeds.removeSource(db, user, params.id));
+  add('POST', '/api/blog/coletar', ({ user, body }) => blogFeeds.collectNow(db, user, body));
+
   /* ---------- Administração ---------- */
   add('GET', '/api/usuarios', ({ user }) => admin.listUsers(db, user));
   add('POST', '/api/usuarios', async ({ user, body }) => {
@@ -1053,7 +1100,18 @@ function createRouter(db) {
     }
   }
 
-  return { dispatch, sweep, queueSweep, meetSweep, contSweep };
+  /** Blog: agendados que venceram vão ao ar; no servidor fixo, também a coleta de Mercado e Parceiros (quando vence). */
+  async function blogSweep({ collect = true } = {}) {
+    try {
+      blog.duePublish(db);
+      return collect ? await blogFeeds.cronTick(db) : null;
+    } catch (e) {
+      console.error('Falha na rotina do blog:', e.message);
+      return { error: e.message };
+    }
+  }
+
+  return { dispatch, sweep, queueSweep, meetSweep, contSweep, blogSweep };
 }
 
 module.exports = { createRouter };

@@ -607,6 +607,7 @@ const DEFAULT_OPTIONS = {
     ['linkedin', 'LinkedIn'],
     ['tiktok', 'TikTok'],
     ['landing_page', 'LP (landing page)'],
+    ['blog', 'Blog'],
     ['site', 'Site ou formulário'],
     ['evento', 'Evento'],
     ['prospeccao_propria', 'Prospecção própria'],
@@ -1025,6 +1026,7 @@ const DEFAULT_INTEGRATIONS = [
   ['api_leads', 'API de entrada de leads (site, formulários, conectores)'],
   ['agenda_externa', 'Google Agenda / Outlook'],
   ['bi', 'Conexão BI (Power BI, Looker Studio, Excel)'],
+  ['blog', 'Blog (veroconsorciosbr.com.br/blog)'],
 ];
 
 /** Pastas padrão da Central de documentos (estrutura de documentos de um ERP). */
@@ -1183,6 +1185,11 @@ function seedDefaults(db) {
     db.prepare("INSERT INTO settings (key, value) VALUES ('migr_fluxo_venda_v4', 'true')").run();
   }
   seedTreasury(db, now);
+  // Blog: origem própria dos leads que chegam pelo blog (bancos anteriores)
+  if (!db.prepare("SELECT 1 FROM options WHERE list = 'origem' AND value = 'blog'").get() && db.prepare("SELECT 1 FROM options WHERE list = 'origem'").get()) {
+    const pos = db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM options WHERE list = 'origem'").get().p;
+    db.prepare("INSERT INTO options (list, value, label, position, flags) VALUES ('origem', 'blog', 'Blog', ?, '{}')").run(pos);
+  }
   // v5: novas origens de formulário, tipos de contemplação e roleta automática (entrada imediata + rotina a cada 15 minutos)
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migr_v5_leads'").get()) {
     const addOpt = (list, items) => {
@@ -3048,6 +3055,116 @@ CREATE TABLE IF NOT EXISTS ev_dms (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ev_dms_event ON ev_dms(event_id, occurred_at);
+
+-- Blog (veroconsorciosbr.com.br/blog): posts escritos no CRM, imagens, métricas por dia e coleta de notícias e blogs parceiros
+CREATE TABLE IF NOT EXISTS blog_media (
+  id INTEGER PRIMARY KEY,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  content BLOB NOT NULL,
+  alt TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  old_slugs TEXT NOT NULL DEFAULT '[]',
+  title TEXT NOT NULL,
+  excerpt TEXT,
+  quick_answer TEXT,
+  body_md TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'guia',
+  tags TEXT NOT NULL DEFAULT '[]',
+  author TEXT NOT NULL DEFAULT 'redacao',
+  kind TEXT NOT NULL DEFAULT 'artigo' CHECK (kind IN ('artigo','noticia')),
+  origin TEXT NOT NULL DEFAULT 'proprio' CHECK (origin IN ('proprio','mercado','parceiro','importado')),
+  status TEXT NOT NULL DEFAULT 'rascunho' CHECK (status IN ('rascunho','revisao','agendado','publicado','arquivado')),
+  source_name TEXT,
+  source_url TEXT,
+  noindex INTEGER NOT NULL DEFAULT 0,
+  featured INTEGER NOT NULL DEFAULT 0,
+  seo_title TEXT,
+  seo_description TEXT,
+  cover_id INTEGER REFERENCES blog_media(id),
+  cta_lp TEXT,
+  cta_title TEXT,
+  cta_text TEXT,
+  cta_label TEXT,
+  tools TEXT NOT NULL DEFAULT '[]',
+  materials TEXT NOT NULL DEFAULT '[]',
+  scheduled_at TEXT,
+  published_at TEXT,
+  first_published_at TEXT,
+  views_base INTEGER NOT NULL DEFAULT 0,
+  likes_total INTEGER NOT NULL DEFAULT 0,
+  feed_item_id INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_status ON blog_posts(status, published_at);
+-- Números que o blog envia (por post e por dia; o slug liga ao post, inclusive aos posts que ainda não estão no CRM)
+CREATE TABLE IF NOT EXISTS blog_metrics_daily (
+  slug TEXT NOT NULL,
+  day TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  cta INTEGER NOT NULL DEFAULT 0,
+  leads INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (slug, day)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_metrics_day ON blog_metrics_daily(day);
+-- Fontes de coleta: Mercado (notícias) e Parceiros (blogs parceiros), por RSS/Atom (o endereço do feed é descoberto pelo site)
+CREATE TABLE IF NOT EXISTS blog_sources (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  name TEXT NOT NULL,
+  site_url TEXT,
+  feed_url TEXT,
+  areas TEXT NOT NULL DEFAULT '[]',
+  keywords TEXT,
+  authorized INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  last_new INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blog_feed_items (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES blog_sources(id),
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  url TEXT NOT NULL,
+  url_hash TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  summary TEXT,
+  content_html TEXT,
+  image_url TEXT,
+  author TEXT,
+  published_at TEXT,
+  collected_at TEXT NOT NULL,
+  area TEXT,
+  status TEXT NOT NULL DEFAULT 'nova' CHECK (status IN ('nova','validada','aproveitada','descartada')),
+  notes TEXT,
+  manual INTEGER NOT NULL DEFAULT 0,
+  community_sent_at TEXT,
+  community_sent_by INTEGER REFERENCES users(id),
+  post_id INTEGER REFERENCES blog_posts(id),
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TEXT,
+  created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_items_list ON blog_feed_items(kind, status, collected_at);
+CREATE INDEX IF NOT EXISTS idx_blog_items_source ON blog_feed_items(source_id);
 `;
 
 /**
