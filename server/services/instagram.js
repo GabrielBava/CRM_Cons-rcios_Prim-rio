@@ -2,9 +2,9 @@
 /**
  * Instagram conectado à Engenharia de Vendas (só o administrador).
  *
- * Usa a API oficial da Meta com login do Instagram (graph.instagram.com), sem custo. Como a conta é da própria empresa, basta o código
- * de acesso gerado no painel da Meta: não há login de terceiros nem a análise de aplicativo. O código fica cifrado, nunca volta para a
- * tela e é renovado sozinho (vale 60 dias; a renovação é semanal).
+ * Usa a API oficial da Meta com login unificado (graph.facebook.com), a única liberada para aplicativos novos, sem custo. Como a conta é
+ * da própria empresa, basta o código de acesso gerado no painel da Meta: não há login de terceiros nem a análise de aplicativo. O código
+ * fica cifrado e nunca volta para a tela. A validade depende da configuração escolhida na Meta; se houver data, o CRM avisa antes.
  *
  * O que ele faz:
  *  - Busca comentários dos nossos posts e DMs (a cada 5 minutos com o CRM em uso, ao abrir a tela e no botão "Buscar agora") e entrega
@@ -19,13 +19,15 @@ const { audit } = require('../core');
 const { HttpError, badRequest, conflict, notFound, nowIso, sealSecret, openSecret } = require('../util');
 const { guard } = require('./engenharia');
 
-const HOST = 'https://graph.instagram.com';
+const HOST = 'https://graph.facebook.com';
 const VERSION = 'v27.0';
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const LOOKBACK = 7 * DAY; // o que a primeira busca traz do passado
 const POSTS = 50;
+const EXPIRES_SOON = 7 * DAY;
+const WHERE = 'No painel da Meta, use "Configuração da API com login unificado" › "Gerar tokens de acesso".';
 const NO_TEXT = 'Enviou foto, vídeo, áudio, figurinha ou reação. Abra o Instagram para ver.';
 const iso = (ms) => new Date(ms).toISOString();
 const when = (v) => (/^\d{9,11}$/.test(String(v)) ? Number(v) * 1000 : Date.parse(v));
@@ -59,14 +61,14 @@ function explain(status, err = {}) {
   if (/disabled access to Instagram Direct Messaging/i.test(msg)) return new MetaError('permissao', 'O acesso às mensagens está desligado no aplicativo. No Instagram, abra Configurações › Mensagens e respostas ao story › Controles de mensagem › Ferramentas conectadas e ligue "Permitir acesso às mensagens".');
   if (/account type is not business or creator/i.test(msg)) return new MetaError('permissao', 'Esta conta do Instagram é pessoal. Mude para conta profissional (Empresa ou Criador de conteúdo) e conecte outra vez.');
   if (sub === 2534022 || /outside (of )?(the )?allowed window/i.test(msg)) return new MetaError('janela', 'Passou o prazo do Instagram para responder esta pessoa por aqui. Responda pelo aplicativo.');
-  if ([4, 17, 32, 613, 80002].includes(code) || status === 429) return new MetaError('limite', 'O Instagram pediu para esperar antes de buscar de novo.');
+  if ([4, 17, 32, 613, 80002, 80006].includes(code) || status === 429) return new MetaError('limite', 'O Instagram pediu para esperar antes de buscar de novo.');
   if (code === 10 || code === 3 || (code >= 200 && code < 300)) return new MetaError('permissao', `O Instagram não liberou este acesso. Confira as permissões do aplicativo no painel da Meta${msg ? ` (${msg})` : ''}.`);
   if (code === 100 && /field|nonexisting/i.test(msg)) return new MetaError('campo', msg);
   return new MetaError(status >= 500 ? 'rede' : 'outro', msg ? `O Instagram recusou o pedido: ${msg}` : 'O Instagram não respondeu como esperado. Tente de novo em alguns minutos.');
 }
 /** GET leva o código como parâmetro e POST no cabeçalho, como na documentação. O endereço nunca é registrado, porque contém o código. */
-async function api(token, path, { params = {}, body = null, timeout = 8000, versioned = true } = {}) {
-  const url = new URL(`${HOST}/${versioned ? `${VERSION}/` : ''}${path}`);
+async function api(token, path, { params = {}, body = null, timeout = 8000 } = {}) {
+  const url = new URL(`${HOST}/${VERSION}/${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   if (!body) url.searchParams.set('access_token', token);
   let res;
@@ -98,29 +100,41 @@ const http = (e) => (e instanceof MetaError ? new HttpError(e.kind === 'rede' ? 
 
 /* ------------------------- Conectar ------------------------- */
 
+/** Validade e permissões do código. A Meta pode não responder para este tipo de acesso: aí a data fica desconhecida. */
+async function inspect(token) {
+  const d = (await api(token, 'debug_token', { params: { input_token: token } }).catch(() => null))?.data;
+  return { expires: d?.expires_at === undefined ? undefined : Number(d.expires_at) ? iso(Number(d.expires_at) * 1000) : null, scopes: Array.isArray(d?.scopes) ? d.scopes : null };
+}
 async function connect(db, user, body = {}) {
   guard(user);
   const token = String(body.token || '').replace(/\s+/g, '');
   if (!token) throw badRequest('Cole o código de acesso gerado no painel da Meta.');
-  if (!/^[A-Za-z0-9_.|-]{40,600}$/.test(token)) throw badRequest('Este não parece ser o código de acesso. Copie de novo, inteiro, no painel da Meta.');
-  let me;
+  if (/^IG/.test(token)) throw badRequest(`Este código é do login antigo do Instagram. ${WHERE}`);
+  if (!/^[A-Za-z0-9_.|-]{40,2000}$/.test(token)) throw badRequest('Este não parece ser o código de acesso. Copie de novo, inteiro, no painel da Meta.');
+  let accounts;
   try {
-    const r = await withFields(token, 'me', {}, 'user_id,username,name,account_type,followers_count,media_count', 'user_id,username');
-    me = Array.isArray(r.data) ? r.data[0] : r;
+    accounts = ((await api(token, 'me/assigned_instagram_accounts', { params: { fields: 'id,username' } })).data || []).filter((x) => x.id && x.username);
   } catch (e) {
-    if (e.kind === 'token') throw badRequest('O Instagram não aceitou este código. Gere um novo no painel da Meta e copie inteiro.');
+    if (e.kind === 'token') throw badRequest('A Meta não aceitou este código. Gere um novo no painel dela e copie inteiro.');
+    if (e.kind === 'campo') throw badRequest(`Este código é de outro tipo de acesso. ${WHERE}`);
     throw http(e);
   }
-  if (!me?.user_id || !me.username) throw badRequest('O Instagram aceitou o código, mas não informou a conta. Gere um código novo no painel da Meta.');
+  if (!accounts.length) throw badRequest('Este código não dá acesso a nenhuma conta do Instagram. Gere outro e, na tela da Meta, marque a conta da Vero.');
+  // O código pode trazer mais de uma conta: a tela pergunta qual é a da empresa
+  const me = accounts.length === 1 ? accounts[0] : accounts.find((x) => String(x.id) === String(body.conta));
+  if (!me) return { ...status(db), escolher: accounts.map((x) => ({ id: String(x.id), usuario: x.username })) };
   // Testa cada permissão agora, para o problema aparecer aqui e não daqui a uma semana
   const test = (path, params) => api(token, path, { params }).then(() => null, (e) => e.message);
-  const [posts, dms] = await Promise.all([test(`${me.user_id}/media`, { fields: 'id,comments_count', limit: 1 }), test('me/conversations', { platform: 'instagram', limit: 1 })]);
+  const [info, about, media, chats] = await Promise.all([inspect(token), api(token, String(me.id), { params: { fields: 'name,followers_count' } }).catch(() => ({})), test(`${me.id}/media`, { fields: 'id,comments_count', limit: 1 }), test(`${me.id}/conversations`, { platform: 'instagram', limit: 1 })]);
+  const lacks = (scope) => (info.scopes && !info.scopes.includes(scope) ? `o código veio sem a permissão ${scope}. Inclua na configuração do aplicativo e gere outro.` : null);
+  const posts = media || lacks('instagram_manage_comments');
+  const dms = chats || lacks('instagram_manage_messages');
   const old = load(db);
-  const same = String(old.user_id) === String(me.user_id);
+  const same = String(old.user_id) === String(me.id);
   const now = nowIso();
   setSetting(db, 'instagram', {
-    token: sealSecret(token), user_id: String(me.user_id), username: String(me.username).toLowerCase(), name: me.name || null, account_type: me.account_type || null, followers: me.followers_count ?? null,
-    comentarios: body.comentarios !== false, dms: body.dms !== false, connected_at: now, connected_by: user.id, token_at: now, expires_at: iso(Date.now() + 60 * DAY), since: same && old.since ? old.since : iso(Date.now() - LOOKBACK), problems: { posts, dms },
+    token: sealSecret(token), user_id: String(me.id), username: String(me.username).toLowerCase(), name: about.name || null, followers: about.followers_count ?? null,
+    comentarios: body.comentarios !== false, dms: body.dms !== false, connected_at: now, connected_by: user.id, expires_at: info.expires, since: same && old.since ? old.since : iso(Date.now() - LOOKBACK), problems: { posts, dms },
   });
   if (!same) setSetting(db, 'instagram_busca', {});
   // Conectar sem captura não teria efeito: a etapa 1 liga junto. As outras continuam como estão
@@ -146,7 +160,25 @@ function saveOptions(db, user, body = {}) {
   audit(db, user, 'settings', null, 'instagram_opcoes', f);
   return status(db);
 }
+const soon = (c) => !!c.expires_at && Date.parse(c.expires_at) - Date.now() < EXPIRES_SOON;
+const day = (v) => new Date(v).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 /** Situação para as telas. Nunca inclui o código de acesso. */
+/** "Enviar agora" da Interação. Se o Instagram recusa, a resposta fica no cartão com o motivo, pronta para tentar de novo. */
+async function reply(db, user, eventId, body) {
+  guard(user);
+  const c = load(db);
+  if (!connected(c) || c.broken) throw badRequest('Conecte o Instagram antes de enviar por aqui.');
+  const social = require('./engenharia-social');
+  const id = social.readyReply(db, user, eventId, body);
+  try {
+    await send(db, user, id);
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    return { enviada: false, erro: e.message };
+  }
+  social.dropDrafts(db, id);
+  return { enviada: true };
+}
 function status(db) {
   const c = load(db);
   if (!connected(c)) return { conectado: false };
@@ -157,6 +189,7 @@ function status(db) {
     if (c.dms && c.problems?.dms) notes.push(`DMs: ${c.problems.dms}`);
     if (c.comentarios && c.problems?.empty) notes.push(`Os posts mostram ${c.problems.empty} comentário(s), mas a Meta não entregou nenhum. O aplicativo da Meta pode estar em modo de desenvolvimento: publique-o no painel da Meta e busque de novo.`);
     if (c.problems?.last) notes.push(c.problems.last);
+    if (soon(c)) notes.push(`O código de acesso vence em ${day(c.expires_at)}. Gere outro no painel da Meta e use "Trocar o código" para não parar.`);
   }
   return {
     conectado: true, reconectar: !!c.broken, captura: on, conta: { usuario: c.username, nome: c.name, seguidores: c.followers }, comentarios: !!c.comentarios, dms: !!c.dms, conectado_em: c.connected_at, desde: c.since, vence: c.expires_at,
@@ -173,17 +206,6 @@ function lock(db) {
   return db.prepare("UPDATE settings SET value = ? WHERE key = 'instagram_trava' AND value < ?").run(JSON.stringify(iso(Date.now() + MIN)), JSON.stringify(nowIso())).changes > 0;
 }
 const unlock = (db) => setSetting(db, 'instagram_trava', '');
-
-async function refresh(db, token) {
-  const c = load(db);
-  const age = Date.now() - Date.parse(c.token_at);
-  // A Meta só renova depois de 24 horas. A primeira renovação também revela a data certa de vencimento
-  if (age < (c.renewed ? 7 * DAY : 25 * HOUR)) return token;
-  const r = await api(token, 'refresh_access_token', { params: { grant_type: 'ig_refresh_token' }, versioned: false });
-  if (!r.access_token) return token;
-  if (load(db).token === c.token) patch(db, { token: sealSecret(r.access_token), token_at: nowIso(), renewed: true, expires_at: iso(Date.now() + (Number(r.expires_in) || 60 * 86400) * 1000) });
-  return r.access_token;
-}
 
 const COMMENT = 'id,text,timestamp,username,from{id,username}';
 async function syncComments(db, c, token, state, left) {
@@ -250,7 +272,7 @@ async function syncDms(db, c, token, state, left) {
   const out = { novos: 0 };
   const start = Date.now();
   const since = sinceOf(c, state.chats_ok);
-  const list = ((await api(token, 'me/conversations', { params: { platform: 'instagram', limit: 50 } })).data || []).filter((x) => x.id);
+  const list = ((await api(token, `${c.user_id}/conversations`, { params: { platform: 'instagram', limit: 50 } })).data || []).filter((x) => x.id);
   const seen = state.chats || {};
   const due = list.filter((x) => (x.updated_time ? when(x.updated_time) >= since && String(x.updated_time) !== seen[x.id] : true));
   state.chats = Object.fromEntries(list.filter((x) => seen[x.id]).map((x) => [x.id, seen[x.id]]));
@@ -311,9 +333,8 @@ async function sync(db, { budget = 5000 } = {}) {
     if (e.kind !== 'token') problems[e.kind === 'permissao' ? part : 'last'] = e.message;
   };
   try {
-    let token = openSecret(c.token);
+    const token = openSecret(c.token);
     if (!token) fields.broken = true; // a chave que protege os segredos do CRM mudou
-    if (!fields.broken) token = await refresh(db, token).catch((e) => (fail(e, 'last'), token));
     const stop = () => fields.broken || fields.pause_until;
     if (c.comentarios && !stop()) {
       try {
@@ -322,7 +343,7 @@ async function sync(db, { budget = 5000 } = {}) {
         out.faltou = r.faltou;
         // Sem post para conferir desta vez, vale o que já se sabia
         problems.empty = r.vazio ?? (r.vistos ? 0 : c.problems?.empty || 0);
-        if (r.anonimos) problems.posts = 'a Meta não informou quem comentou. Confira se a permissão instagram_business_manage_comments está liberada no aplicativo.';
+        if (r.anonimos) problems.posts = 'a Meta não informou quem comentou. Confira se a permissão instagram_manage_comments está na configuração do aplicativo.';
       } catch (e) {
         fail(e, 'posts');
       }
@@ -343,13 +364,17 @@ async function sync(db, { budget = 5000 } = {}) {
       setSetting(db, 'instagram_busca', state);
       patch(db, { ...fields, problems, synced_at: nowIso() });
       if (fields.broken) warn(db);
+      else if (soon(c) && !c.warned) {
+        patch(db, { warned: true });
+        warn(db, { kind: 'instagram_prazo', level: 'warn', title: 'O acesso do Instagram está perto de vencer', body: `O código vence em ${day(c.expires_at)}. Gere outro no painel da Meta e troque no CRM para os comentários e as DMs não pararem.` });
+      }
     }
   }
   return out;
 }
-function warn(db) {
+function warn(db, text = { kind: 'instagram', level: 'danger', title: 'O Instagram foi desconectado', body: 'Os comentários e as DMs pararam de chegar no CRM. Gere um código novo no painel da Meta e conecte outra vez.' }) {
   const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all().map((u) => u.id);
-  require('./notifications').notify(db, admins, { kind: 'instagram', level: 'danger', title: 'O Instagram foi desconectado', body: 'Os comentários e as DMs pararam de chegar no CRM. Gere um código novo no painel da Meta e conecte outra vez.', link: '#/engenharia/interacao', dedupe: true });
+  require('./notifications').notify(db, admins, { ...text, link: '#/engenharia/interacao', dedupe: true });
 }
 /** Botão "Buscar agora" e a tela aberta (`quieta`: só se a última já tem 2 minutos). */
 async function syncNow(db, user, body = {}) {
@@ -379,10 +404,10 @@ function route(db, m) {
   const p = m.profile_id ? db.prepare('SELECT * FROM ev_profiles WHERE id = ?').get(m.profile_id) : null;
   const last = p && db.prepare(`SELECT MAX(em) AS em FROM (SELECT occurred_at AS em FROM ev_events WHERE profile_id = ? AND kind = 'dm' AND source = 'integracao'
     UNION ALL SELECT d.occurred_at AS em FROM ev_dms d JOIN ev_events x ON x.id = d.event_id WHERE x.profile_id = ?) t`).get(p.id, p.id)?.em;
-  if (p?.ig_id && last && Date.now() - Date.parse(last) < DAY) return { path: 'me/messages', body: { recipient: { id: p.ig_id }, message: { text: m.body } }, ate: iso(Date.parse(last) + DAY) };
+  if (p?.ig_id && last && Date.now() - Date.parse(last) < DAY) return { path: `${load(db).user_id}/messages`, body: { recipient: { id: p.ig_id }, message: { text: m.body } }, ate: iso(Date.parse(last) + DAY) };
   if (e.kind === 'comentario' && e.ig_id) {
     const used = db.prepare("SELECT 1 FROM ev_messages WHERE event_id = ? AND channel = 'direct' AND sent_at IS NOT NULL").get(e.id);
-    if (!used && Date.now() - Date.parse(e.occurred_at) < 7 * DAY) return { path: 'me/messages', body: { recipient: { comment_id: e.ig_id }, message: { text: m.body } }, ate: iso(Date.parse(e.occurred_at) + 7 * DAY) };
+    if (!used && Date.now() - Date.parse(e.occurred_at) < 7 * DAY) return { path: `${load(db).user_id}/messages`, body: { recipient: { comment_id: e.ig_id }, message: { text: m.body } }, ate: iso(Date.parse(e.occurred_at) + 7 * DAY) };
     return { motivo: used ? 'O Instagram só permite uma DM por comentário até a pessoa responder. Para insistir, use o aplicativo.' : 'O comentário tem mais de 7 dias: o Instagram só permite DM pelo aplicativo.' };
   }
   if (last) return { motivo: 'A última mensagem da pessoa tem mais de 24 horas: o Instagram só permite responder pelo aplicativo.' };
@@ -430,4 +455,4 @@ async function send(db, user, id) {
   return social.confirmSent(db, user, m.id, { ext: sent.message_id || sent.id, igId: sent.recipient_id });
 }
 
-module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, sendInfo, send };
+module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, sendInfo, send, reply };

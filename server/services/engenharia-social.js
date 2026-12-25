@@ -581,7 +581,7 @@ function messageView(db, m) {
   const rec = pending && m.flow === 'outbound' ? db.prepare("SELECT skeleton FROM ev_messages WHERE flow = 'outbound' AND status <> 'recusada' AND id < ? ORDER BY id DESC LIMIT 90").all(m.id).map((r) => r.skeleton) : [];
   return {
     id: m.id, flow: m.flow, channel: m.channel, agent: m.agent, persona: m.persona, status: m.status, body: m.body, editada: m.body !== m.body_original, refuse_reason: REFUSE[m.refuse_reason] || m.refuse_reason, approved_at: m.approved_at, sent_at: m.sent_at,
-    reply_body: m.reply_body, reply_at: m.reply_at, reply_ref: !!m.reply_ref, outcome: m.outcome, created_at: m.created_at, envio: m.status === 'aprovada' ? require('./instagram').sendInfo(db, m) : null, erros: pending ? R.checkMessage(m.body, { name: R.firstName(name), recent: rec, kind }).map((e) => R.ERRORS[e]) : [],
+    reply_body: m.reply_body, reply_at: m.reply_at, reply_ref: !!m.reply_ref, outcome: m.outcome, created_at: m.created_at, envio: m.status === 'aprovada' ? require('./instagram').sendInfo(db, m) : null, erros: pending ? R.checkMessage(m.body, { name: R.firstName(name), recent: rec, kind }).filter((e) => e !== 'humano' || m.persona === 'ana').map((e) => R.ERRORS[e]) : [],
     pessoa: { profile_id: p?.id || null, contact_id: c?.id || p?.contact_id || null, username: p?.username || null, nome: name || null, telefone: phone, frente: R.FRONTS[p?.front] || null, temperatura: p?.temperature || null },
     origem: p ? originOf(db, p.id) : null, janela_aberta: m.channel === 'whatsapp' ? windowOf(phone) : windowOf(null),
   };
@@ -1078,7 +1078,35 @@ const eventOf = (db, id) => {
   const t = e.trigger_id ? db.prepare('SELECT id, name FROM ev_triggers WHERE id = ?').get(e.trigger_id) : null;
   return { ...eventView(db, e, new Map(t ? [[t.id, t.name]] : [])), trilha: trail(db, { event: e.id }) };
 };
-const event = (db, user, id) => (guard(user), eventOf(db, id));
+/** Com a interação aberta para responder, diz também se cada canal pode sair daqui agora (nulo: Instagram não conectado). */
+function event(db, user, id) {
+  guard(user);
+  const e = eventOf(db, id);
+  const can = (channel) => require('./instagram').sendInfo(db, { flow: 'interacao', channel, event_id: e.id, profile_id: e.profile_id });
+  return { ...e, envio: { direct: can('direct'), comentario: e.kind === 'comentario' ? can('comentario') : null } };
+}
+/**
+ * "Enviar agora": quem escreve e assina também aprova, no mesmo clique. Passa pelas mesmas travas; se algo impede o envio, nada fica guardado.
+ * A mensagem da Ana não entra por aqui: ela sempre espera aprovação.
+ */
+function readyReply(db, user, id, body = {}) {
+  guard(user);
+  if (body.persona === 'ana') throw badRequest('A resposta da Ana passa pela aprovação. Guarde para aprovar.');
+  return tx(db, () => {
+    const e = eventAction(db, user, id, 'responder', { ...body, persona: 'pessoa' });
+    const m = db.prepare('SELECT * FROM ev_messages WHERE event_id = ? ORDER BY id DESC LIMIT 1').get(e.id);
+    // Clique repetido ou resposta perdida no caminho: a pessoa não recebe o mesmo texto duas vezes
+    if (db.prepare("SELECT 1 FROM ev_messages WHERE event_id = ? AND channel = ? AND id <> ? AND body = ? AND persona = 'pessoa' AND status IN ('aprovada', 'enviada') AND created_at >= ?").get(e.id, m.channel, m.id, m.body, new Date(Date.now() - 5 * MIN).toISOString())) throw conflict('Você acabou de escrever esta mesma resposta. Feche e confira no cartão se ela saiu.');
+    const v = messageAction(db, user, m.id, 'aprovar');
+    if (!v.envio?.pode) throw badRequest(v.envio?.motivo || 'Esta mensagem sai pelo aplicativo do Instagram.');
+    return m.id;
+  });
+}
+/** A pessoa da equipe respondeu: o rascunho que o agente tinha deixado no mesmo canal sai da fila. */
+function dropDrafts(db, messageId) {
+  const m = load(db, 'ev_messages', messageId, 'Mensagem');
+  cancelPending(db, 'event_id = ? AND channel = ? AND id <> ? AND created_by IS NULL AND sending_at IS NULL', [m.event_id, m.channel, m.id], 'A equipe respondeu com outro texto');
+}
 
 function saveTrigger(db, user, id, body = {}) {
   guard(user);
@@ -1147,5 +1175,5 @@ function anonymize(db, contactId) {
 
 module.exports = {
   settings, saveStages, saveOutboundRules, importRows, hashtags, patterns, savePattern, readyPatterns, removePattern, testComment, people, decide, savePerson, person, enqueue, pullLeads, createLead, erasePerson,
-  outbound, messageAction, interaction, addEvent, importEvents, receive, event, eventAction, saveTrigger, removeTrigger, anonymize, review, originOf, trail, receiveDm, sawOurs, confirmSent, ingest, optedOut, windowOf, rhythm, STAGES, EVENT_STAGES, DISCARD,
+  outbound, messageAction, interaction, addEvent, importEvents, receive, event, eventAction, readyReply, dropDrafts, saveTrigger, removeTrigger, anonymize, review, originOf, trail, receiveDm, sawOurs, confirmSent, ingest, optedOut, windowOf, rhythm, STAGES, EVENT_STAGES, DISCARD,
 };

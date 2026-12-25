@@ -28,9 +28,10 @@ export async function fetchNow(btn) {
 
 const steps = html`<ol class="ig-passos">
   <li><strong>No aplicativo do Instagram, prepare a conta da Vero.</strong> Ela precisa ser profissional (Empresa ou Criador de conteúdo) e pública. Em Configurações › Mensagens e respostas ao story › Controles de mensagem › Ferramentas conectadas, ligue "Permitir acesso às mensagens".</li>
-  <li><strong>Crie o aplicativo da Meta.</strong> Abra <a href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noopener">developers.facebook.com</a>, entre com o seu Facebook, dê um nome (ex.: CRM Vero) e escolha o caso de uso "Gerenciar mensagens e conteúdo no Instagram" (Manage messaging &amp; content on Instagram). Não tem custo.</li>
-  <li><strong>Libere as permissões.</strong> No aplicativo, abra Casos de uso › Personalizar › "Configuração da API com login do Instagram" (API setup with Instagram login) e clique em "Adicionar todas as permissões necessárias". Confira se <code>instagram_business_manage_comments</code> está na lista.</li>
-  <li><strong>Gere o código.</strong> Na mesma tela, em "Gerar tokens de acesso" (Generate access tokens), adicione a conta da Vero, entre com a senha dela e copie o código que aparece.</li>
+  <li><strong>Crie o aplicativo da Meta.</strong> Abra <a href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noopener">developers.facebook.com</a>, entre com o seu Facebook, dê um nome (ex.: CRM Vero), escolha o caso de uso "Gerenciar mensagens e conteúdo no Instagram" e ligue o aplicativo ao portfólio empresarial da Vero. Não tem custo.</li>
+  <li><strong>Crie a configuração.</strong> No aplicativo, abra Casos de uso › Personalizar › "Configuração da API com login unificado". Na primeira parte, clique em "Criar nova configuração" e em "Usar esta configuração". As permissões de comentários e mensagens já vêm nela. Se pedir uma URL de redirecionamento, use <code>${location.origin}/</code>.</li>
+  <li><strong>Convide a conta da Vero.</strong> Em "Gerar tokens de acesso", clique em "Adicionar conta" e informe o @ da Vero. Depois, com a conta da Vero aberta em instagram.com, aceite o convite em Configurações › Permissões de sites › Apps e sites › Convites de teste.</li>
+  <li><strong>Gere o código.</strong> De volta à Meta, clique em "Gerar token" na linha da conta. Escolha o portfólio e a conta da Vero, e pule a conta de anúncios. O código aparece uma vez só: copie na hora.</li>
   <li><strong>Cole o código aqui embaixo.</strong> Ele vale como uma senha: não mande por mensagem nem por e-mail.</li></ol>`;
 
 export async function instagramDialog(onClose) {
@@ -51,11 +52,12 @@ export async function instagramDialog(onClose) {
         ${on && !d.captura ? html`<div class="alert warn">A etapa 1 (Captura) está desligada: nada novo entra. Ligue em <a href="#/engenharia/interacao" data-x>Interação do Perfil</a>.</div>` : ''}
         ${on ? d.avisos.map((a) => html`<div class="alert warn">${a}</div>`) : ''}
         ${on ? html`<div class="ig-traz"><label class="check"><input type="checkbox" data-opt="comentarios" ${d.comentarios ? 'checked' : ''}> Trazer comentários dos nossos posts</label><label class="check"><input type="checkbox" data-opt="dms" ${d.dms ? 'checked' : ''}> Trazer DMs</label></div>
-          <p class="small muted">${d.ultima_busca ? `Última busca ${relTime(d.ultima_busca)}.` : 'Ainda não buscou.'} O CRM busca sozinho a cada poucos minutos enquanto está em uso. O acesso é renovado sozinho; se o CRM ficar parado, vence em ${fmtDate(d.vence)}.</p>` : ''}
+          <p class="small muted">${d.ultima_busca ? `Última busca ${relTime(d.ultima_busca)}.` : 'Ainda não buscou.'} O CRM busca sozinho a cada poucos minutos enquanto está em uso. ${d.vence ? `O código vale até ${fmtDate(d.vence)}, e o CRM avisa uma semana antes.` : d.vence === null ? 'O código não tem data para vencer.' : ''}</p>` : ''}
         ${form ? html`${on ? '' : html`<p>Conectado, o CRM traz os comentários dos nossos posts e as DMs para a Interação do Perfil, e envia as respostas que você aprovar.</p>`}
-          <details class="ig-como" ${on ? '' : 'open'}><summary>Como gerar o código (10 a 15 minutos, só na primeira vez)</summary>${steps}<p class="small muted">Os nomes das telas da Meta podem mudar um pouco. Se a conta não aparecer para escolher, abra Funções do aplicativo (App roles), inclua a conta como Testador do Instagram e aceite o convite em instagram.com › Configurações › Permissões de sites › Apps e sites.</p></details>
+          <details class="ig-como" ${on ? '' : 'open'}><summary>Como gerar o código (10 a 15 minutos, só na primeira vez)</summary>${steps}<p class="small muted">Os nomes das telas da Meta podem mudar um pouco. Se a parte do login unificado não aparecer, falta ligar o aplicativo ao portfólio empresarial.</p></details>
           <form data-form="ig" class="grid" novalidate autocomplete="off">
             <div class="field full"><label for="ig_token">Código de acesso</label><input id="ig_token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código gerado na Meta"><small class="hint">Fica guardado cifrado e nunca aparece de novo.</small></div>
+            <div class="field full" data-contas hidden><label for="ig_conta">Este código dá acesso a mais de uma conta. Qual é a da Vero?</label><select id="ig_conta" name="conta"></select></div>
             <p class="full small muted">${on ? 'O código novo entra no lugar do atual.' : d.reconectar ? 'A busca continua de onde parou.' : 'Ao conectar, a etapa 1 (Captura) é ligada e entram os comentários e as DMs dos últimos 7 dias. Nada é enviado sem você aprovar.'}</p>
             <div class="full error" data-err hidden></div>
             <div class="full int-foot">${on ? html`<button type="button" class="btn ghost" data-ig="cancelar">Cancelar</button>` : ''}<button type="submit" class="btn primary">${on ? 'Trocar o código' : 'Conectar'}</button></div></form>` : ''}
@@ -98,11 +100,19 @@ export async function instagramDialog(onClose) {
     const btn = f.querySelector('button[type=submit]');
     const err = f.querySelector('[data-err]');
     btn.disabled = true;
-    btn.textContent = 'Conferindo com o Instagram…';
+    btn.textContent = 'Conferindo com a Meta…';
     err.hidden = true;
     try {
       if (window.CRM_PREVIEW) throw new Error('Na versão de teste no navegador a conexão com o Instagram fica desativada.');
-      d = await post(`${API}/conectar`, { token: f.token.value, comentarios: d.comentarios, dms: d.dms });
+      const r = await post(`${API}/conectar`, { token: f.token.value, conta: f.conta.value, comentarios: d.comentarios, dms: d.dms });
+      if (r.escolher) {
+        render(f.conta, html`<option value="">Escolha a conta</option>${r.escolher.map((x) => html`<option value="${x.id}">@${x.usuario}</option>`)}`);
+        f.querySelector('[data-contas]').hidden = false;
+        btn.disabled = false;
+        btn.textContent = 'Conectar esta conta';
+        return;
+      }
+      d = r;
       form = false;
       toast(`Instagram conectado: @${d.conta.usuario}.`);
       draw();
