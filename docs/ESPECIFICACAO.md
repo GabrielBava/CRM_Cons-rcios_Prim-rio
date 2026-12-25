@@ -26,6 +26,7 @@ O menu lateral segue a estrutura de ERP do consórcio, com 17 itens. Os itens 14
 | **12. Comissões e cancelamentos** | Comissões do mês (o especialista vê só as suas), cancelamentos com motivo e responsável, e o índice de cancelamento por especialista. |
 | **13. Treinamentos** | Materiais em PDF, vídeo, link ou texto por tema, com questionário e acompanhamento da equipe. |
 | **Contemplada** | Estoque de cartas contempladas dos parceiros (coleta diária às 05h): painel com filtros, destaques, junção manual e automática, ranking com o Match Perfeito, simulador do módulo contemplado (proposta por link), disparo para a comunidade no WhatsApp, Parceiros (líder e administrador) e Compras de cartas. Seção 27. |
+| **Engenharia de Vendas** | Somente administrador: quanto custa cada lead até virar cliente (MQL, SQL, custo por etapa, CAC), campanhas com o custo de cada lead, agentes e tarifas. Seção 28. |
 | **14. Administradoras** | Somente administrador: identificação, contatos, portal, política de repasse e tabela de comissão. |
 | **15. Planos** | Condições de cada plano por administradora e faixa de crédito com incremento. |
 | **16. Relatórios** | Relatórios com "Como é calculado" e exportação CSV. |
@@ -240,6 +241,8 @@ As permissões são verificadas **no servidor** em todas as consultas e alteraç
 | Somente leitura | Consulta os registros da equipe, sem editar nem exportar dados pessoais | Painel, CRM, Clientes, Propostas, Pós-venda, Treinamentos |
 
 A **Contemplada** (seção 27) tem dois módulos: **Cartas contempladas** (painel, ranking, junção e simulador), liberado para todos os perfis (o somente leitura consulta, sem gerar proposta nem disparar para a comunidade), e **Compras de cartas contempladas**, liberado para o líder e o administrador (ou para quem o administrador liberar em Usuários). Parceiros e coleta: só líder e administrador; a configuração do módulo e a comunidade: só o administrador; aprovar as compras da LP: administrador ou os aprovadores configurados.
+
+A **Engenharia de Vendas** (seção 28) é exclusiva do administrador: não pode ser liberada para outro perfil em Usuários, e o servidor recusa o acesso.
 
 O módulo **Financeiro** (caixa da empresa, seção 17) vem liberado só para o administrador; a Visão geral é sempre exclusiva dele. Quem não tem o módulo, mas é responsável por algum lançamento, vê no menu apenas Contas a pagar e Contas a receber, com os próprios lançamentos.
 
@@ -964,9 +967,66 @@ Regras da coleta: uma execução por vez (trava) e espera aleatória curta antes
 - **Leitor de extrato:** o PDF ou a foto do extrato é lido pela IA do CRM (Claude ou Gemini, o escolhido em Integrações › IA); o texto colado é lido pela IA ou, sem ela, por padrões. Preenche só os campos da cota (nada de dado pessoal).
 - **Proposta de compra por link** (sem PDF): exige o valor da oferta; a página `/compra/<código>` mostra a cota, a oferta, a validade e os 4 passos (análise do extrato e da cota, proposta e aceite, transferência da cota, pagamento). O vendedor **aceita on-line**: a compra vai para negociação e o responsável e o líder são avisados. As aberturas do vendedor ficam registradas (o "Ver a página" da equipe não conta); renovar o link invalida o anterior; oferta vencida não pode ser aceita.
 
-## 28. Guia Blog: posts, números por post, Mercado e blogs parceiros
+## 28. Engenharia de Vendas: painel, radar, captação social, campanhas, agentes e custos
 
-Menu lateral, grupo **Blog** (módulo `blog`: líder e administrador; o consultor não vê): **Posts**, **Mercado** e **Blogs parceiros**; a **Configuração** fica nas abas da guia (só administrador). Integração e regras técnicas em `docs/INTEGRACOES.md` §24.
+Menu próprio, no topo, **só para o administrador** (módulo `engenharia`, em `ADMIN_ONLY`). No painel, só o gasto por campanha (tabela `ev_spend`) e as tarifas (`settings.engenharia_vendas`) são informados aqui; o resto é lido do CRM. Regras em `server/services/engenharia.js`, tela em `public/js/views/engenharia.js`, contas testadas em `test/engenharia.test.js`.
+
+**Painel.** Período (dia, semana, quinzena, mês vigente ou datas) comparado com o anterior de mesmo tamanho:
+
+| Indicador | Conta |
+|---|---|
+| Lead | Cadastro novo no período (mesclados não contam) |
+| MQL | Triagem concluída com interesse, na data em que foi concluída |
+| SQL | Qualificação concluída ou R1 agendada, na primeira das duas datas |
+| Cliente novo | Primeira venda não cancelada do cadastro; as seguintes são **expansão** e não dividem o CAC |
+| Custo por lead | Gasto lançado por campanha ÷ leads que chegaram por essas campanhas |
+| Custo por MQL, por SQL e CAC | Custo total do período ÷ MQL, SQL ou clientes novos do período |
+| Custo por ligação | Ligações pelas tarifas (por chamada, por minuto ou as duas) ÷ ligações feitas |
+| Custo por mensagem | Mensagens da API oficial pelas tarifas ÷ mensagens enviadas por ela. O WhatsApp Lite não cobra por mensagem |
+
+- Quem pula uma etapa conta nas anteriores, com a data da etapa seguinte.
+- Os indicadores contam pela data de cada evento; o **funil** e a tabela por frente seguem quem **entrou** no período.
+- **Custo total** = anúncios + ligações + mensagens + IA + categorias do Financeiro escolhidas em Custos e tarifas (pela data de vencimento; por padrão, o grupo Marketing e vendas).
+- **Anúncios não contam duas vezes:** vale o maior valor entre o lançado por campanha e a categoria de tráfego pago do Financeiro. O que passa do lançado aparece como "Anúncios sem campanha".
+- **Sem tarifa, sem custo inventado:** o valor fica de fora, e o painel mostra o que falta e onde informar.
+
+**Campanhas.** Gasto por campanha e período (lançamento manual; um gasto de vários dias entra na proporção dos dias do período), com leads, MQL, SQL, R1, vendas, crédito, custo por etapa e CAC. O gasto se liga aos leads pelo **nome da campanha**: a `utm_campaign` ou o nome na plataforma do primeiro contato, sem diferenciar maiúsculas, acentos e espaços. Abrindo a campanha, cada lead aparece com o seu custo: a parte dele no anúncio mais ligações, mensagens e IA.
+
+**Agentes.** O que cada agente (P1 a P6) faz, a situação real, o que gerou no período e o **acerto**. P1 e P2 são a IA do WhatsApp (ligada e configurada em Integrações); P3 e P4 preparam e uma pessoa aprova ("Com a sua aprovação"); P6 são as regras de duplicados e a roleta; P5 ainda não tem motor ligado ao CRM. Acerto = decisões certas ÷ decisões que uma pessoa conferiu (`ev_reviews`, uma por decisão). Sem conferência, aparece "nada conferido".
+
+### 28.1 Radar de Leads
+
+Toda a base (cadastros do CRM e pessoas da captação que ainda não viraram lead) em uma tabela só, atualizada a cada minuto. Regras em `server/services/engenharia-radar.js`, tela em `public/js/views/engenharia-radar.js`.
+
+- Colunas: nome, telefone, e-mail, origem e agente (Inbound/P1, Outbound/P3…), pontos de contato, ligação, WhatsApp, persona, retorno, data do último envio de WhatsApp e DM. Ponto de contato = o que **nós** fizemos: ligação, mensagem enviada ou DM enviada.
+- Cores, por canal e geral: **verde** = respondeu ou atendeu; **amarelo** = contato feito, dentro do prazo de espera; **vermelho** = a pessoa espera a nossa resposta há mais de 15 minutos, ninguém chamou, sem retorno depois do prazo (48 h) ou do limite de tentativas, ou pediu para sair; **vazio** = sem contato no canal. Prazo e tentativas são ajustáveis (`settings.engenharia_radar`).
+- Filtros por canal, persona, cor, resposta e origem, com ordenação. Abrindo a pessoa: histórico com o texto de cada mensagem, o número usado, a conferência "O agente acertou?" e a trilha.
+
+### 28.2 Garimpo Social (P3)
+
+Cinco etapas, com origem e trilha de cada pessoa. Regras em `engenharia-regras.js` (funções puras) e `engenharia-social.js`; tela em `public/js/views/engenharia-social.js`.
+
+1. **Hashtags:** importa posts (CSV, Excel ou JSON), ordena por volume de comentários e lista onde coletar. Sorteio e post fora do tema não entram na conta.
+2. **Comentário padrão:** exemplos do que interessa, com palavras obrigatórias e proibidas, semelhança mínima e campo de teste.
+3. **Perfis:** importa comentários, sugere quem combina e deixa o resto em dúvida. Ruído **não é guardado**. Separar conta como acerto do agente; descartar uma sugestão, como erro.
+4. **Enriquecer:** nome, bio, telefone, e-mail e cidade, só do que é público ou informado pela pessoa. Quem já é contato do CRM é reconhecido e não recebe mensagem fria.
+5. **Envio:** situação de cada pessoa, da fila do Caçador ao CRM.
+
+### 28.3 Interação do Perfil (P3)
+
+Comentários nos nossos posts e DMs. Quatro etapas ligadas e desligadas **separadamente** (começam desligadas): captura pela integração, resposta automática, triagem e encaminhamento ao CRM. Gatilhos por palavra e por post preparam a resposta pública (com variações) e a DM; a mensagem fica para aprovar. Entrada à mão, por planilha ou por `POST /api/integracoes/n8n/instagram` (token do n8n), que só registra com a captura ligada. O mesmo evento não entra duas vezes.
+
+**Instagram conectado** (`docs/INTEGRACOES.md` §24): os comentários e as DMs entram sozinhos e a mensagem aprovada sai pelo botão **Enviar pelo Instagram**, dentro dos limites da Meta (uma DM por comentário em até 7 dias; conversa aberta por 24 horas). A resposta da pessoa continua a mesma conversa.
+
+### 28.4 Caçador Outbound (P4)
+
+Fila própria do contato frio, separada da Interação. Cada mensagem é escrita para a pessoa, cita o gatilho real e não repete as últimas 90. Aprovar exige passar nas travas: até 3 linhas, uma pergunta, no máximo um emoji, sem promessa de contemplação, sem "aporte" nem "CET", Ana identificada como assistente virtual. Ritmo por canal: 20 por dia, 2 a 6 minutos entre envios, segunda a sexta das 8h às 20h e sábado das 9h às 13h no fuso do lead. Resposta com interesse cria o lead com a origem e a conversa.
+
+**Vale para os três:** nada é enviado sozinho (aprovar e mandar enviar são de uma pessoa); quem pede para sair sai de todas as filas e não volta por outra planilha; mesclar cadastros leva a captação junto e anonimizar apaga os dados. Tabelas `ev_posts`, `ev_patterns`, `ev_profiles`, `ev_comments`, `ev_triggers`, `ev_events`, `ev_dms`, `ev_messages`, `ev_reviews` e `ev_log`. Testes em `test/engenharia-social.test.js` e `test/instagram.test.js`.
+
+## 29. Guia Blog: posts, números por post, Mercado e blogs parceiros
+
+Menu lateral, grupo **Blog** (módulo `blog`: líder e administrador; o consultor não vê): **Posts**, **Mercado** e **Blogs parceiros**; a **Configuração** fica nas abas da guia (só administrador). Integração e regras técnicas em `docs/INTEGRACOES.md` §25.
 
 - **Posts** (`#/blog/posts`): indicadores do período (no ar e agendados, em produção, acessos, **no ar sem acesso**, curtidas e compartilhamentos, cliques para as LPs, leads do blog); gráfico de acessos por dia; filtros por período (7, 30, 90 e 365 dias), situação, categoria, origem (próprio, Mercado, parceiro, arquivo do blog) e busca; tabela com capa, título, situação, acessos (período e total), curtidas, cliques na LP, leads e última alteração. Aviso no topo quando o blog ainda não se conectou ou não sincroniza há mais de 30 minutos.
 - **Editor** (`#/blog/posts/novo` e `#/blog/posts/<id>`): título, endereço (gerado do título, editável), resumo, resposta rápida, texto em Markdown com **Escrever/Visualizar**; ao lado: Publicação (categoria, tipo, autor, data, destaque, agendar), Capa (JPEG, PNG, WebP ou GIF até 3 MB), Chamada para a LP (LP cadastrada, título, texto e botão), Ferramentas e materiais do blog, SEO (título, descrição, `noindex`), Fonte (nome e link) e Números do post (acessos, curtidas, compartilhamentos, cliques e leads, com os últimos 30 dias). Ações: salvar, enviar para revisão, publicar, agendar, voltar para rascunho, arquivar, restaurar e excluir (só quem nunca foi publicado). Sair com alterações não salvas pede confirmação.
@@ -975,4 +1035,3 @@ Menu lateral, grupo **Blog** (módulo `blog`: líder e administrador; o consulto
 - **Blogs parceiros** (`#/blog/parceiros`): o mesmo fluxo para os blogs dos parceiros, separado no menu. Cada parceiro pode ser marcado como **autorizou por escrito republicar os textos na íntegra**; sem essa marca, só resumo com link. Aviso de direitos autorais no topo.
 - **Configuração** (`#/blog/configuracao`, administrador): endereço do blog, **Gerar token de conexão** (mostra as linhas `CRM_URL=` e `CRM_BLOG_TOKEN=` para o `.env` do blog), comunidade do WhatsApp (instância, grupo e modelo do texto), IA para os rascunhos (Claude ou Gemini, a configurada em Integrações) e coleta automática (ligada e intervalo de 3, 6, 12 ou 24 horas).
 - **Integrações:** o cartão **Blog** (grupo Marketing) mostra a situação da conexão e abre a Configuração.
-

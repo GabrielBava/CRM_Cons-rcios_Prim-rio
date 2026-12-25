@@ -443,6 +443,8 @@ function seedDemo(db, password) {
   sales.commissionSweep(db);
   seedProposalLinksDemo(db, { admin });
   seedContempladaDemo(db, { admin, gestor, PDF });
+  seedEngineeringDemo(db, { admin });
+  seedSocialDemo(db, { admin });
   // Ingresso no CRM antes do primeiro contato (as atividades do demo são retroativas)
   for (const c of db.prepare('SELECT id, created_at, first_contact_at FROM contacts WHERE first_contact_at IS NOT NULL AND first_contact_at < created_at').all()) {
     db.prepare('UPDATE contacts SET created_at = ? WHERE id = ?').run(new Date(Date.parse(c.first_contact_at) - (12 + ((c.id * 17) % 90)) * 60000).toISOString(), c.id);
@@ -981,6 +983,79 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
     remaining_installments: 175, installment: 1100, asking_price: 30000, meta: lpMeta, approval_tokens: '[]', decided_by: admin.id, decided_at: at(140), decided_via: 'crm', decline_reason: 'Cota com parcelas em atraso.',
     created_at: at(150), updated_at: at(140),
   }, [['entrada_lp', 'Recebida pela LP de compra.', 150], ['recusada', 'Recusada (no CRM). Motivo: Cota com parcelas em atraso.', 140, admin]]);
+}
+
+/** Engenharia de Vendas: gasto das campanhas do mês e tarifas de exemplo (valores fictícios). */
+function seedEngineeringDemo(db, { admin }) {
+  const eng = require('./services/engenharia');
+  const day = (n) => new Date(Date.now() - 3 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  const month = `${day(0).slice(0, 8)}01`;
+  // Campanhas das LPs (pela UTM dos leads), a do anúncio de imóvel e uma que não trouxe ninguém (alerta de UTM)
+  const utms = db.prepare('SELECT DISTINCT utm_campaign AS c FROM contact_origins WHERE utm_campaign IS NOT NULL ORDER BY utm_campaign LIMIT 3').all().map((r, i) => [r.c, i % 2 ? 'google' : 'meta', 210 + i * 85, 96 + i * 31, 5200 + i * 1400]);
+  for (const [campaign, platform, amount, clicks, impressions] of [['Imóvel sem juros', 'meta', 1480, 612, 41200], ...utms, ['Carta contemplada stories', 'meta', 260, 97, 11900]]) {
+    eng.saveSpend(db, admin, null, { campaign, platform, amount, clicks, impressions, day_from: month, day_to: day(0) });
+  }
+  eng.saveConfig(db, admin, { tarifas: { ligacao_minuto: 0.2, msg_modelo: 0.4, msg_conversa: 0 } });
+  // Alguns leads com a triagem feita e ainda sem qualificação (MQL que não virou SQL)
+  const opps = require('./services/opportunities');
+  const open = db.prepare("SELECT o.id FROM opportunities o JOIN contacts c ON c.id = o.contact_id WHERE o.status = 'aberta' AND o.triaged_at IS NULL AND c.first_contact_at IS NOT NULL ORDER BY o.id LIMIT 4").all();
+  for (const o of open) opps.saveTriage(db, admin, o.id, { interesse: 'sim', dor: 'sim', impacto: 'curto', decisor: 'sim', faixa_investimento: '1000_2000', faixa_renda: '6k_10k' });
+}
+
+/** Garimpo Social, Interação do Perfil e Caçador Outbound com perfis, posts e comentários inventados. */
+function seedSocialDemo(db, { admin }) {
+  const social = require('./services/engenharia-social');
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  const link = (code) => `https://www.instagram.com/p/${code}/`;
+  const posts = [
+    ['DEMOp01', 'pagina.casa.exemplo', 'Carta contemplada: vale a pena comprar? #consorcio #cartacontemplada #casapropria', 214, 40], ['DEMOp02', 'pagina.casa.exemplo', 'Financiamento ou consórcio: a conta que ninguém mostra #consorcio #financiamento', 168, 90],
+    ['DEMOp03', 'garagem.exemplo', 'Troque de carro sem juros com consórcio #consorcio #carrozero', 97, 60], ['DEMOp04', 'garagem.exemplo', 'Lance embutido explicado em 1 minuto #consorcio #lanceembutido', 61, 200],
+    ['DEMOp05', 'imoveis.exemplo', 'Sair do aluguel usando o FGTS #casapropria #fgts #financiamento', 143, 130], ['DEMOp06', 'imoveis.exemplo', 'Sorteio de um kit churrasco! Marque dois amigos #casapropria', 5200, 30],
+    ['DEMOp07', 'investe.exemplo', 'Patrimônio com consórcio: como funciona a alavancagem #consorcio #investimentos', 52, 300], ['DEMOp08', 'receitas.exemplo', 'Bolo de cenoura fofinho #receita', 900, 20],
+  ];
+  social.importRows(db, admin, { tipo: 'posts', linhas: posts.map(([code, owner, caption, commentsCount, h]) => ({ shortCode: code, url: link(code), ownerUsername: owner, caption, commentsCount, timestamp: ago(h) })) });
+  social.readyPatterns(db, admin);
+  const said = [
+    ['marina.exemplo', 'Quanto fica a parcela de uma casa de 350 mil?', 'DEMOp01', 30], ['rafael_exemplo', 'O banco recusou meu financiamento duas vezes, consórcio resolve?', 'DEMOp02', 52], ['livia.ficticia', 'Tem carta contemplada para apartamento?', 'DEMOp01', 28],
+    ['otavio.teste', 'Quero uma simulação para trocar de carro', 'DEMOp03', 44], ['bia.ficticia', 'Como funciona o lance? Tenho dúvida nisso', 'DEMOp03', 41], ['caio_exemplo', 'Tenho interesse, me passa mais informações', 'DEMOp02', 70],
+    ['nara.teste', 'Qual o valor da entrada para um terreno?', 'DEMOp01', 26], ['igor.ficticio', 'Vale a pena para quem paga aluguel hoje?', 'DEMOp02', 66], ['sofia.exemplo', 'Meu cunhado fez isso no ano passado e demorou bastante para sair', 'DEMOp01', 25],
+    ['tiago.teste', 'Preciso de um caminhão, qual a parcela?', 'DEMOp03', 38], ['paula.ficticia', 'Conheci esse assunto ontem com uma amiga do trabalho mesmo', 'DEMOp02', 61], ['cartas.exemplo', 'Tenho cartas contempladas, chama no meu zap', 'DEMOp01', 27],
+    ['joana.t', 'Top demais 👏👏', 'DEMOp01', 27], ['leo.t', '🔥🔥🔥', 'DEMOp03', 40],
+  ];
+  social.importRows(db, admin, { tipo: 'comentarios', linhas: said.map(([u, text, code, h], i) => ({ id: `demo-${i}`, ownerUsername: u, text, postUrl: link(code), timestamp: ago(h) })) });
+  const id = (u) => Number(db.prepare('SELECT id FROM ev_profiles WHERE username = ?').get(u).id);
+  const pick = (...list) => list.map(id);
+  social.decide(db, admin, { ids: pick('marina.exemplo', 'rafael_exemplo', 'livia.ficticia', 'otavio.teste', 'caio_exemplo', 'nara.teste', 'tiago.teste'), acao: 'separar' });
+  social.decide(db, admin, { ids: pick('igor.ficticio'), acao: 'descartar', motivo: 'fora_do_tema' });
+  for (const [u, name, bio, city] of [['marina.exemplo', 'Marina Exemplo', 'Arquiteta | (51) 99999-0101', 'Porto Alegre'], ['rafael_exemplo', 'Rafael Exemplo', 'Pai de dois | rafael@exemplo.com', 'Canoas'], ['otavio.teste', 'Otávio Teste', 'Representante | 51 99999-0102', 'Gravataí'], ['tiago.teste', 'Tiago Teste', 'Transportes', 'Caxias do Sul'], ['livia.ficticia', 'Lívia Fictícia', 'Contato: (48) 99999-0103', 'Florianópolis']]) {
+    social.savePerson(db, admin, id(u), { name, bio, city });
+  }
+  social.enqueue(db, admin, { ids: pick('marina.exemplo', 'rafael_exemplo', 'otavio.teste', 'tiago.teste', 'livia.ficticia'), canal: 'direct' });
+  const msg = (u) => db.prepare("SELECT id FROM ev_messages WHERE profile_id = ? AND flow = 'outbound' ORDER BY id DESC LIMIT 1").get(id(u)).id;
+  const send = (u, h) => {
+    social.messageAction(db, admin, msg(u), 'aprovar');
+    social.messageAction(db, admin, msg(u), 'enviada');
+    db.prepare('UPDATE ev_messages SET approved_at = ?, sent_at = ? WHERE id = ?').run(ago(h + 0.2), ago(h), msg(u));
+  };
+  send('marina.exemplo', 20);
+  send('rafael_exemplo', 70);
+  send('otavio.teste', 5);
+  social.messageAction(db, admin, msg('tiago.teste'), 'aprovar');
+  social.messageAction(db, admin, msg('marina.exemplo'), 'resposta', { texto: 'Oi, Ana! Quero para o começo do ano que vem.', desfecho: 'interesse' });
+  // Interação: gatilhos, um comentário com resposta pronta, uma DM em conversa e um ruído
+  social.saveStages(db, admin, { resposta: true, triagem: true });
+  social.saveTrigger(db, admin, null, { name: 'Palavra CASA', kind: 'comentario', keywords: 'casa, imóvel, apartamento', public_reply: 'Te chamei no direct!\nMandei os detalhes no seu direct.\nOlha o seu direct, já te escrevi.', dm_body: 'Oi, {nome}! Aqui é a Ana, assistente virtual da Vero Consórcios.\nVi seu comentário sobre {tema}. Para quando você imagina esse plano?', front: 'imovel' });
+  social.saveTrigger(db, admin, null, { name: 'Primeira DM', kind: 'dm', dm_body: 'Oi, {nome}! Aqui é a Ana, assistente virtual da Vero Consórcios.\nO que você quer conquistar: imóvel, carro ou investimento?' });
+  const ev = (o) => social.addEvent(db, admin, o);
+  ev({ tipo: 'comentario', usuario: 'helena.exemplo', nome: 'Helena Exemplo', texto: 'CASA', post: link('NOSSOp1'), em: ago(0.1) });
+  const dm = ev({ tipo: 'dm', usuario: 'vitor.ficticio', nome: 'Vítor Fictício', texto: 'Oi! Como funciona para comprar um carro?', em: ago(6) });
+  ev({ tipo: 'comentario', usuario: 'duda.teste', texto: 'Lindo post 😍', post: link('NOSSOp1'), em: ago(3) });
+  ev({ tipo: 'comentario', usuario: 'renan.exemplo', nome: 'Renan Exemplo', texto: 'Quero comprar um apartamento, qual a parcela?', post: link('NOSSOp2'), em: ago(1.5) });
+  const reply = db.prepare('SELECT id FROM ev_messages WHERE event_id = ?').get(dm.id).id;
+  social.messageAction(db, admin, reply, 'aprovar');
+  social.messageAction(db, admin, reply, 'enviada');
+  db.prepare('UPDATE ev_messages SET sent_at = ? WHERE id = ?').run(ago(5.9), reply);
+  social.messageAction(db, admin, reply, 'resposta', { texto: 'Carro, até uns 80 mil', desfecho: 'conversa' });
 }
 
 const nowIsoDemo = () => new Date().toISOString();

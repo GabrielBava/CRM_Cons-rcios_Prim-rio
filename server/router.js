@@ -40,6 +40,10 @@ const meetings = require('./services/meetings');
 const contemp = require('./services/contemplated');
 const contColl = require('./services/contemplated-collect');
 const contBuy = require('./services/contemplated-buy');
+const engenharia = require('./services/engenharia');
+const engRadar = require('./services/engenharia-radar');
+const engSocial = require('./services/engenharia-social');
+const instagram = require('./services/instagram');
 const blog = require('./services/blog');
 const blogFeeds = require('./services/blog-feeds');
 const academy = require('./services/academy');
@@ -774,6 +778,60 @@ function createRouter(db) {
   add('POST', '/api/whatsapp/webhook', ({ req, body }) => wa.receiveWebhook(db, req, body), { integration: true, bodyLimit: 4e6 });
 
   add('GET', '/api/time/squad', ({ user, query }) => require('./services/team').squadDashboard(db, user, query));
+  /* ---------- Engenharia de Vendas (só o administrador): painel, campanhas e gastos, agentes e custos ---------- */
+  add('GET', '/api/engenharia/painel', ({ user, query }) => engenharia.dashboard(db, user, query));
+  add('GET', '/api/engenharia/campanhas', ({ user, query }) => engenharia.campaigns(db, user, query));
+  add('GET', '/api/engenharia/campanhas/leads', ({ user, query }) => engenharia.campaignLeads(db, user, query));
+  add('POST', '/api/engenharia/gastos', ({ user, body }) => engenharia.saveSpend(db, user, null, body));
+  add('PATCH', '/api/engenharia/gastos/:id', ({ user, params, body }) => engenharia.saveSpend(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/gastos/:id', ({ user, params }) => engenharia.removeSpend(db, user, params.id));
+  add('GET', '/api/engenharia/agentes', ({ user, query }) => engenharia.agents(db, user, query));
+  add('GET', '/api/engenharia/config', ({ user }) => engenharia.configView(db, user));
+  add('PUT', '/api/engenharia/config', ({ user, body }) => engenharia.saveConfig(db, user, body));
+  // Radar de Leads
+  add('GET', '/api/engenharia/radar', ({ user, query }) => engRadar.list(db, user, query));
+  add('GET', '/api/engenharia/radar/:tipo/:id', ({ user, params }) => engRadar.detail(db, user, params.tipo, params.id));
+  add('PUT', '/api/engenharia/radar/regras', ({ user, body }) => engRadar.saveRules(db, user, body));
+  add('POST', '/api/engenharia/conferir', ({ user, body }) => engRadar.verify(db, user, body));
+  // Garimpo Social (P3)
+  add('POST', '/api/engenharia/garimpo/importar', ({ user, body }) => engSocial.importRows(db, user, body), { bodyLimit: 4e6 });
+  add('GET', '/api/engenharia/garimpo/hashtags', ({ user }) => engSocial.hashtags(db, user));
+  add('GET', '/api/engenharia/garimpo/padroes', ({ user }) => engSocial.patterns(db, user));
+  add('POST', '/api/engenharia/garimpo/padroes', ({ user, body }) => engSocial.savePattern(db, user, null, body));
+  add('POST', '/api/engenharia/garimpo/padroes/prontos', ({ user }) => engSocial.readyPatterns(db, user));
+  add('POST', '/api/engenharia/garimpo/padroes/testar', ({ user, body }) => engSocial.testComment(db, user, body));
+  add('PATCH', '/api/engenharia/garimpo/padroes/:id', ({ user, params, body }) => engSocial.savePattern(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/garimpo/padroes/:id', ({ user, params }) => engSocial.removePattern(db, user, params.id));
+  add('GET', '/api/engenharia/garimpo/pessoas', ({ user, query }) => engSocial.people(db, user, query));
+  add('POST', '/api/engenharia/garimpo/pessoas/decidir', ({ user, body }) => engSocial.decide(db, user, body));
+  add('POST', '/api/engenharia/garimpo/pessoas/fila', ({ user, body }) => engSocial.enqueue(db, user, body));
+  add('GET', '/api/engenharia/garimpo/pessoas/:id', ({ user, params }) => engSocial.person(db, user, params.id));
+  add('PATCH', '/api/engenharia/garimpo/pessoas/:id', ({ user, params, body }) => engSocial.savePerson(db, user, params.id, body));
+  add('POST', '/api/engenharia/garimpo/pessoas/:id/crm', ({ user, params }) => engSocial.createLead(db, user, params.id));
+  add('DELETE', '/api/engenharia/garimpo/pessoas/:id', ({ user, params }) => engSocial.erasePerson(db, user, params.id));
+  // Interação do Perfil (P3): cada etapa liga e desliga sozinha. O aviso do n8n usa o mesmo token do agente do WhatsApp
+  add('GET', '/api/engenharia/interacao', ({ user, query }) => engSocial.interaction(db, user, query));
+  add('PUT', '/api/engenharia/interacao/etapas', ({ user, body }) => engSocial.saveStages(db, user, body));
+  add('POST', '/api/engenharia/interacao/gatilhos', ({ user, body }) => engSocial.saveTrigger(db, user, null, body));
+  add('PATCH', '/api/engenharia/interacao/gatilhos/:id', ({ user, params, body }) => engSocial.saveTrigger(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/interacao/gatilhos/:id', ({ user, params }) => engSocial.removeTrigger(db, user, params.id));
+  add('POST', '/api/engenharia/interacao/eventos', ({ user, body }) => engSocial.addEvent(db, user, body));
+  add('POST', '/api/engenharia/interacao/importar', ({ user, body }) => engSocial.importEvents(db, user, body), { bodyLimit: 4e6 });
+  add('GET', '/api/engenharia/interacao/eventos/:id', ({ user, params }) => engSocial.event(db, user, params.id));
+  add('POST', '/api/engenharia/interacao/eventos/:id/:acao', ({ user, params, body }) => engSocial.eventAction(db, user, params.id, params.acao, body));
+  // Instagram conectado (API oficial da Meta): o código de acesso entra por aqui e nunca volta para a tela
+  add('GET', '/api/engenharia/instagram', ({ user }) => instagram.view(db, user));
+  add('POST', '/api/engenharia/instagram/conectar', ({ user, body }) => instagram.connect(db, user, body));
+  add('POST', '/api/engenharia/instagram/desconectar', ({ user }) => instagram.disconnect(db, user));
+  add('PATCH', '/api/engenharia/instagram', ({ user, body }) => instagram.saveOptions(db, user, body));
+  add('POST', '/api/engenharia/instagram/buscar', ({ user, body }) => instagram.syncNow(db, user, body));
+  add('POST', '/api/integracoes/n8n/instagram', ({ req, body }) => engSocial.receive(db, req, body), { integration: true });
+  // Caçador Outbound (P4) e as mensagens das duas filas
+  add('GET', '/api/engenharia/outbound', ({ user, query }) => engSocial.outbound(db, user, query));
+  add('POST', '/api/engenharia/outbound/leads', ({ user, body }) => engSocial.pullLeads(db, user, body));
+  add('PUT', '/api/engenharia/outbound/regras', ({ user, body }) => engSocial.saveOutboundRules(db, user, body));
+  add('POST', '/api/engenharia/mensagens/:id/enviar', ({ user, params }) => instagram.send(db, user, params.id));
+  add('POST', '/api/engenharia/mensagens/:id/:acao', ({ user, params, body }) => engSocial.messageAction(db, user, params.id, params.acao, body));
   add('GET', '/api/time/bi', ({ user, query }) => require('./services/bi').teamDashboard(db, user, query));
 
   /* ---------- Colaboradores (RH) ---------- */
@@ -1020,9 +1078,9 @@ function createRouter(db) {
     }
   }
 
-  /** Presença na R1 pelo Google Meet: a cada 5 minutos confere as reuniões em andamento. Também envia os avisos por WhatsApp da fila. */
+  /** Presença na R1 pelo Google Meet: a cada 5 minutos confere as reuniões em andamento. Também envia os avisos por WhatsApp da fila e busca o que chegou no Instagram. */
   async function meetSweep() {
-    await waauto.flush(db).catch((e) => console.error('Falha ao enviar os avisos por WhatsApp:', e.message));
+    await Promise.all([waauto.flush(db).catch((e) => console.error('Falha ao enviar os avisos por WhatsApp:', e.message)), instagram.tick(db)]);
     try {
       return await meetings.attendanceSweep(db);
     } catch (e) {

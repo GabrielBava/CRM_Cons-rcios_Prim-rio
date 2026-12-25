@@ -902,6 +902,7 @@ function anonymizeContact(db, user, id, reason) {
     db.prepare("UPDATE attachments SET content = X'', filename = 'removido', status = 'removido', notes = NULL WHERE contact_id = ?").run(c.id);
     db.prepare("UPDATE addresses SET cep = NULL, street = NULL, number = NULL, complement = NULL, district = NULL, notes = NULL WHERE contact_id = ?").run(c.id);
     db.prepare("UPDATE partners SET name = 'Anonimizado', doc = NULL, email = NULL, phone = NULL WHERE contact_id = ?").run(c.id);
+    require('./engenharia-social').anonymize(db, c.id);
     db.prepare("UPDATE tasks SET status = 'cancelada', updated_at = ? WHERE contact_id = ? AND status = 'pendente'").run(now, c.id);
     audit(db, user, 'contact', c.id, 'anonimizado', { motivo: clean(reason) }, c.id);
   });
@@ -926,7 +927,7 @@ function mergeContacts(db, user, targetId, sourceId) {
       ['simulation_links', 'contact_id'], ['proposals', 'contact_id'], ['contracts', 'contact_id'], ['call_events', 'contact_id'],
       ['inbound_events', 'contact_id'], ['addresses', 'contact_id'], ['partners', 'contact_id'], ['attachments', 'contact_id'],
       ['finance_entries', 'contact_id'], ['finance_issues', 'contact_id'], ['post_sale_items', 'contact_id'], ['client_links', 'contact_id'],
-      ['nps_surveys', 'contact_id'], ['bid_strategies', 'contact_id'],
+      ['nps_surveys', 'contact_id'], ['bid_strategies', 'contact_id'], ['ev_profiles', 'contact_id'], ['ev_events', 'contact_id'], ['ev_messages', 'contact_id'],
     ];
     const moved = {};
     for (const [t, col] of tables) {

@@ -1515,6 +1515,12 @@ const ADDED_COLUMNS = {
     ['ai_resume_at', 'TEXT'],
     // Endereçamento novo do WhatsApp (LID): identificador do cliente que às vezes vem no lugar do número
     ['lid', 'TEXT']],
+  // Engenharia de Vendas › Instagram conectado. ig_id é o código da pessoa (ev_profiles) ou do comentário (ev_events) na Meta;
+  // waiting_since: chegou mensagem nova dela e ainda não respondemos
+  ev_profiles: [['ig_id', 'TEXT']],
+  ev_events: [['ig_id', 'TEXT'], ['waiting_since', 'TEXT']],
+  // external_id: código da mensagem no Instagram; reply_ref: DM que trouxe a resposta; sending_at: envio em andamento ou sem confirmação
+  ev_messages: [['external_id', 'TEXT'], ['reply_ref', 'TEXT'], ['sending_at', 'TEXT'], ['send_error', 'TEXT']],
   wa_messages: [['media_store_id', 'INTEGER REFERENCES wa_media(id)'], ['duration', 'INTEGER'], ['ai', 'INTEGER NOT NULL DEFAULT 0']],
   // WhatsApp Lite: mensagens que não entraram no CRM (motivo e quando) para o administrador conferir
   wa_instances: [['ignored_count', 'INTEGER NOT NULL DEFAULT 0'], ['ignored_at', 'TEXT'], ['ignored_reason', 'TEXT'], ['ignored_peer', 'TEXT'],
@@ -2850,6 +2856,206 @@ CREATE TABLE IF NOT EXISTS cont_terms (
 );
 CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
 
+-- Engenharia de Vendas: gasto de mídia por campanha (campaign_key = nome sem acento e em minúsculas, para casar com a UTM do lead)
+CREATE TABLE IF NOT EXISTS ev_spend (
+  id INTEGER PRIMARY KEY,
+  campaign TEXT NOT NULL,
+  campaign_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  day_from TEXT NOT NULL,
+  day_to TEXT NOT NULL,
+  amount REAL NOT NULL,
+  impressions INTEGER,
+  clicks INTEGER,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_spend_days ON ev_spend(day_to, day_from);
+
+-- Engenharia de Vendas › captação social. Posts coletados (de terceiros): kind = valido, sorteio ou fora_do_tema (só o válido entra no ranking)
+CREATE TABLE IF NOT EXISTS ev_posts (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  url TEXT,
+  owner TEXT,
+  caption TEXT,
+  kind TEXT NOT NULL DEFAULT 'valido',
+  comments INTEGER,
+  likes INTEGER,
+  asked_word TEXT,
+  posted_at TEXT,
+  collected_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ev_post_tags (
+  post_id INTEGER NOT NULL REFERENCES ev_posts(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (post_id, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_ev_tags ON ev_post_tags(tag);
+-- Comentário padrão: exemplos (um por linha), termos obrigatórios e proibidos e a semelhança mínima (0 a 100)
+CREATE TABLE IF NOT EXISTS ev_patterns (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  example TEXT NOT NULL,
+  required TEXT,
+  excluded TEXT,
+  min_score INTEGER NOT NULL DEFAULT 60,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Pessoa do Instagram (só quem mostrou interesse; o ruído não é guardado). source = garimpo ou interacao.
+-- status: novo, separado, na_fila, abordado, respondeu, no_crm, descartado
+CREATE TABLE IF NOT EXISTS ev_profiles (
+  id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL DEFAULT 'garimpo',
+  status TEXT NOT NULL DEFAULT 'novo',
+  suggested INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  temperature TEXT,
+  front TEXT,
+  name TEXT,
+  bio TEXT,
+  link TEXT,
+  phone TEXT, phone_norm TEXT,
+  email TEXT, email_norm TEXT,
+  city TEXT,
+  notes TEXT,
+  discard_reason TEXT,
+  opted_out_at TEXT,
+  contact_id INTEGER REFERENCES contacts(id),
+  enriched_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_profiles_status ON ev_profiles(source, status);
+CREATE INDEX IF NOT EXISTS idx_ev_profiles_contact ON ev_profiles(contact_id);
+CREATE TABLE IF NOT EXISTS ev_comments (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  profile_id INTEGER NOT NULL REFERENCES ev_profiles(id) ON DELETE CASCADE,
+  post_id INTEGER REFERENCES ev_posts(id),
+  pattern_id INTEGER REFERENCES ev_patterns(id) ON DELETE SET NULL,
+  body TEXT,
+  signal TEXT,
+  reason TEXT,
+  score INTEGER NOT NULL DEFAULT 0,
+  fit INTEGER NOT NULL DEFAULT 0,
+  commented_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_comments_profile ON ev_comments(profile_id);
+CREATE INDEX IF NOT EXISTS idx_ev_comments_post ON ev_comments(post_id);
+-- Interação do Perfil: gatilhos (comentário em post próprio ou DM) e o que cada um responde
+CREATE TABLE IF NOT EXISTS ev_triggers (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'comentario',
+  post_code TEXT,
+  keywords TEXT,
+  public_reply TEXT,
+  dm_body TEXT,
+  front TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Evento de origem. stage: novo, respondido, em_triagem, qualificado, no_crm, sem_interesse, ignorado
+CREATE TABLE IF NOT EXISTS ev_events (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  username TEXT NOT NULL,
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE SET NULL,
+  contact_id INTEGER REFERENCES contacts(id),
+  trigger_id INTEGER REFERENCES ev_triggers(id) ON DELETE SET NULL,
+  post_code TEXT,
+  body TEXT,
+  signal TEXT,
+  reason TEXT,
+  front TEXT,
+  stage TEXT NOT NULL DEFAULT 'novo',
+  source TEXT NOT NULL DEFAULT 'manual',
+  occurred_at TEXT NOT NULL,
+  closed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_events_stage ON ev_events(stage, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_ev_events_profile ON ev_events(profile_id);
+CREATE INDEX IF NOT EXISTS idx_ev_events_contact ON ev_events(contact_id);
+-- Mensagens escritas pelos agentes: rascunho, aprovada, enviada, respondida ou recusada. flow separa o contato frio (outbound) da interação
+CREATE TABLE IF NOT EXISTS ev_messages (
+  id INTEGER PRIMARY KEY,
+  flow TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  persona TEXT NOT NULL DEFAULT 'ana',
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE SET NULL,
+  contact_id INTEGER REFERENCES contacts(id),
+  event_id INTEGER REFERENCES ev_events(id) ON DELETE SET NULL,
+  body TEXT NOT NULL,
+  body_original TEXT,
+  skeleton TEXT,
+  status TEXT NOT NULL DEFAULT 'rascunho',
+  refuse_reason TEXT,
+  approved_by INTEGER REFERENCES users(id),
+  approved_at TEXT,
+  sent_by INTEGER REFERENCES users(id),
+  sent_at TEXT,
+  reply_body TEXT,
+  reply_at TEXT,
+  outcome TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_status ON ev_messages(flow, status);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_contact ON ev_messages(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_profile ON ev_messages(profile_id);
+-- Conferência humana do que cada agente decidiu (a medida de acerto): certo, ajustado ou errado
+CREATE TABLE IF NOT EXISTS ev_reviews (
+  id INTEGER PRIMARY KEY,
+  agent TEXT NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  UNIQUE (agent, ref_type, ref_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ev_reviews_at ON ev_reviews(created_at);
+-- Trilha de cada pessoa na captação social (quem fez, quando e o quê)
+CREATE TABLE IF NOT EXISTS ev_log (
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE CASCADE,
+  event_id INTEGER REFERENCES ev_events(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  detail TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_log_profile ON ev_log(profile_id);
+CREATE INDEX IF NOT EXISTS idx_ev_log_event ON ev_log(event_id);
+-- DMs que chegaram pelo Instagram depois da primeira (a primeira é o próprio evento). As nossas ficam em ev_messages
+CREATE TABLE IF NOT EXISTS ev_dms (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  event_id INTEGER NOT NULL REFERENCES ev_events(id) ON DELETE CASCADE,
+  body TEXT,
+  occurred_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_dms_event ON ev_dms(event_id, occurred_at);
+
 -- Blog (veroconsorciosbr.com.br/blog): posts escritos no CRM, imagens, métricas por dia e coleta de notícias e blogs parceiros
 CREATE TABLE IF NOT EXISTS blog_media (
   id INTEGER PRIMARY KEY,
@@ -3002,6 +3208,9 @@ function migrate(db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_instance ON wa_conversations(instance_id, last_message_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_peer ON wa_conversations(peer)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_lid ON wa_conversations(lid)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_profiles_ig ON ev_profiles(ig_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_messages_event ON ev_messages(event_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_messages_ext ON ev_messages(external_id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_proposals_public_token ON proposals(public_token) WHERE public_token IS NOT NULL');
   // Estratégias de lance anteriores ao histórico: registra a situação atual como o primeiro item do histórico
   db.exec(`INSERT INTO bid_strategy_history (contract_id, contact_id, will_bid, bid_type, bid_pct, use_embedded, use_fgts, notes, created_by, created_at)

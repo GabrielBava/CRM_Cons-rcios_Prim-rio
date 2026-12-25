@@ -38,6 +38,8 @@ import * as calendarView from './views/calendar.js';
 import * as commsView from './views/comms.js';
 import * as integrationsView from './views/integrations.js';
 import * as contemplatedView from './views/contemplated.js';
+import * as engineeringView from './views/engenharia.js';
+import { PAGES as ENGINEERING } from './views/engenharia-tabs.js';
 import * as blogView from './views/blog.js';
 import { icon } from './icons.js';
 
@@ -56,6 +58,7 @@ const NAV = [
   ['vendas', 'Vendas', salesView, 'vendas'],
   ['posvenda', 'Pós-venda', postsaleView, 'posvenda'],
   ['contemplada', 'Contemplada', contemplatedView, 'contemplada'],
+  ['engenharia', 'Engenharia de Vendas', engineeringView, 'engenharia'],
   ['blog', 'Blog', blogView, 'blog'],
   ['metas', 'Metas', goals, 'metas'],
   ['comissoes', 'Comissões e cancelamentos', commissions, 'comissoes'],
@@ -76,6 +79,10 @@ const NAV = [
  */
 const NAV_GROUPS = () => [
   ['', true, [['painel', 'Painel inicial', 'painel', 'painel']]],
+  // Só o administrador vê; fica no topo porque é o controle de todo o motor de vendas
+  ['Engenharia de Vendas', state.user?.role === 'admin', [
+    ...ENGINEERING.map(([k, label, ic]) => [`engenharia/${k}`, label, ic, 'engenharia']),
+  ]],
   ['Operacional', true, [['funil', 'Pipeline', 'crm', 'crm'], ['calendario', 'Calendário', 'calendario', 'calendario'], ['agenda', 'Agendas e tarefas', 'agenda', 'agenda'], ['propostas', 'Propostas', 'propostas', 'propostas'], ['prevenda', 'Pré-venda', 'prevenda', 'prevenda']]],
   ['Comunicação', true, [['comunicacao/inbox', 'Inbox', 'chat', 'inbox'], ['comunicacao/tickets', 'Tickets', 'ticket', 'tickets'], ['comunicacao/whatsapp', 'WhatsApp', 'whatsapp', 'whatsapp']]],
   ['Ferramentas e Treinamentos', true, [['ferramentas', 'Ferramentas', 'ferramentas', null], ['treinamentos', 'Treinamentos', 'treinamentos', 'treinamentos']]],
@@ -523,6 +530,7 @@ async function route() {
   if (key === 'blog') navKey = `blog/${['mercado', 'parceiros'].includes(parts[1]) ? parts[1] : 'posts'}`;
   // Cada página do módulo Contemplada tem o seu item no menu (o simulador também abre por Ferramentas)
   if (key === 'contemplada') navKey = `contemplada/${['ranking', 'simulador', 'parceiros', 'compras', 'configuracoes'].includes(parts[1]) ? parts[1] : 'painel'}`;
+  if (key === 'engenharia') navKey = `engenharia/${ENGINEERING.some(([k]) => k === parts[1]) ? parts[1] : 'painel'}`;
   // Kit do especialista e manual da marca abrem pela tela Ferramentas; as etapas da integração, por Treinamentos
   if (key === 'integracao' && ['marca', 'kit'].includes(parts[1])) navKey = 'ferramentas';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));

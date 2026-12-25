@@ -326,7 +326,12 @@ function panel(db, user, req) {
       return [{ key: 'wa_avisos', group: 'mensageria', name: 'Avisos por WhatsApp', sub: 'Novo lead, R1 agendada, aceite e dúvida na proposta para o responsável', icon: 'sino', scope: 'geral',
         status: av.enabled ? 'ativo' : 'disponivel', label: av.enabled ? 'Ligado' : 'Desligado', action: av.enabled ? 'Gerenciar' : 'Configurar' }];
     })() : []),
-    { key: 'instagram', group: 'mensageria', name: 'Instagram', sub: 'Direct · Meta', icon: 'instagram', scope: 'usuario', ...soon },
+    // A conta é a da empresa e fica dentro da Engenharia de Vendas: só o administrador
+    ...(require('../permissions').hasModule(user, 'engenharia') && user.role === 'admin' ? (() => {
+      const ig = safe(() => require('./instagram').status(db)) || {};
+      return [{ key: 'instagram', group: 'mensageria', name: 'Instagram', sub: 'Comentários e DMs · Engenharia de Vendas', icon: 'instagram', scope: 'geral',
+        ...(ig.reconectar ? { status: 'erro', label: 'Conectar de novo' } : ig.conectado ? { status: ig.avisos.length || !ig.captura ? 'aguardando' : 'ativo', label: ig.captura ? `Conectado · @${ig.conta.usuario}` : 'Conectado, com a Captura desligada' } : { status: 'disponivel', label: 'Pronto para conectar' }), action: ig.conectado ? 'Gerenciar' : 'Conectar' }];
+    })() : []),
     { key: 'linkedin', group: 'mensageria', name: 'LinkedIn', sub: 'Mensagens', icon: 'linkedin', scope: 'usuario', ...soon },
     { key: 'discadora', group: 'voz', name: 'Discadora', sub: 'Click-to-call · chamadas e gravações', icon: 'telefone', scope: 'geral', ...intStatus('discadora'), action: 'Configurar' },
     { key: 'meta_ads', group: 'marketing', name: 'Meta Ads', sub: 'Lead Ads · Facebook e Instagram', icon: 'meta', scope: 'geral', ...intStatus('meta_ads'), action: 'Configurar' },

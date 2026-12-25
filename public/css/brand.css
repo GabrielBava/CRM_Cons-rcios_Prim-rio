@@ -2794,3 +2794,177 @@ td.center, th.center { text-align: center; }
 .ct-inline input { flex: 1 1 auto; min-width: 0; }
 .ct-invite-msg { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; font-size: var(--fs-sm); }
 @media (max-width: 760px) { .ct-span2 { grid-column: auto; } }
+
+/* ==========================================================
+   Engenharia de Vendas: indicadores, funil em V, campanhas e agentes (usa as peças do BI do time)
+   ========================================================== */
+.ev-page .bi-groups.ev-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.ev-page .ev-kpis .bi-group { grid-column: auto; }
+.ev-page .ev-kpis .bi-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ev-page .ev-kpis .bi-group .bi-tile:last-child { grid-column: auto; }
+.ev-page [data-range] { margin-left: 4px; }
+.ev-faltas { border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.ev-faltas h3 { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
+.ev-faltas ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.ev-faltas a { font-weight: 600; white-space: nowrap; }
+.ev-funil { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ev-funil li { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 4rem 11rem; gap: 14px; align-items: center; }
+.ev-funil svg { width: 100%; height: 34px; display: block; }
+.ev-funil polygon { fill: var(--primary); }
+.ev-funil strong { text-align: right; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.ev-funil small { text-align: right; }
+.ev-page .ev-custos .bi-bar { grid-template-columns: minmax(0, 13rem) minmax(4rem, 1fr) 5.5rem; }
+.ev-custos .bb-label { white-space: normal; }
+.ev-custos .bi-bar strong { text-align: right; }
+.ev-custos .bi-bar small { display: block; text-align: left; }
+.ev-page .section-head strong { font-size: 1.05rem; }
+.ev-page td .inline-actions { margin: 0; justify-content: flex-end; }
+.ev-page .ev-camp + p, .ev-tab + p { margin: 14px 0 0; }
+.ev-page .ev-cats { margin-top: 10px; }
+.ev-custos .bb-track span { background: var(--primary); }
+.ev-resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ev-resumo .bi-tile { cursor: default; }
+.ev-agentes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 12px; }
+.ev-agente { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.ev-agente header { display: flex; gap: 10px; align-items: center; }
+.ev-agente h3 { margin: 0; flex: 1; }
+.ev-agente p { margin: 0; }
+.ev-cod { font-weight: 700; color: var(--text-muted); }
+.ev-agente dl { margin: 4px 0 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.ev-agente dl > div { display: flex; justify-content: space-between; gap: 10px; }
+.ev-agente dt { color: var(--text-muted); }
+.ev-agente dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ev-onde { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
+.ev-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 12px; }
+.ev-cats fieldset { border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.ev-cats legend { padding: 0 6px; font-weight: 600; font-size: var(--fs-sm); }
+.ev-cats .check[hidden] { display: none; }
+.ev-acerto { font-size: var(--fs-sm); }
+/* Radar de Leads: bolinhas, termômetro e tabela */
+.ev-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; flex: none; background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.ev-dot.verde { background: var(--success); box-shadow: none; }
+.ev-dot.amarelo { background: var(--warning); box-shadow: none; }
+.ev-dot.vermelho { background: var(--danger); box-shadow: none; }
+.ev-canal { display: inline-flex; align-items: center; gap: 7px; }
+.ev-canal b { font-variant-numeric: tabular-nums; }
+.ev-nome { display: flex; gap: 9px; align-items: baseline; margin: 0; }
+.ev-nome > span { min-width: 0; }
+.ev-nome small { display: block; }
+.ev-motivo { color: var(--danger); }
+.ev-faixa { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: 8px; margin-bottom: 12px; }
+.ev-faixa a { display: flex; gap: 10px; align-items: baseline; padding: 9px 12px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--bg-card); color: var(--text); font-size: var(--fs-sm); }
+.ev-faixa a:hover { text-decoration: none; border-color: var(--border); }
+.ev-faixa small { display: block; }
+.ev-termo { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.ev-termo button { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--bg-card); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.ev-termo button.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.ev-termo strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.ev-termo span { color: var(--text-muted); font-size: var(--fs-sm); }
+.ev-somas { margin: 0 0 12px; }
+.ev-radar tbody tr { cursor: pointer; }
+.ev-radar tbody tr:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ev-radar th { white-space: normal; line-height: 1.2; }
+.ev-radar .ev-email { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-pessoa h3 { margin: 20px 0 8px; font-size: 1rem; }
+.ev-dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 10px; margin: 14px 0; }
+.ev-dados dt { color: var(--text-muted); font-size: var(--fs-xs); }
+.ev-dados dd { margin: 0; overflow-wrap: anywhere; }
+.ev-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ev-hist li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
+.ev-hi { color: var(--text-muted); padding-top: 2px; }
+.ev-hist header { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--fs-sm); align-items: baseline; }
+.modal .ev-pessoa .ev-hist header { padding: 0; border: 0; justify-content: flex-start; }
+.ev-hist time { margin-left: auto; color: var(--text-muted); font-size: var(--fs-xs); }
+.ev-hist p { margin: 4px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--pill-bg); white-space: pre-line; overflow-wrap: anywhere; width: fit-content; max-width: 100%; }
+.ev-hist .in p { background: color-mix(in srgb, var(--success) 13%, var(--pill-bg)); }
+.ev-conferir, .ev-trilha, .ev-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ev-conferir li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.ev-conferir .view-toggle button.active { color: var(--primary); font-weight: 600; }
+.ev-trilha { font-size: var(--fs-sm); margin-top: 10px; }
+.ev-trilha li { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) auto; gap: 10px; }
+.ev-trilha time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ev-lista li { display: flex; justify-content: space-between; gap: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border-soft); }
+.ev-lista li:last-child { border-bottom: 0; padding-bottom: 0; }
+/* Garimpo, Interação e Caçador */
+.ev-passos { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ev-passos a { display: flex; gap: 9px; align-items: center; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--bg-card); color: var(--text); font-size: var(--fs-sm); min-width: 0; }
+.ev-passos a:hover { text-decoration: none; border-color: var(--border); }
+.ev-passos a.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); font-weight: 600; }
+.ev-passos b, .ev-etapas header b { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--pill-bg); font-size: var(--fs-xs); }
+.ev-passos small { margin-left: auto; color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ev-vol { display: grid; grid-template-columns: minmax(3rem, 14rem) auto; gap: 10px; align-items: center; justify-content: start; }
+.ev-vol i { height: 8px; border-radius: 4px; background: var(--primary); }
+.ev-barra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.ev-barra .view-toggle { margin: 0; }
+.ev-barra input[type=search] { flex: 0 1 15rem; }
+.ev-barra select { width: auto; margin-left: auto; }
+.ev-cards, .ev-padroes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr)); gap: 12px; align-items: start; }
+.ev-gente, .ev-padroes article { border: 1px solid var(--border-soft); border-radius: 14px; padding: 14px; display: grid; gap: 10px; background: var(--bg-card-2); min-width: 0; }
+.ev-gente.duvida { border-style: dashed; }
+.ev-padroes article.off { opacity: 0.7; }
+.ev-gente > header, .ev-padroes article > header { display: flex; gap: 10px; align-items: flex-start; }
+.ev-gente > header > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ev-gente > header small { display: block; }
+.ev-padroes article > header strong { flex: 1; }
+.ev-gente .badges { margin: 0; justify-content: flex-end; }
+.ev-gente p, .ev-padroes p { margin: 0; }
+.ev-page .ev-gente .inline-actions, .ev-page .ev-padroes .inline-actions { margin: 0; flex-wrap: wrap; }
+.ev-fala { margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--border); }
+.ev-fala p { margin: 0; overflow-wrap: anywhere; }
+.ev-fala footer { color: var(--text-muted); font-size: var(--fs-xs); margin-top: 4px; overflow-wrap: anywhere; }
+.ev-msg { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--pill-bg); }
+.ev-msg header { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: var(--fs-sm); }
+.ev-msg header .badge { margin-left: auto; }
+.ev-texto { white-space: pre-line; overflow-wrap: anywhere; }
+.ev-teste { display: flex; gap: 8px; margin-bottom: 12px; }
+.ev-teste input { flex: 1; min-width: 0; }
+.ev-etapas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.ev-etapas .card { margin: 0; display: grid; gap: 8px; grid-template-rows: auto 1fr auto auto; }
+.ev-etapas header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ev-etapas h3 { margin: 0; flex: 1; font-size: 1rem; }
+.ev-etapas p { margin: 0; }
+.ev-switch { justify-self: start; align-self: end; display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; padding: 4px 0; }
+.ev-switch i { width: 34px; height: 20px; border-radius: 10px; background: var(--border); position: relative; transition: background 0.15s; }
+.ev-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
+.ev-switch[aria-checked=true] i { background: var(--success); }
+.ev-switch[aria-checked=true] i::after { transform: translateX(14px); }
+.ev-switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 10px; }
+.ev-sub { display: flex; gap: 6px; margin-bottom: 12px; }
+.ig-faixa { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--border-soft); border-radius: 14px; background: var(--bg-card); }
+.ig-faixa.erro { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.ig-faixa .integ-logo { width: 38px; height: 38px; flex: none; }
+.ig-faixa > div { flex: 1 1 14rem; min-width: 0; }
+.ig-faixa small { display: block; color: var(--text-muted); }
+.ig-faixa p { flex-basis: 100%; margin: 0; }
+.ig-passos { margin: 10px 0; padding-left: 20px; display: grid; gap: 8px; }
+.ig-passos code { overflow-wrap: anywhere; }
+.ig-como summary { cursor: pointer; font-weight: 600; }
+.ig-como ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.ig-traz { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.ev-sub a { padding: 7px 14px; border-radius: 10px; color: var(--text-muted); }
+.ev-sub a:hover { text-decoration: none; color: var(--text); }
+.ev-sub a.active { background: var(--pill-active); color: var(--text); font-weight: 600; }
+@media (max-width: 1100px) { .ev-etapas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .ev-funil li { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; }
+  .ev-funil svg { grid-column: 1 / -1; grid-row: 2; height: 22px; }
+  .ev-page .ev-custos .bi-bar { grid-template-columns: 1fr auto; }
+  /* Cada linha vira um cartão em três colunas, com o nome ocupando a largura toda */
+  .table-wrap.ev-tab tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
+  .table-wrap.ev-tab td:first-child, .table-wrap.ev-tab td[data-label=""] { grid-column: 1 / -1; }
+  .table-wrap.ev-tab td:first-child::before { display: none !important; }
+  .ev-termo { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ev-termo button { grid-column: span 2; flex-wrap: wrap; gap: 2px 7px; padding: 9px 11px; }
+  .ev-termo button:nth-child(n + 4) { grid-column: span 3; }
+  .ev-faixa { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ev-radar td.ev-email { grid-column: 1 / -1; max-width: 100%; }
+  .ev-radar td[data-label="Telefone"] { grid-column: span 2; }
+  .table-wrap.ev-radar td.vazio { display: none; }
+  .ev-passos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ev-passos a:last-child { grid-column: 1 / -1; }
+  .ev-gente > header { flex-wrap: wrap; }
+  .ev-gente > header .badges { width: 100%; justify-content: flex-start; }
+  .ev-trilha li { grid-template-columns: minmax(0, 1fr) auto; }
+  .ev-trilha time { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) { .ev-etapas { grid-template-columns: 1fr; } }

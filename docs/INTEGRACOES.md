@@ -23,10 +23,11 @@ Situação nesta versão:
 | WhatsApp Lite (QR Code) | **Número do próprio especialista (Business ou pessoal) lido por QR Code** num servidor compatível com a Evolution API v2 (seção 18). Precisa do servidor configurado pelo administrador; sem ele, há o modo de teste. |
 | Sites parceiros de cartas contempladas | **Coletor implementado** (seção 22): cada parceiro é cadastrado em Contemplada › Parceiros (login, endereço e caminhos XPath/JSON). Nenhum site é assumido: sem parceiro cadastrado, não há coleta. |
 | LP de compra de cartas contempladas | Endpoint implementado (seção 22). **A LP em si (formulário no site da Vero) ainda precisa ser publicada** apontando para o endpoint. |
-| Instagram, LinkedIn, Google Ads, LinkedIn Ads | Aparecem na tela Integrações como **Em breve**. |
+| Instagram | Comentários dos nossos posts e DMs entram na Engenharia de Vendas › Interação do Perfil, e as respostas aprovadas saem de lá. Só o administrador (seção 24). |
+| LinkedIn, Google Ads, LinkedIn Ads | Aparecem na tela Integrações como **Em breve**. |
 | API de entrada de leads | Implementada (endpoint próprio do CRM). |
-| Blog (veroconsorciosbr.com.br/blog) | **Implementada** (seção 24): o blog busca os posts publicados no CRM e devolve acessos, curtidas, compartilhamentos, cliques para as LPs e leads. Precisa do token gerado em Blog › Configuração no `.env` do blog. |
-| Notícias de mercado e blogs parceiros | **Leitor de RSS implementado** (seção 24.4): nenhuma fonte é assumida; cada portal ou parceiro é cadastrado na guia Blog. |
+| Blog (veroconsorciosbr.com.br/blog) | **Implementada** (seção 25): o blog busca os posts publicados no CRM e devolve acessos, curtidas, compartilhamentos, cliques para as LPs e leads. Precisa do token gerado em Blog › Configuração no `.env` do blog. |
+| Notícias de mercado e blogs parceiros | **Leitor de RSS implementado** (seção 25.4): nenhuma fonte é assumida; cada portal ou parceiro é cadastrado na guia Blog. |
 | Qualificação pela R1 (transcrição) | Endpoint implementado no CRM. **O modelo que lê a transcrição da reunião ainda não existe: integração futura.** |
 
 ## Autenticação
@@ -328,7 +329,7 @@ Cartões por categoria, com a situação de cada conexão e o botão Conectar/Ge
 
 | Categoria | Integrações | Quem vê |
 |---|---|---|
-| Mensageria | WhatsApp Lite, WhatsApp Business (API oficial), Instagram (em breve), LinkedIn (em breve) | WhatsApp Lite, Instagram e LinkedIn: todos (cada usuário conecta o seu). API oficial: líder e administrador |
+| Mensageria | WhatsApp Lite, WhatsApp Business (API oficial), Instagram, LinkedIn (em breve) | WhatsApp Lite e LinkedIn: todos (cada usuário conecta o seu). API oficial: líder e administrador. Instagram: só o administrador |
 | Voz | Discadora | Líder e administrador |
 | Marketing | Meta Ads, Google Ads (em breve), LinkedIn Ads (em breve) | Líder e administrador |
 | Produtividade | Google Agenda | Todos (cada usuário conecta a sua) |
@@ -600,18 +601,58 @@ Sem essas variáveis, o item Treinamentos continua abrindo os materiais internos
 - Contas desligadas no Academy continuam bloqueadas.
 - Cada entrada fica registrada na auditoria do Academy.
 
-## 24. Blog: posts, números por post, Mercado e blogs parceiros
+## 24. Instagram conectado (Engenharia de Vendas)
 
-Tela e regras em `docs/ESPECIFICACAO.md` §28. Serviços: `server/services/blog.js` (posts, capas, números, integração) e `server/services/blog-feeds.js` (fontes, coleta por RSS, notícias, rascunhos e comunidade). O blog (repositório BlogVero) é um servidor Node separado, servido em `https://veroconsorciosbr.com.br/blog/<slug>` (pasta, não subdomínio).
+Liga a conta profissional da empresa ao CRM pela API oficial da Meta (`graph.instagram.com`, login do Instagram), sem custo. Só o administrador conecta, por **Integrações › Instagram** ou por **Engenharia de Vendas › Interação do Perfil › Conectar o Instagram**.
 
-### 24.1 Como o blog e o CRM conversam
+### 24.1 Como conectar
+
+1. **Conta:** profissional (Empresa ou Criador de conteúdo) e pública. No aplicativo do Instagram: Configurações › Mensagens e respostas ao story › Controles de mensagem › Ferramentas conectadas › ligar "Permitir acesso às mensagens".
+2. **Aplicativo da Meta:** em `developers.facebook.com`, criar o aplicativo com o caso de uso "Gerenciar mensagens e conteúdo no Instagram".
+3. **Permissões:** Casos de uso › Personalizar › "Configuração da API com login do Instagram" › "Adicionar todas as permissões necessárias". São três: `instagram_business_basic`, `instagram_business_manage_messages` e `instagram_business_manage_comments`.
+4. **Código:** na mesma tela, em "Gerar tokens de acesso", adicionar a conta e copiar o código.
+5. **No CRM:** colar o código. Ele é conferido na Meta antes de ser guardado, fica cifrado (`CRM_SECRET_KEY`) e nunca volta para a tela. Conectar liga a etapa 1 (Captura) da Interação.
+
+Como a conta é da própria empresa, não há login de terceiros nem análise do aplicativo pela Meta. O código vale 60 dias e o CRM renova sozinho, uma vez por semana. Se a Meta encerrar o acesso, os administradores recebem um aviso e a tela pede para reconectar; a mesma conta continua de onde parou.
+
+### 24.2 O que entra
+
+- **Quando:** a cada 5 minutos com o CRM em uso, ao abrir a Interação e em **Buscar agora**. Na Vercel não há rotina com o CRM parado: o que chegou nesse tempo entra na próxima busca.
+- **Comentários** dos 50 posts mais recentes, com as respostas dentro deles, e **DMs**. A primeira busca traz os últimos 7 dias; as seguintes, desde a última completa.
+- Passam pelas mesmas regras de gatilho, triagem e pedido para sair (`docs/ESPECIFICACAO.md` §28.3). O mesmo comentário ou DM não entra duas vezes, nem se já tinha sido registrado à mão.
+- A resposta da pessoa continua a mesma conversa e volta a contar os 15 minutos. O que a equipe responde pelo aplicativo também é reconhecido e tira da fila o rascunho que sobrou.
+
+### 24.3 O que sai
+
+Só a mensagem **aprovada**, quando alguém clica em **Enviar pelo Instagram**. Regras da Meta, conferidas antes do envio:
+
+| Envio | Limite |
+|---|---|
+| Resposta pública | Sem prazo, no próprio comentário |
+| Primeira DM a quem comentou | Uma por comentário, até 7 dias depois dele |
+| DM em conversa aberta | Até 24 horas depois da última mensagem da pessoa |
+| DM para quem nunca nos procurou | Não é permitida: Garimpo e Caçador continuam pelo aplicativo |
+
+Se a Meta não confirma o envio, a mensagem fica parada e a tela pergunta se ela saiu, para não mandar duas vezes. A busca resolve sozinha quando a mensagem aparece na conversa.
+
+### 24.4 Rotas, dados e testes
+
+`GET/PATCH /api/engenharia/instagram`, `POST /api/engenharia/instagram/{conectar,desconectar,buscar}` e `POST /api/engenharia/mensagens/:id/enviar`. Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
+
+**Se os posts têm comentários e a tela avisa que a Meta não entregou nenhum:** o aplicativo pode estar em modo de desenvolvimento. Publique-o no painel da Meta e busque de novo.
+
+## 25. Blog: posts, números por post, Mercado e blogs parceiros
+
+Tela e regras em `docs/ESPECIFICACAO.md` §29. Serviços: `server/services/blog.js` (posts, capas, números, integração) e `server/services/blog-feeds.js` (fontes, coleta por RSS, notícias, rascunhos e comunidade). O blog (repositório BlogVero) é um servidor Node separado, servido em `https://veroconsorciosbr.com.br/blog/<slug>` (pasta, não subdomínio).
+
+### 25.1 Como o blog e o CRM conversam
 
 - **O CRM é a fonte dos posts.** O blog pergunta ao CRM a cada 2 minutos se há versão nova (`GET /api/integracoes/blog/conteudo?versao=`) e guarda uma cópia em disco: se o CRM cair, o blog segue no ar com a última versão.
 - **O blog devolve os números** a cada 5 minutos (`POST /api/integracoes/blog/sincronizar`) e cada lead na hora (`POST /api/integracoes/blog/leads`; se o CRM não responder, o lead fica numa fila no blog e vai na sincronização seguinte).
 - **Quem chama é sempre o blog:** o CRM não precisa enxergar o servidor do blog. O token fica só no `.env` do blog (`CRM_URL`, `CRM_BLOG_TOKEN`), nunca no navegador.
 - **Conectar:** Blog › Configuração › **Gerar token de conexão** (administrador). A tela mostra as duas linhas para colar no `.env` do blog (o token aparece uma vez; gerar de novo invalida o anterior). Reinicie o blog (`pm2 reload vero-blog`). Na primeira sincronização, os posts que já estavam em arquivo no blog entram no CRM com a origem **Arquivo do blog**.
 
-### 24.2 Contrato (Bearer token da integração `blog`)
+### 25.2 Contrato (Bearer token da integração `blog`)
 
 | Rota | O que faz |
 |---|---|
@@ -620,13 +661,13 @@ Tela e regras em `docs/ESPECIFICACAO.md` §28. Serviços: `server/services/blog.
 | `POST /api/integracoes/blog/sincronizar` | `{ metricas: [{ data, slug, views, likes, shares, cta, leads }], curtidas: { slug: n }, catalogo: { categorias, autores, ferramentas, materiais }, posts_arquivo: [...] }`. Os números são o **total do dia** (reenviar substitui, não soma); número enviado com um endereço antigo conta para o endereço atual do post. Também roda a coleta do Mercado e dos Parceiros quando ela vence (até ~25 s). Responde as contagens (`metricas`, `curtidas`, `importados`, `atualizados`, `coleta`). |
 | `POST /api/integracoes/blog/leads` | `{ leads: [{ id, type, name, email, phone, materialId, topic, message, post, createdAt }] }` → `{ resultados }`. O contato entra com a origem **Blog**, `utm_source=blog` e `utm_campaign=<slug do post>`; o mesmo `id` não duplica. |
 
-### 24.3 Endereços e LPs
+### 25.3 Endereços e LPs
 
 - Endereço do post: `/blog/<slug>`. O slug é único, só com letras minúsculas, números e hífens, e não pode ser o nome de uma categoria ou página do blog (`busca`, `ferramentas`, `materiais` etc.).
 - Trocar o endereço de um post publicado guarda o antigo: o blog responde **301** do antigo para o novo, e os números e as curtidas seguem o post.
 - **Chamada para a LP** no fim do post: só as LPs cadastradas em Ferramentas › LPs e rastreio. O botão passa por `/blog/ir/<slug>` (conta o clique) e leva à LP com `utm_source=blog&utm_medium=post&utm_campaign=<slug>&utm_content=cta`. Lead que vem da LP com essas UTMs também conta para o post.
 
-### 24.4 Mercado e blogs parceiros (leitor de RSS)
+### 25.4 Mercado e blogs parceiros (leitor de RSS)
 
 - **Fontes:** cadastradas na guia (Mercado: portais de notícias; Parceiros: blogs de parceiros). Basta o endereço do site: o CRM acha o RSS (`<link rel="alternate">`, depois `/feed`, `/rss`, `/rss.xml`, `/feed.xml`, `/atom.xml`, `/index.xml`). Filtros por tema e por palavras-chave.
 - **Coleta educada:** respeita o `robots.txt` de cada site, `User-Agent: VeroCRM-Blog/1.0 (+https://veroconsorciosbr.com.br/blog; leitor de RSS)`, pausa entre fontes, até 30 itens por fonte, 15 s e 3 MB por pedido, redirecionamentos conferidos um a um e endereços internos recusados. Lê só o que o site publica no RSS (título, resumo, data e link); não abre as páginas das matérias.
@@ -636,6 +677,6 @@ Tela e regras em `docs/ESPECIFICACAO.md` §28. Serviços: `server/services/blog.
 - **Comunidade:** o item validado pode ir para a comunidade do WhatsApp (instância e grupo escolhidos em Blog › Configuração), com o texto revisado antes do envio.
 - **Direitos autorais:** a Lei 9.610/98, art. 46, permite citar trechos curtos com crédito; reproduzir a matéria inteira exige autorização do autor. Por isso o padrão é o **resumo com link**; a republicação completa só aparece para o parceiro marcado como autorizado, e o post sai com `noindex` (a cópia não disputa a busca com o original).
 
-### 24.5 Testes
+### 25.5 Testes
 
 `test/blog.test.js`: permissões (consultor sem a guia; líder publica); ciclo do post (slug validado, 300 caracteres para publicar, revisão, publicação, troca de endereço com redirecionamento, exclusão só de quem nunca foi publicado); token, conteúdo com versão, capa e agendamento; números por dia sem duplicar, curtidas, catálogo e importação dos posts em arquivo (o arquivo não sobrescreve o que foi editado no CRM); leads com origem Blog, inclusive pelo endereço antigo; Mercado (descoberta do RSS, `robots.txt`, tema, sem duplicar, notícia colada pelo link, validação, rascunho e comunidade); Parceiros (republicar só com autorização, rascunho com IA simulada); indicadores e configuração. No BlogVero, `test/crm.test.js` cobre o outro lado com um CRM falso.

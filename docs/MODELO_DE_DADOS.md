@@ -2,7 +2,7 @@
 
 Gerado por `scripts/ddl.js` (rode `node scripts/ddl.js` depois de mudar o esquema). O DDL completo está em [`DDL.sql`](DDL.sql).
 
-**105 tabelas**, **288 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
+**117 tabelas**, **310 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
 
 ## Visão geral do fluxo comercial
 
@@ -411,6 +411,29 @@ erDiagram
 | `cont_sources` | `created_by` | `users(id)` | — |
 | `cont_terms` | `partner_id` | `cont_partners(id)` | — |
 | `cont_terms` | `created_by` | `users(id)` | — |
+| `ev_comments` | `profile_id` | `ev_profiles(id)` | ON DELETE CASCADE |
+| `ev_comments` | `post_id` | `ev_posts(id)` | — |
+| `ev_comments` | `pattern_id` | `ev_patterns(id)` | ON DELETE SET NULL |
+| `ev_dms` | `event_id` | `ev_events(id)` | ON DELETE CASCADE |
+| `ev_events` | `profile_id` | `ev_profiles(id)` | ON DELETE SET NULL |
+| `ev_events` | `contact_id` | `contacts(id)` | — |
+| `ev_events` | `trigger_id` | `ev_triggers(id)` | ON DELETE SET NULL |
+| `ev_log` | `profile_id` | `ev_profiles(id)` | ON DELETE CASCADE |
+| `ev_log` | `event_id` | `ev_events(id)` | ON DELETE CASCADE |
+| `ev_log` | `user_id` | `users(id)` | — |
+| `ev_messages` | `profile_id` | `ev_profiles(id)` | ON DELETE SET NULL |
+| `ev_messages` | `contact_id` | `contacts(id)` | — |
+| `ev_messages` | `event_id` | `ev_events(id)` | ON DELETE SET NULL |
+| `ev_messages` | `approved_by` | `users(id)` | — |
+| `ev_messages` | `sent_by` | `users(id)` | — |
+| `ev_messages` | `created_by` | `users(id)` | — |
+| `ev_patterns` | `created_by` | `users(id)` | — |
+| `ev_post_tags` | `post_id` | `ev_posts(id)` | ON DELETE CASCADE |
+| `ev_posts` | — | — | sem chave estrangeira |
+| `ev_profiles` | `contact_id` | `contacts(id)` | — |
+| `ev_reviews` | `user_id` | `users(id)` | — |
+| `ev_spend` | `created_by` | `users(id)` | — |
+| `ev_triggers` | `created_by` | `users(id)` | — |
 | `installment_events` | `contract_id` | `contracts(id)` | — |
 | `installment_events` | `contact_id` | `contacts(id)` | — |
 | `installment_events` | `attachment_id` | `attachments(id)` | — |
@@ -681,6 +704,30 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 **`cont_sources`** — `id` (PK), `partner_id` (FK), `name`, `segment`, `mode`, `url`, `method`, `body`, `headers`, `page_param`, `page_start`, `max_pages`, `item_path`, `fields`, `active`, `last_run_at`, `last_status`, `last_count`, `last_error`, `created_by` (FK), `created_at`, `updated_at`, `nav_mode`, `nav_xpath`, `nav_url`, `page_kind`, `card_open`
 
 **`cont_terms`** — `id` (PK), `partner_id` (FK), `kind`, `term`, `term_key`, `mode`, `replacement`, `created_by` (FK), `created_at`, `updated_at`
+
+**`ev_comments`** — `id` (PK), `external_id`, `profile_id` (FK), `post_id` (FK), `pattern_id` (FK), `body`, `signal`, `reason`, `score`, `fit`, `commented_at`, `created_at`
+
+**`ev_dms`** — `id` (PK), `external_id`, `event_id` (FK), `body`, `occurred_at`, `created_at`
+
+**`ev_events`** — `id` (PK), `external_id`, `kind`, `username`, `profile_id` (FK), `contact_id` (FK), `trigger_id` (FK), `post_code`, `body`, `signal`, `reason`, `front`, `stage`, `source`, `occurred_at`, `closed_at`, `created_at`, `updated_at`, `ig_id`, `waiting_since`
+
+**`ev_log`** — `id` (PK), `profile_id` (FK), `event_id` (FK), `action`, `detail`, `user_id` (FK), `created_at`
+
+**`ev_messages`** — `id` (PK), `flow`, `channel`, `agent`, `persona`, `profile_id` (FK), `contact_id` (FK), `event_id` (FK), `body`, `body_original`, `skeleton`, `status`, `refuse_reason`, `approved_by` (FK), `approved_at`, `sent_by` (FK), `sent_at`, `reply_body`, `reply_at`, `outcome`, `created_by` (FK), `created_at`, `updated_at`, `external_id`, `reply_ref`, `sending_at`, `send_error`
+
+**`ev_patterns`** — `id` (PK), `name`, `example`, `required`, `excluded`, `min_score`, `active`, `created_by` (FK), `created_at`, `updated_at`
+
+**`ev_post_tags`** — `post_id` (PK) (FK), `tag` (PK)
+
+**`ev_posts`** — `id` (PK), `code`, `url`, `owner`, `caption`, `kind`, `comments`, `likes`, `asked_word`, `posted_at`, `collected_at`, `created_at`, `updated_at`
+
+**`ev_profiles`** — `id` (PK), `username`, `source`, `status`, `suggested`, `score`, `temperature`, `front`, `name`, `bio`, `link`, `phone`, `phone_norm`, `email`, `email_norm`, `city`, `notes`, `discard_reason`, `opted_out_at`, `contact_id` (FK), `enriched_at`, `created_at`, `updated_at`, `ig_id`
+
+**`ev_reviews`** — `id` (PK), `agent`, `ref_type`, `ref_id`, `verdict`, `note`, `user_id` (FK), `created_at`
+
+**`ev_spend`** — `id` (PK), `campaign`, `campaign_key`, `platform`, `day_from`, `day_to`, `amount`, `impressions`, `clicks`, `notes`, `created_by` (FK), `created_at`, `updated_at`
+
+**`ev_triggers`** — `id` (PK), `name`, `kind`, `post_code`, `keywords`, `public_reply`, `dm_body`, `front`, `active`, `created_by` (FK), `created_at`, `updated_at`
 
 **`installment_events`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `competence`, `kind`, `channel`, `notes`, `attachment_id` (FK), `user_id` (FK), `created_at`
 
