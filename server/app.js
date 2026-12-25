@@ -193,6 +193,12 @@ function createApp({ dbFile = databaseUrl() || process.env.CRM_DB || path.join(_
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(out));
     }
+    // Busca do Instagram 24 horas (server/services/relogio.js): roda só a busca, sem as outras rotinas
+    if (url.pathname === '/api/rotinas/instagram') {
+      const out = await require('./services/instagram').clock(db, req.headers['x-crm-rotina']);
+      res.writeHead(out ? 200 : 401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(out || { error: 'Não autorizado.' }));
+    }
     try {
       req.rawBody = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readBody(req, MAX_BODY) : '';
     } catch (e) {

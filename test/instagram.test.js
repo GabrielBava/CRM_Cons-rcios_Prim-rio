@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { createApp } = require('../server/app');
 const { getSetting, setSetting } = require('../server/db');
 const instagram = require('../server/services/instagram');
+const { sha256 } = require('../server/util');
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -427,6 +428,52 @@ test('avisos: permissão que falta, comentários que a Meta não entrega, limite
   assert.equal(getSetting(db, 'instagram').since, since, 'a mesma conta continua de onde parou');
 });
 
+test('busca 24 horas: só com a chave do relógio, só busca, e não repete o que a tela acabou de fazer', async () => {
+  const call24 = async (key) => {
+    const r = await realFetch(`${base}/api/rotinas/instagram`, { headers: key ? { 'x-crm-rotina': key } : {} });
+    return [r.status, await r.json()];
+  };
+  assert.equal((await call24('chave-de-teste'))[0], 401, 'desligada: ninguém entra');
+  setSetting(db, 'instagram_relogio', { hash: sha256('chave-de-teste'), desde: new Date().toISOString() });
+  assert.equal((await call24())[0], 401);
+  assert.equal((await call24('outra'))[0], 401);
+  assert.equal(getSetting(db, 'instagram_relogio').ultima, undefined);
+  const late = person(14);
+  const before = getSetting(db, 'instagram').synced_at;
+  dm(late, 'Oi, vi vocês agora de noite', { ago: MIN });
+  setSetting(db, 'instagram', { ...getSetting(db, 'instagram'), synced_at: new Date(Date.now() - 10 * MIN).toISOString() });
+  ig.calls.length = 0;
+  assert.deepEqual(await call24('chave-de-teste'), [200, { ok: true, buscou: true }]);
+  assert.ok(ig.calls.length > 0 && ig.calls.every((c) => c.method === 'GET'), 'só busca, nunca envia');
+  assert.equal((await eventOf(late)).texto, 'Oi, vi vocês agora de noite');
+  assert.ok(getSetting(db, 'instagram_relogio').ultima);
+  // Acabou de buscar: só dá sinal
+  ig.calls.length = 0;
+  assert.deepEqual(await call24('chave-de-teste'), [200, { ok: true, buscou: false }]);
+  assert.equal(ig.calls.length, 0);
+  setSetting(db, 'instagram', { ...getSetting(db, 'instagram'), synced_at: before });
+  // Ligar pela tela: só o administrador, só no CRM publicado
+  assert.equal((await call('consultor', 'PATCH', `${API}/instagram`, { sempre: true })).status, 403);
+  const st = await ok('GET', '/instagram');
+  if (!db.isPostgres) {
+    assert.equal(st.sempre, null, 'no servidor fixo a opção não aparece');
+    await fails(400, /já roda sozinha/, 'PATCH', '/instagram', { sempre: true });
+  } else {
+    assert.deepEqual([st.sempre.ligado, st.sempre.parado], [true, false]);
+    await fails(400, /endereço publicado/, 'PATCH', '/instagram', { sempre: true });
+    setSetting(db, 'instagram_relogio', { ...getSetting(db, 'instagram_relogio'), ultima: new Date(Date.now() - HOUR).toISOString() });
+    assert.match((await ok('GET', '/instagram')).avisos.join(' '), /24 horas parou de dar sinal/);
+    const url = process.env.PUBLIC_URL;
+    process.env.PUBLIC_URL = 'https://crm.teste.local';
+    await fails(400, /pg_cron em Integrations/, 'PATCH', '/instagram', { sempre: true });
+    if (url === undefined) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = url;
+    await ok('PATCH', '/instagram', { sempre: false });
+    assert.equal((await call24('chave-de-teste'))[0], 401);
+    setSetting(db, 'instagram_relogio', { hash: sha256('chave-de-teste') });
+  }
+});
+
 test('rotina, opções e desconectar', async () => {
   await ok('PUT', '/interacao/etapas', { captura: false });
   assert.equal((await fetchIg()).motivo, 'captura_desligada');
@@ -445,6 +492,7 @@ test('rotina, opções e desconectar', async () => {
   const st = await ok('POST', '/instagram/desconectar', {});
   assert.deepEqual(st, { conectado: false });
   assert.equal(getSetting(db, 'instagram').token, undefined);
+  assert.equal(getSetting(db, 'instagram_relogio').hash, undefined, 'desconectar desliga a busca 24 horas');
   assert.equal((await instagram.tick(db)).motivo, 'desconectado');
   await fails(400, /Conecte o Instagram/, 'POST', `/mensagens/${(await message(davi4, 'direct'))?.id || 1}/enviar`, {});
   const last = one('SELECT MAX(id) AS id FROM ev_events').id;

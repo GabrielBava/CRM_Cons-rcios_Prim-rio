@@ -806,7 +806,7 @@ function createRouter(db) {
   add('GET', '/api/engenharia/instagram', ({ user }) => instagram.view(db, user));
   add('POST', '/api/engenharia/instagram/conectar', ({ user, body }) => instagram.connect(db, user, body));
   add('POST', '/api/engenharia/instagram/desconectar', ({ user }) => instagram.disconnect(db, user));
-  add('PATCH', '/api/engenharia/instagram', ({ user, body }) => instagram.saveOptions(db, user, body));
+  add('PATCH', '/api/engenharia/instagram', ({ req, user, body }) => instagram.saveOptions(db, user, body, meetings.publicUrl(db, req)));
   add('POST', '/api/engenharia/instagram/buscar', ({ user, body }) => instagram.syncNow(db, user, body));
   add('POST', '/api/integracoes/n8n/instagram', ({ req, body }) => engSocial.receive(db, req, body), { integration: true });
   // Caçador Outbound (P4) e as mensagens das duas filas

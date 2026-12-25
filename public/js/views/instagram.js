@@ -51,8 +51,9 @@ export async function instagramDialog(onClose) {
         ${d.reconectar ? html`<div class="alert danger">O Instagram encerrou o acesso de @${d.conta.usuario} (senha trocada, aplicativo removido ou código vencido). Gere um código novo e cole abaixo. Nada do que já entrou se perde.</div>` : ''}
         ${on && !d.captura ? html`<div class="alert warn">A etapa 1 (Captura) está desligada: nada novo entra. Ligue em <a href="#/engenharia/interacao" data-x>Interação do Perfil</a>.</div>` : ''}
         ${on ? d.avisos.map((a) => html`<div class="alert warn">${a}</div>`) : ''}
-        ${on ? html`<div class="ig-traz"><label class="check"><input type="checkbox" data-opt="comentarios" ${d.comentarios ? 'checked' : ''}> Trazer comentários dos nossos posts</label><label class="check"><input type="checkbox" data-opt="dms" ${d.dms ? 'checked' : ''}> Trazer DMs</label></div>
-          <p class="small muted">${d.ultima_busca ? `Última busca ${relTime(d.ultima_busca)}.` : 'Ainda não buscou.'} O CRM busca sozinho a cada poucos minutos enquanto está em uso. ${d.vence ? `O código vale até ${fmtDate(d.vence)}, e o CRM avisa uma semana antes.` : d.vence === null ? 'O código não tem data para vencer.' : ''}</p>` : ''}
+        ${on ? html`<div class="ig-traz"><label class="check"><input type="checkbox" data-opt="comentarios" ${d.comentarios ? 'checked' : ''}> Trazer comentários dos nossos posts</label><label class="check"><input type="checkbox" data-opt="dms" ${d.dms ? 'checked' : ''}> Trazer DMs</label>
+            ${d.sempre ? html`<label class="check"><input type="checkbox" data-opt="sempre" ${d.sempre.ligado ? 'checked' : ''}> Buscar 24 horas, mesmo com o CRM fechado</label>` : ''}</div>
+          <p class="small muted">${d.ultima_busca ? `Última busca ${relTime(d.ultima_busca)}.` : 'Ainda não buscou.'} ${d.sempre?.ligado ? `O CRM busca sozinho a cada 5 minutos, dia e noite. ${d.sempre.ultima ? `Último sinal do relógio ${relTime(d.sempre.ultima)}.` : 'Esperando o primeiro sinal do relógio.'} Ele só busca: nada é enviado.` : 'O CRM busca sozinho a cada poucos minutos enquanto está em uso.'} ${d.vence ? `O código vale até ${fmtDate(d.vence)}, e o CRM avisa uma semana antes.` : d.vence === null ? 'O código não tem data para vencer.' : ''}</p>` : ''}
         ${form ? html`${on ? '' : html`<p>Conectado, o CRM traz os comentários dos nossos posts e as DMs para a Interação do Perfil, e envia as respostas que você aprovar.</p>`}
           <details class="ig-como" ${on ? '' : 'open'}><summary>Como gerar o código (10 a 15 minutos, só na primeira vez)</summary>${steps}<p class="small muted">Os nomes das telas da Meta podem mudar um pouco. Se a parte do login unificado não aparecer, falta ligar o aplicativo ao portfólio empresarial.</p></details>
           <form data-form="ig" class="grid" novalidate autocomplete="off">
@@ -87,8 +88,18 @@ export async function instagramDialog(onClose) {
   sh.box.addEventListener('change', async (e) => {
     const c = e.target.closest('[data-opt]');
     if (!c) return;
+    c.disabled = true;
+    const always = c.dataset.opt === 'sempre' && c.checked;
     try {
       d = await patch(API, { [c.dataset.opt]: c.checked });
+      draw();
+      if (!always) return;
+      // A primeira chamada do Supabase sai na hora: espera o sinal para confirmar que funciona
+      for (let i = 0; i < 8 && d.sempre?.ligado && !d.sempre.ultima && sh.box.isConnected; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        d = await get(API);
+      }
+      if (d.sempre?.ligado) toast(d.sempre.ultima ? 'Busca 24 horas ligada e funcionando.' : 'Busca 24 horas ligada. O primeiro sinal chega em até 5 minutos.');
     } catch (ex) {
       toastError(ex);
     }

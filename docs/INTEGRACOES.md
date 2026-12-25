@@ -618,7 +618,8 @@ O modelo anterior ("API com login do Instagram", códigos que começam com `IG`)
 
 ### 24.2 O que entra
 
-- **Quando:** a cada 5 minutos com o CRM em uso, ao abrir a Interação e em **Buscar agora**. Na Vercel não há rotina com o CRM parado: o que chegou nesse tempo entra na próxima busca.
+- **Quando:** a cada 5 minutos com o CRM em uso, ao abrir a Interação e em **Buscar agora**. Na Vercel não há rotina com o CRM parado: o que chegou nesse tempo entra na próxima busca, a não ser com a busca 24 horas ligada.
+- **Busca 24 horas:** Interação do Perfil › **Gerenciar** › "Buscar 24 horas, mesmo com o CRM fechado". O CRM cria no próprio Supabase (extensões `pg_cron` e `pg_net`) a tarefa `crm_instagram_24h`, que chama `GET /api/rotinas/instagram` a cada 5 minutos, e a `crm_instagram_24h_limpeza`, que guarda só 3 dias de registro. A chamada leva uma chave criada na hora (o CRM guarda o hash) e roda **só a busca**: um acesso comum à API também dispararia as outras rotinas vencidas, como os avisos por WhatsApp e a roleta, de madrugada. Se o relógio passa 20 minutos sem dar sinal, a tela avisa. Desmarcar ou desconectar apaga as tarefas. Se o Supabase recusar, ative `pg_cron` em Integrations › Cron e `pg_net` em Database › Extensions e tente de novo. Consumo medido: cerca de 0,15 s de processamento por chamada com a função parada (8.640 chamadas por mês).
 - **Comentários** dos 50 posts mais recentes, com as respostas dentro deles, e **DMs**. A primeira busca traz os últimos 7 dias; as seguintes, desde a última completa.
 - Passam pelas mesmas regras de gatilho, triagem e pedido para sair (`docs/ESPECIFICACAO.md` §28.3). O mesmo comentário ou DM não entra duas vezes, nem se já tinha sido registrado à mão.
 - A resposta da pessoa continua a mesma conversa e volta a contar os 15 minutos. O que a equipe responde pelo aplicativo também é reconhecido e tira da fila o rascunho que sobrou.
@@ -643,6 +644,6 @@ Se a Meta não confirma o envio, a mensagem fica parada e a tela pergunta se ela
 
 ### 24.4 Rotas, dados e testes
 
-`GET/PATCH /api/engenharia/instagram`, `POST /api/engenharia/instagram/{conectar,desconectar,buscar}`, `POST /api/engenharia/mensagens/:id/enviar` e `POST /api/engenharia/interacao/eventos/:id/enviar` (Enviar agora). Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
+`GET/PATCH /api/engenharia/instagram`, `GET /api/rotinas/instagram` (relógio do Supabase, com chave; `server/services/relogio.js`), `POST /api/engenharia/instagram/{conectar,desconectar,buscar}`, `POST /api/engenharia/mensagens/:id/enviar` e `POST /api/engenharia/interacao/eventos/:id/enviar` (Enviar agora). Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
 
 **Se os posts têm comentários e a tela avisa que a Meta não entregou nenhum:** o aplicativo pode estar em modo de desenvolvimento. Publique-o no painel da Meta e busque de novo.
