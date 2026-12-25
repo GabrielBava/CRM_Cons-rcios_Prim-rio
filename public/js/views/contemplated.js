@@ -4,7 +4,7 @@ import { get, post } from '../api.js';
 import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, relTime, selectOptions, empty, subnav, formData, parseMoneyBR } from '../ui.js';
 import { icon } from '../icons.js';
 import {
-  BRL, BRL0, pct, pctN, parcelText, segLine, segIcon, sourceMini, loadConfig, getCommission, commissionRuler, bindRuler,
+  BRL, BRL0, pct, pctN, parcelText, segLine, segIcon, sourceMini, segBadge, loadConfig, getCommission, commissionRuler, bindRuler,
   cart, syncChecks, pickButton, mountCart, openSummary, openLetter, letterForm, openCommunity,
 } from './contemplated-shared.js';
 import * as partnersView from './contemplated-partners.js';
@@ -61,7 +61,7 @@ async function panelPage(view, cfg, params) {
   const state = {
     q: {
       segmento: params.segmento || '', administradora: params.administradora || '', status: params.status || '', parceiro: params.parceiro || '', q: params.q || '',
-      alvo_tipo: params.alvo_tipo || 'credito', alvo: params.alvo || '', tolerancia: params.tolerancia || '10', parcela_min: '', parcela_max: '', cet_min: '', cet_max: '',
+      alvo_tipo: params.alvo_tipo || 'credito', alvo: params.alvo || '', tolerancia: params.tolerancia || '10', cet_min: '', cet_max: '', parcela_min: '', parcela_max: '', entrada_min: '', entrada_max: '',
       ordem: params.ordem || 'recente', dir: params.dir || '',
     },
     offset: 0,
@@ -85,10 +85,11 @@ async function panelPage(view, cfg, params) {
       <label>Status<select name="status">${selectOptions(STATUS_FILTER, state.q.status, { allowEmpty: false })}</select></label>
       <label class="ct-target">Desejado
         <span class="ct-inline"><select name="alvo_tipo" aria-label="Crédito ou entrada"><option value="credito" ${state.q.alvo_tipo === 'credito' ? 'selected' : ''}>Crédito</option><option value="entrada" ${state.q.alvo_tipo === 'entrada' ? 'selected' : ''}>Entrada</option></select><input name="alvo" data-money inputmode="decimal" placeholder="R$" value="${state.q.alvo}" aria-label="Valor desejado"><select name="tolerancia" aria-label="Margem">${[5, 10, 15, 20, 30].map((t) => html`<option value="${t}" ${String(t) === state.q.tolerancia ? 'selected' : ''}>±${t}%</option>`)}</select></span></label>
-      <label>Parcela (R$)<span class="ct-inline"><input name="parcela_min" data-money inputmode="decimal" placeholder="mín." aria-label="Parcela mínima"><input name="parcela_max" data-money inputmode="decimal" placeholder="máx." aria-label="Parcela máxima"></span></label>
       <label>CET (% a.m.)<span class="ct-inline"><input name="cet_min" type="number" step="0.01" min="0" placeholder="mín." aria-label="CET mínimo"><input name="cet_max" type="number" step="0.01" min="0" placeholder="máx." aria-label="CET máximo"></span></label>
+      <label>Parcela (R$)<span class="ct-inline"><input name="parcela_min" data-money inputmode="decimal" placeholder="mín." aria-label="Parcela mínima"><input name="parcela_max" data-money inputmode="decimal" placeholder="máx." aria-label="Parcela máxima"></span></label>
+      <label>Entrada (R$)<span class="ct-inline"><input name="entrada_min" data-money inputmode="decimal" placeholder="mín." aria-label="Entrada mínima"><input name="entrada_max" data-money inputmode="decimal" placeholder="máx." aria-label="Entrada máxima"></span></label>
       <label>Parceiro<select name="parceiro" data-partners><option value="">Todos</option></select></label>
-      <label class="grow">Buscar<input type="search" name="q" value="${state.q.q}" placeholder="Código, administradora, grupo ou parceiro"></label>
+      <label class="ct-f-q">Buscar<input type="search" name="q" value="${state.q.q}" placeholder="Código, grupo, parceiro…" title="Código, administradora, grupo, cota ou parceiro"></label>
       <label>Ordenar por<span class="ct-inline"><select name="ordem">${selectOptions(Object.entries(cfg.order).map(([value, label]) => ({ value, label })), state.q.ordem, { allowEmpty: false })}</select><button type="button" class="btn small" data-dir title="Inverter a ordem" aria-label="Inverter a ordem">⇅</button></span></label>
       <button type="button" class="btn ghost small" data-clear>Limpar filtros</button>
     </form>
@@ -104,7 +105,7 @@ async function panelPage(view, cfg, params) {
       const n = parseMoneyBR(v);
       return n === '' || Number.isNaN(n) ? '' : String(n);
     };
-    Object.assign(state.q, { ...d, alvo: money(d.alvo), parcela_min: money(d.parcela_min), parcela_max: money(d.parcela_max) });
+    Object.assign(state.q, d, Object.fromEntries(['alvo', 'parcela_min', 'parcela_max', 'entrada_min', 'entrada_max'].map((k) => [k, money(d[k])])));
     state.offset = 0;
   };
 
@@ -271,7 +272,8 @@ export function miniCard(l, tab) {
 /* ------------------------- Junção automática ------------------------- */
 
 /**
- * Junção automática: o crédito (ou a entrada) que o cliente procura, a entrada que ele tem e a parcela máxima.
+ * Junção automática: o crédito (ou a entrada) que o cliente procura, a entrada que ele tem e a parcela máxima. As cartas de
+ * uma junção são sempre da mesma administradora e do mesmo segmento.
  * O estoque é de terceiros: cada opção mostra de qual parceiro vem cada carta.
  */
 export async function autoJunction(ctx, q = {}, { onPick = null } = {}) {
@@ -282,17 +284,16 @@ export async function autoJunction(ctx, q = {}, { onPick = null } = {}) {
     title: 'Junção automática',
     wide: true,
     submitLabel: 'Procurar junções',
-    body: html`<p class="hint">Combina cartas do estoque para chegar no crédito (ou na entrada) que o cliente procura, dentro da entrada disponível e da parcela máxima. A comissão da régua (${pctN(ctx.commission())}) já entra na entrada.</p>
+    body: html`<p class="hint">Combina cartas do estoque para chegar no crédito (ou na entrada) que o cliente procura, dentro da entrada disponível e da parcela máxima. Só junta cartas da mesma administradora e do mesmo segmento. A comissão da régua (${pctN(ctx.commission())}) já entra na entrada.</p>
       <div class="grid three">
         ${field({ name: 'alvo_tipo', label: 'Procurar por', type: 'select', options: [{ value: 'credito', label: 'Crédito desejado' }, { value: 'entrada', label: 'Entrada desejada' }], value: q.alvo_tipo || 'credito', allowEmpty: false })}
         ${field({ name: 'alvo', label: 'Valor desejado', type: 'money', value: q.alvo || '', required: true })}
         ${field({ name: 'tolerancia', label: 'Margem (±%)', type: 'select', options: [2, 3, 5, 8, 10, 15].map((t) => ({ value: t, label: `±${t}%` })), value: 3, allowEmpty: false })}
-        ${field({ name: 'entrada_max', label: 'Entrada disponível (máx.)', type: 'money', value: '' })}
+        ${field({ name: 'entrada_max', label: 'Entrada disponível (máx.)', type: 'money', value: q.entrada_max || '' })}
         ${field({ name: 'parcela_max', label: 'Parcela máxima (soma)', type: 'money', value: q.parcela_max || '' })}
         ${field({ name: 'segmento', label: 'Segmento', type: 'select', options: segs, value: q.segmento || '', placeholder: 'Todos' })}
         ${field({ name: 'max_cartas', label: 'Máximo de cartas', type: 'select', options: [1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: String(n) })), value: 4, allowEmpty: false })}
         ${field({ name: 'administradora', label: 'Administradora', type: 'select', options: cfg.administrators.map((a) => ({ value: a.name, label: a.name })), value: q.administradora || '', placeholder: 'Todas' })}
-        ${field({ name: 'mesma_administradora', label: 'Só cartas da mesma administradora', type: 'checkbox', value: true })}
       </div>
       <div data-auto-res></div>`,
     onMount(form, close) {
@@ -318,7 +319,7 @@ export async function autoJunction(ctx, q = {}, { onPick = null } = {}) {
       render(box, html`<p class="muted">Procurando…</p>`);
       results = await post('/api/contempladas/juncao/automatica', {
         alvo_tipo: d.alvo_tipo, alvo: d.alvo, tolerancia: d.tolerancia, entrada_max: d.entrada_max || null, parcela_max: d.parcela_max || null, segmento: d.segmento || null,
-        max_cartas: d.max_cartas, mesma_administradora: !!d.mesma_administradora, administradoras: d.administradora ? [d.administradora] : [], comissao: ctx.commission(),
+        max_cartas: d.max_cartas, administradoras: d.administradora ? [d.administradora] : [], comissao: ctx.commission(),
       });
       render(box, autoResults(results, { pick: !!onPick }));
       return false;
@@ -334,7 +335,7 @@ function autoResults(r, { pick = false } = {}) {
     <div class="ct-auto-list">${r.options.map((o, i) => {
       const t = o.totals;
       return html`<article class="ct-auto">
-        <header><strong>Opção ${i + 1}</strong><span class="muted small">${t.count} carta(s) · ${o.administrators.join(' + ')}</span>${o.warnings.length ? html`<span class="badge warn" title="${o.warnings.join(' ')}">${o.warnings.length} aviso(s)</span>` : ''}</header>
+        <header><strong>${i + 1}. ${t.count === 1 ? 'Cota' : 'Junção'}</strong>${segBadge(o.items[0])}<span class="muted small">${o.administrators.join(' + ')}</span>${o.warnings.length ? html`<span class="badge warn" title="${o.warnings.join(' ')}">${o.warnings.length} aviso(s)</span>` : ''}</header>
         <dl class="ct-cart-tot">
           <div><dt>Crédito</dt><dd>${BRL(t.credit)}</dd></div><div><dt>Entrada</dt><dd>${BRL(t.down_payment)} <small>${pct(t.entry_pct, 1)}</small></dd></div>
           <div><dt>Parcela inicial</dt><dd>${BRL(t.installment_initial)}</dd></div><div><dt>CET</dt><dd>${t.cet_month != null ? `${pct(t.cet_month)} a.m.` : '—'}</dd></div>
@@ -348,12 +349,53 @@ function autoResults(r, { pick = false } = {}) {
 
 /* ------------------------- Ranking ------------------------- */
 
+const RANK_PAGE = 15;
+const rankFoot = (n, total) => (total <= 5 ? '' : n < total ? `Role a lista para ver as ${total} cartas.` : `${total} cartas na lista.`);
+const RANK_VALUE = {
+  entry_pct: (l) => pct(l.entry_pct, 1), installment_rate: (l) => pct(l.installment_rate), cet_month: (l) => `${pct(l.cet_month)} a.m.`, balance_pct: (l) => pct(l.balance_pct, 1),
+};
+const rankRow = (l, pos, fieldName) => html`<li data-letter-row="${l.id}" tabindex="0" class="${pos <= 3 ? 'top' : ''}">
+  <span class="ct-pos">${pos}</span>
+  <div class="ct-rank-main"><strong>${l.administrator_name}</strong><small>${l.code} · ${BRL0(l.credit)} · entrada ${BRL0(l.down_payment)} · ${parcelText(l)}</small><small class="muted">${l.partner_name || 'manual'} · ${fmtDateTime(l.extracted_at)}</small></div>
+  <span class="ct-rank-val">${RANK_VALUE[fieldName](l)}</span>
+  <input type="checkbox" data-pick-letter="${l.id}" aria-label="Selecionar ${l.code} para a junção">
+</li>`;
+
+/** Cartão do Match Perfeito: a carta única que fecha os quatro critérios, com o valor de cada um. */
+function matchCard(l, pos) {
+  const crit = (label, value, extra = '') => html`<div><dt>${icon('confirmar', 12)} ${label}</dt><dd>${value}${extra ? html` <small>${extra}</small>` : ''}</dd></div>`;
+  return html`<article class="ct-match-card" data-letter-row="${l.id}" tabindex="0" role="button" aria-label="Carta ${l.code}, ${pos}ª do Match Perfeito">
+    <header><span class="ct-pos">${pos}</span><span class="ct-card-adm" title="${l.administrator_name}">${l.administrator_name}</span>${pickButton(l, { compact: true })}</header>
+    <strong class="ct-card-credit">${BRL0(l.credit)}</strong>
+    <span class="ct-card-line">Entrada ${BRL0(l.down_payment_base)}${l.commission_value ? html` <small class="muted">· ${BRL0(l.down_payment)} com a comissão</small>` : ''}</span>
+    <span class="ct-card-line">${parcelText(l)}</span>
+    <dl class="ct-match-crit">
+      ${crit('Entrada', pct(l.entry_gross_pct, 1))}${crit('Taxa de parcela', pct(l.installment_rate))}${crit('CET', pct(l.cet_month), 'a.m.')}${crit('Prazo', l.term, 'meses')}
+    </dl>
+    <footer><small class="muted">${l.code} · ${l.partner_name || 'manual'}</small></footer>
+  </article>`;
+}
+
+/** Topo do ranking: carrossel com as cartas que fecham todos os critérios. */
+function matchBlock(m, segLabel) {
+  const c = m.criteria;
+  const rules = [`entrada abaixo de ${pctN(c.entry_pct)} (sem a comissão)`, `taxa de parcela abaixo de ${pctN(c.installment_rate)}`, `CET abaixo de ${pct(c.cet_month, 1)} ao mês`, `prazo acima de ${c.term} meses`];
+  return html`<section class="ct-match card">
+    <header><div><h2>${icon('avaliacao', 18)} Match Perfeito</h2><small class="muted">Uma carta só, boa em tudo ao mesmo tempo: ${rules.join(' · ')}.</small></div>
+      ${m.total ? html`<div class="ct-match-nav"><span class="muted small">${m.total > m.rows.length ? `${m.rows.length} melhores de ${m.total}` : `${m.total} carta(s)`}</span><button type="button" class="icon-btn" data-match-go="-1" aria-label="Cartas anteriores">${icon('voltar', 16)}</button><button type="button" class="icon-btn" data-match-go="1" aria-label="Próximas cartas">${icon('avancar', 16)}</button></div>` : ''}</header>
+    ${m.rows.length ? html`<div class="ct-match-track" data-match-track>${m.rows.map((l, i) => matchCard(l, i + 1))}</div>`
+      : html`<p class="muted small">Nenhuma carta de ${segLabel.toLowerCase()} fecha os quatro critérios agora. Veja abaixo as melhores em cada característica.</p>`}
+  </section>`;
+}
+
 async function rankingPage(view, cfg, params) {
   let segment = cfg.segments[params.segmento] ? params.segmento : 'imovel';
+  let lists = {};
+  let turn = 0;
   const ctx = { cfg, commission: () => getCommission(cfg), reload: () => load() };
   render(view, html`<div class="page wide ct-page">
     ${commissionRuler(cfg, ctx.commission())}
-    <div class="page-head"><div><h1>Ranking das cotas</h1><p class="muted">As 10 melhores cartas disponíveis em cada característica, por segmento. A comissão da régua entra na entrada e no CET.</p></div></div>
+    <div class="page-head"><div><h1>Ranking das cotas</h1><p class="muted">No topo, o Match Perfeito. Embaixo, as melhores cartas em cada característica: as 5 primeiras de cada bloco e, rolando o bloco, as seguintes. A comissão da régua entra na entrada e no CET.</p></div></div>
     ${tabs(cfg, 'ranking')}
     <div class="ct-rank-bar">
       <div class="seg" role="group" aria-label="Segmento">${Object.entries(cfg.segments).map(([k, label]) => html`<button type="button" class="btn ${k === segment ? 'active' : ''}" data-rank-seg="${k}">${label}</button>`)}</div>
@@ -362,30 +404,68 @@ async function rankingPage(view, cfg, params) {
   </div>`);
   const page = $('.ct-page', view);
   const cartPanel = mountCart(page, ctx);
-  const VALUE = {
-    entry_pct: (l) => pct(l.entry_pct, 1), installment_rate: (l) => pct(l.installment_rate), cet_month: (l) => `${pct(l.cet_month)} a.m.`, balance_pct: (l) => pct(l.balance_pct, 1),
+
+  /** Próximas cartas de um bloco (chamado quando a rolagem chega perto do fim). */
+  const more = async (scroller) => {
+    const st = lists[scroller.dataset.rankScroll];
+    if (!st || st.busy || st.count >= st.total) return;
+    st.busy = true;
+    const mine = turn;
+    const foot = $('[data-rank-foot]', scroller.parentElement);
+    foot.textContent = 'Carregando mais…';
+    try {
+      const r = await get('/api/contempladas/ranking', { segmento: segment, comissao: ctx.commission(), lista: st.key, offset: st.count, limit: RANK_PAGE });
+      if (mine !== turn) return;
+      const list = r.lists[0];
+      const tmp = document.createElement('ol');
+      render(tmp, html`${list.rows.map((l, i) => rankRow(l, st.count + i + 1, st.field))}`);
+      $('ol', scroller).append(...tmp.children);
+      st.count += list.rows.length;
+      st.total = list.rows.length ? list.total : st.count;
+      foot.textContent = rankFoot(st.count, st.total);
+      syncChecks(view);
+    } catch (e) {
+      foot.textContent = `Não deu para carregar mais: ${e.message}`;
+    } finally {
+      st.busy = false;
+    }
   };
+
   async function load() {
     const box = $('[data-rank]', view);
+    turn += 1;
+    const mine = turn;
     let r;
     try {
-      r = await get('/api/contempladas/ranking', { segmento: segment, comissao: ctx.commission() });
+      r = await get('/api/contempladas/ranking', { segmento: segment, comissao: ctx.commission(), limit: RANK_PAGE });
     } catch (e) {
-      render(box, html`<div class="alert danger">${e.message}</div>`);
+      if (mine === turn) render(box, html`<div class="alert danger">${e.message}</div>`);
       return;
     }
-    render(box, html`<p class="muted small">${r.total} carta(s) disponível(is) de ${cfg.segments[segment].toLowerCase()} (sem as desatualizadas).${r.excluded ? html` <span class="warn-text" title="Dupla checagem dos valores: parcela única abaixo de R$ 50, parcela maior que o crédito, entrada abaixo de 1% do crédito, saldo devedor que não bate com parcela × prazo ou entrada + saldo abaixo do crédito">${r.excluded} com valores que não fecham ficaram de fora (erro do site).</span>` : ''}</p>
+    if (mine !== turn) return;
+    lists = Object.fromEntries(r.lists.map((l) => [l.key, { key: l.key, field: l.field, count: l.rows.length, total: l.total, busy: false }]));
+    render(box, html`${matchBlock(r.match, cfg.segments[segment])}
+      <p class="muted small ct-rank-note">${r.total} carta(s) disponível(is) de ${cfg.segments[segment].toLowerCase()} (sem as desatualizadas).${r.excluded ? html` <span class="warn-text" title="Dupla checagem dos valores: parcela única abaixo de R$ 50, parcela maior que o crédito, entrada abaixo de 1% do crédito, saldo devedor que não bate com parcela × prazo ou entrada + saldo abaixo do crédito">${r.excluded} com valores que não fecham ficaram de fora (erro do site).</span>` : ''}</p>
       <div class="ct-rank-grid">${r.lists.map((list) => html`<section class="ct-rank card">
-        <header><h2>${list.title}</h2><small class="muted">${list.sub}</small></header>
-        ${list.rows.length ? html`<ol class="ct-rank-list">${list.rows.map((l, i) => html`<li data-letter-row="${l.id}" tabindex="0">
-          <span class="ct-pos">${i + 1}</span>
-          <div class="ct-rank-main"><strong>${l.administrator_name}</strong><small>${l.code} · ${BRL0(l.credit)} · entrada ${BRL0(l.down_payment)} · ${parcelText(l)}</small><small class="muted">${l.partner_name || 'manual'} · ${fmtDateTime(l.extracted_at)}</small></div>
-          <span class="ct-rank-val">${VALUE[list.field](l)}</span>
-          <input type="checkbox" data-pick-letter="${l.id}" aria-label="Selecionar ${l.code} para a junção">
-        </li>`)}</ol>` : empty('Sem cartas com este dado.')}
+        <header><h2>${list.title}</h2><small class="muted">${list.sub} · ${list.total} carta(s)</small></header>
+        ${list.rows.length ? html`<div class="ct-rank-scroll" data-rank-scroll="${list.key}" tabindex="0" role="region" aria-label="${list.title}"><ol class="ct-rank-list">${list.rows.map((l, i) => rankRow(l, i + 1, list.field))}</ol></div>
+          <p class="ct-rank-foot" data-rank-foot>${rankFoot(list.rows.length, list.total)}</p>` : empty('Sem cartas com este dado.')}
       </section>`)}</div>`);
+    $$('[data-rank-scroll]', box).forEach((el) => el.addEventListener('scroll', () => {
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) more(el);
+    }, { passive: true }));
+    const track = $('[data-match-track]', box);
+    if (track) {
+      const nav = () => $$('[data-match-go]', box).forEach((b) => (b.disabled = Number(b.dataset.matchGo) < 0 ? track.scrollLeft <= 4 : track.scrollLeft + track.clientWidth >= track.scrollWidth - 4));
+      track.addEventListener('scroll', nav, { passive: true });
+      nav();
+    }
     syncChecks(view);
   }
+  on(view, 'click', '[data-match-go]', (e, b) => {
+    const track = $('[data-match-track]', view);
+    track.scrollBy({ left: Number(b.dataset.matchGo) * Math.max(240, track.clientWidth * 0.85), behavior: 'smooth' });
+  });
   on(view, 'click', '[data-rank-seg]', (e, b) => {
     segment = b.dataset.rankSeg;
     $$('[data-rank-seg]', view).forEach((x) => x.classList.toggle('active', x === b));
@@ -393,7 +473,7 @@ async function rankingPage(view, cfg, params) {
     load();
   });
   on(view, 'click', '[data-letter-row]', (e, el) => {
-    if (e.target.closest('[data-pick-letter]')) return;
+    if (e.target.closest('[data-pick-letter], button')) return;
     openLetter(el.dataset.letterRow, ctx);
   });
   bindRuler(view, cfg, () => {

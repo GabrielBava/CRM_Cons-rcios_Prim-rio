@@ -1,6 +1,6 @@
 // Simulador · módulo contemplado: o cliente primeiro (obrigatório), depois as cartas pelos filtros de qualificação
-// (segmento, crédito com margem, entrada disponível e parcela que cabe no bolso: cota única ou junção, a mais próxima
-// quando não há exata) ou escolhidas na lista, o resumo com a comissão e a proposta por link, que cai em Propostas.
+// (segmento, crédito com margem, entrada disponível, parcela que cabe no bolso e prazo mínimo: cota ou junção, sempre da
+// mesma administradora e do mesmo segmento, a mais próxima quando não há exata) ou escolhidas na lista, o resumo com a comissão e a proposta por link, que cai em Propostas.
 import { get, post } from '../api.js';
 import { html, render, $, $$, on, toast, toastError, selectOptions, empty, can, fmtDateTime, formData, fmtMoneyInput } from '../ui.js';
 import { icon } from '../icons.js';
@@ -22,8 +22,8 @@ export async function show(view, { cfg, params = {} }) {
     ids: params.cartas ? String(params.cartas).split(',').map(Number).filter((n) => n > 0).slice(0, 12) : cart.ids(),
     segmento: params.segmento || '',
     administradora: params.administradora || '',
-    // Filtros para qualificação (etapa 2): crédito com margem, entrada disponível, parcela que cabe e cartas por junção
-    q: { credito: num(params.credito), margem: num(params.margem) ?? 3, entrada: num(params.entrada), parcela: num(params.parcela), max_cartas: num(params.max_cartas) ?? 4 },
+    // Filtros para qualificação (etapa 2): crédito com margem, entrada disponível, parcela que cabe e prazo mínimo
+    q: { credito: num(params.credito), margem: num(params.margem) ?? 3, entrada: num(params.entrada), parcela: num(params.parcela), prazo_min: num(params.prazo_min) },
     sug: null,
     manual: !!params.cartas,
     result: null,
@@ -80,10 +80,11 @@ export async function show(view, { cfg, params = {} }) {
             <div class="money-input"><span aria-hidden="true">R$</span><input type="text" inputmode="decimal" data-money id="q_parcela" name="parcela" value="${fmtMoneyInput(q.parcela)}" placeholder="sem limite"></div>
             <small class="muted">A soma das parcelas, se for junção.</small></div>
           <div class="field"><label for="q_adm">Administradora</label><select id="q_adm" name="administradora" data-sim-admins><option value="">Todas</option></select></div>
-          <div class="field"><label for="q_max">Cartas por junção</label><select id="q_max" name="max_cartas">${selectOptions([1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: n === 1 ? 'Só cota única' : `Até ${n}` })), q.max_cartas, { allowEmpty: false })}</select></div>
+          <div class="field"><label for="q_prazo">Prazo mínimo (meses)</label><input type="number" inputmode="numeric" id="q_prazo" name="prazo_min" min="1" max="600" step="1" value="${q.prazo_min ?? ''}" placeholder="qualquer">
+            <small class="muted">Vale para cada carta.</small></div>
         </div>
         <div class="ct-qual-actions"><button type="submit" class="btn primary">${icon('buscar', 15)} Buscar cartas</button>
-          <span class="muted small">Cota única ou junção, a de menor CET primeiro. Sem nenhuma exata, mostra as mais próximas. A comissão da régua (${pctN(ctx.commission())}) entra na entrada.</span></div>
+          <span class="muted small">Cota ou junção, a de menor CET primeiro. A junção usa só cartas da mesma administradora e do mesmo segmento. Sem nenhuma exata, mostra as mais próximas. A comissão da régua (${pctN(ctx.commission())}) entra na entrada.</span></div>
       </form>
       <div data-sim-sug>${st.sug ? sugBox(st.sug) : ''}</div>
       <details class="ct-manual" data-sim-manual ${st.manual ? 'open' : ''}>
@@ -114,12 +115,12 @@ export async function show(view, { cfg, params = {} }) {
       : empty('Nenhuma carta disponível com estes filtros.'));
   };
 
-  // Resultado da busca: cada opção (cota única ou junção) em um cartão, com o quanto foge do pedido
+  // Resultado da busca: cada opção (cota ou junção) em um cartão, com o quanto foge do pedido
   const sugBox = (r) => {
     const t = r.target;
-    const ask = `crédito de ${BRL0(t.credito)} ±${pctN(t.margem)}${t.entrada != null ? `, entrada até ${BRL0(t.entrada)}` : ''}${t.parcela != null ? `, parcela até ${BRL0(t.parcela)}` : ''}`;
+    const ask = `crédito de ${BRL0(t.credito)} ±${pctN(t.margem)}${t.entrada != null ? `, entrada até ${BRL0(t.entrada)}` : ''}${t.parcela != null ? `, parcela até ${BRL0(t.parcela)}` : ''}${t.prazo_min ? `, prazo de ${t.prazo_min} meses ou mais` : ''}`;
     if (!r.options.length) {
-      return html`<div class="alert warn small">Nenhuma carta ou junção perto do pedido (${ask}) entre as ${r.pool} carta(s) disponíveis${t.segmento ? ` de ${cfg.segments[t.segmento].toLowerCase()}` : ''}. Aumente a margem, a entrada ou o número de cartas por junção, ou escolha na lista abaixo.</div>`;
+      return html`<div class="alert warn small">Nenhuma carta ou junção perto do pedido (${ask}) entre as ${r.pool} carta(s) disponíveis${t.segmento ? ` de ${cfg.segments[t.segmento].toLowerCase()}` : ''}. Aumente a margem ou a entrada, diminua o prazo mínimo ou escolha na lista abaixo.</div>`;
     }
     const head = r.mode === 'exato'
       ? html`<p class="ct-sug-head ok-text">${icon('confirmar', 15)} <strong>${r.options.length} opção(ões) dentro do pedido</strong> <span class="muted">(${ask}) · a de menor CET primeiro</span></p>`
@@ -133,7 +134,7 @@ export async function show(view, { cfg, params = {} }) {
         const single = tt.count === 1;
         const picked = st.ids.length && st.ids.length === o.items.length && o.items.every((x) => st.ids.includes(x.id));
         return html`<article class="ct-sug ${i === 0 ? 'best' : ''} ${picked ? 'picked' : ''}">
-          <header><span class="ct-sug-kind">${single ? 'Cota única' : `Junção de ${tt.count} cartas`}</span>${i === 0 ? html`<span class="badge ok">${r.mode === 'exato' ? 'Menor CET' : 'Mais próxima'}</span>` : ''}${o.warnings.length ? html`<span class="badge warn" title="${o.warnings.join(' ')}">${o.warnings.length} aviso(s)</span>` : ''}</header>
+          <header><span class="ct-sug-kind">${single ? 'Cota' : 'Junção'}</span>${i === 0 ? html`<span class="badge ok">${r.mode === 'exato' ? 'Menor CET' : 'Mais próxima'}</span>` : ''}${o.warnings.length ? html`<span class="badge warn" title="${o.warnings.join(' ')}">${o.warnings.length} aviso(s)</span>` : ''}</header>
           <div class="ct-sug-credit"><strong>${BRL0(tt.credit)}</strong><span class="ct-fit ${f.in_margin ? 'ok' : 'off'}">${f.credit_diff === 0 ? 'no valor pedido' : `${f.credit_diff > 0 ? '+' : '−'}${BRL0(Math.abs(f.credit_diff))} (${f.credit_pct > 0 ? '+' : '−'}${pct(Math.abs(f.credit_pct), 1)})`}</span></div>
           <dl class="ct-sug-kv">
             <div><dt>Entrada</dt><dd>${BRL0(tt.down_payment)} <small>${pct(tt.entry_pct, 1)}</small>${f.entry_over ? html`<em class="ct-over">${BRL0(f.entry_over)} acima</em>` : ''}</dd></div>
@@ -141,8 +142,8 @@ export async function show(view, { cfg, params = {} }) {
             <div><dt>CET</dt><dd>${tt.cet_month != null ? `${pct(tt.cet_month)} a.m.` : '—'}</dd></div>
             <div><dt>Prazo</dt><dd>${tt.term ? `${tt.term} meses` : '—'}</dd></div>
           </dl>
-          <p class="small muted">${o.administrators.join(' + ')}</p>
-          ${single ? '' : html`<details class="ct-sug-items"><summary>Ver as ${tt.count} cartas</summary><ul>${o.items.map((l) => html`<li data-letter-row="${l.id}" tabindex="0"><strong>${l.code}</strong> ${BRL0(l.credit)} · entrada ${BRL0(l.down_payment)} · ${parcelText(l)} <small class="muted">· ${l.partner_name || 'manual'}</small></li>`)}</ul></details>`}
+          <p class="ct-sug-adm">${segIcon(o.segments[0], 13)} <strong>${o.administrators.join(' + ')}</strong> <span class="muted">${o.segments.map((s) => cfg.segments[s] || s).join(' + ')}</span></p>
+          ${single ? '' : html`<details class="ct-sug-items"><summary>Ver as cartas</summary><ul>${o.items.map((l) => html`<li data-letter-row="${l.id}" tabindex="0"><strong>${l.code}</strong> ${BRL0(l.credit)} · entrada ${BRL0(l.down_payment)} · ${parcelText(l)} <small class="muted">· ${l.partner_name || 'manual'}</small></li>`)}</ul></details>`}
           <div class="ct-sum-actions">${single ? html`<button type="button" class="btn small" data-sug-letter="${o.items[0].id}">Ver carta ${o.items[0].code}</button>` : ''}<button type="button" class="btn small primary" data-sug-use="${i}" ${picked ? 'disabled' : ''}>${picked ? `${icon('confirmar', 13)} No simulador` : 'Usar esta'}</button></div>
         </article>`;
       })}</div>`;
@@ -154,7 +155,7 @@ export async function show(view, { cfg, params = {} }) {
     st.q.credito = num(d.credito);
     st.q.entrada = num(d.entrada);
     st.q.parcela = num(d.parcela);
-    st.q.max_cartas = num(d.max_cartas) ?? 4;
+    st.q.prazo_min = num(d.prazo_min);
     st.administradora = d.administradora || '';
     if (!(st.q.credito > 0)) {
       toast('Informe o crédito que o cliente procura.', 'error');
@@ -162,7 +163,7 @@ export async function show(view, { cfg, params = {} }) {
       return;
     }
     const q = new URLSearchParams(location.hash.split('?')[1] || '');
-    for (const [k, v] of Object.entries({ credito: st.q.credito, margem: st.q.margem, entrada: st.q.entrada, parcela: st.q.parcela, segmento: st.segmento })) {
+    for (const [k, v] of Object.entries({ credito: st.q.credito, margem: st.q.margem, entrada: st.q.entrada, parcela: st.q.parcela, prazo_min: st.q.prazo_min, segmento: st.segmento })) {
       if (v == null || v === '') q.delete(k);
       else q.set(k, String(v));
     }
@@ -170,7 +171,7 @@ export async function show(view, { cfg, params = {} }) {
     const out = $('[data-sim-sug]', view);
     render(out, html`<p class="muted">Procurando no estoque…</p>`);
     try {
-      st.sug = await post('/api/contempladas/sugestoes', { credito: st.q.credito, margem: st.q.margem, entrada: st.q.entrada, parcela: st.q.parcela, segmento: st.segmento || null, administradora: st.administradora || null, max_cartas: st.q.max_cartas, comissao: ctx.commission() });
+      st.sug = await post('/api/contempladas/sugestoes', { credito: st.q.credito, margem: st.q.margem, entrada: st.q.entrada, parcela: st.q.parcela, segmento: st.segmento || null, administradora: st.administradora || null, prazo_min: st.q.prazo_min, comissao: ctx.commission() });
     } catch (e) {
       render(out, html`<div class="alert danger">${e.message}</div>`);
       return;
@@ -191,10 +192,11 @@ export async function show(view, { cfg, params = {} }) {
       render(box, html`<div class="alert danger">${e.message}</div>`);
       return;
     }
-    const ready = !!st.client && can.write();
+    const ready = !!st.client && can.write() && !sum.mixed;
     render(box, html`${summaryBody(sum, cfg)}
       ${st.result ? resultBox(st.result) : html`<div class="ct-sum-actions">
         ${!st.client ? html`<span class="warn-text small">${icon('bandeira', 13)} Escolha o cliente (passo 1) para gerar a proposta.</span>` : ''}
+        ${sum.mixed ? html`<span class="warn-text small">${icon('bandeira', 13)} Junção só com cartas da mesma administradora e do mesmo segmento: ajuste a seleção no passo 2.</span>` : ''}
         <button type="button" class="btn primary" data-sim-go ${ready ? '' : 'disabled'}>${icon('link', 15)} Incluir no simulador e gerar a proposta (link)</button>
       </div>
       <p class="small muted">A proposta vai para a tela Propostas (carta contemplada), no negócio aberto de consórcio do cliente (ou num novo). O cliente vê as cartas, o fluxo das parcelas e o CET, sem o parceiro de onde veio cada carta.</p>`}`);
@@ -243,7 +245,7 @@ export async function show(view, { cfg, params = {} }) {
   on(view, 'click', '[data-q-seg]', (e, b) => {
     st.segmento = b.dataset.qSeg;
     const d = formData($('[data-sim-q]', view));
-    Object.assign(st.q, { credito: num(d.credito), entrada: num(d.entrada), parcela: num(d.parcela), max_cartas: num(d.max_cartas) ?? 4 });
+    Object.assign(st.q, { credito: num(d.credito), entrada: num(d.entrada), parcela: num(d.parcela), prazo_min: num(d.prazo_min) });
     st.administradora = '';
     drawCards().then(() => (st.q.credito > 0 ? search() : null));
   });
@@ -267,7 +269,7 @@ export async function show(view, { cfg, params = {} }) {
     st.ids = opt.items.map((x) => x.id);
     st.result = null;
     refresh().then(() => $('[data-step-sum]', view)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-    toast(opt.items.length === 1 ? 'Carta incluída no simulador.' : `Junção de ${opt.items.length} cartas incluída no simulador.`);
+    toast(opt.items.length === 1 ? 'Cota incluída no simulador.' : 'Junção incluída no simulador.');
   });
   on(view, 'click', '[data-sug-letter]', (e, b) => openLetter(b.dataset.sugLetter, ctx));
 

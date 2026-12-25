@@ -868,8 +868,9 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
   };
   const t0 = at(30);
   const partner = (row) => insert('cont_partners', { active: 1, created_by: admin.id, created_at: t0, updated_at: t0, ...row });
-  const pA = partner({ name: 'Parceiro Cartas Demo (fictício)', site: 'https://cartas-demo.example', auth_mode: 'form', login_url: 'https://cartas-demo.example/login', username: 'corretora.demo', contact_name: 'Marcos (parceiro)', contact_phone: '(11) 4000-3000', notes: 'Login por formulário; estoque separado por segmento.' });
+  const pA = partner({ name: 'Parceiro Cartas Demo Intermediação Ltda. (fictício)', trade_name: 'Parceiro Cartas Demo (fictício)', role: 'ambos', email: 'contato@cartas-demo.example', owner_name: 'Paulo (fictício)', owner_phone: '11970002001', support_name: 'Central (fictícia)', support_phone: '1140003001', cep: '01001000', state: 'SP', city: 'São Paulo', street: 'Praça da Sé', district: 'Sé', number: '100', site: 'https://cartas-demo.example', auth_mode: 'form', login_url: 'https://cartas-demo.example/login', username: 'corretora.demo', contact_name: 'Marcos (parceiro)', contact_phone: '11970002002', notes: 'Login por formulário; estoque separado por segmento.' });
   const pB = partner({ name: 'Mercado de Cartas Demo (fictício)', site: 'https://mercado-demo.example', auth_mode: 'json', login_url: 'https://mercado-demo.example/api/login', username: 'api.demo', login_user_field: 'usuario', login_pass_field: 'senha', login_token_path: 'data.access_token', contact_name: 'Rita (parceira)', notes: 'API com token: as cartas vêm em JSON.' });
+  partner({ name: 'Compradora de Cartas Demo (fictícia)', trade_name: 'Compra Cartas Demo', role: 'comprador', email: 'compras@compra-demo.example', contact_name: 'Bia (fictícia)', contact_phone: '51970003001', state: 'RS', city: 'Porto Alegre', notes: 'Compra cartas de imóvel acima de R$ 200 mil.' });
   const xp = {
     codigo: { path: '@data-id' }, administradora: { path: './/span[@class="adm"]' }, credito: { path: './/p[@class="credito"]' }, entrada: { path: './/p[@class="entrada"]' },
     parcelas: { path: './/p[@class="parcelas"]' }, status: { path: './/span[@class="status"]' }, link: { path: './/a/@href' },
@@ -895,9 +896,10 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
   setSetting(db, 'cont_ultima_coleta', { at: runAt(5), trigger: 'agendada', fontes: 4, erros: 1, alertas: 0, encontradas: 16, novas: 1, alteradas: 1, sumiram: 0, notified: true });
   // Estoque (valores fictícios): [fonte, chave, administradora, segmento, crédito, entrada, prazo, parcela, extras]
   const admins = db.prepare('SELECT id, name FROM administrators').all();
-  const ALFA = 'Administradora Alfa (fictícia)';
-  const BETA = 'Administradora Beta (fictícia)';
-  const GAMA = 'Administradora Gama (fictícia)';
+  const ALFA = 'ADMINISTRADORA ALFA (FICTÍCIA)';
+  const BETA = 'ADMINISTRADORA BETA (FICTÍCIA)';
+  const GAMA = 'ADMINISTRADORA GAMA (FICTÍCIA)';
+  const adminIdOf = (name) => admins.find((a) => a.name.toLocaleUpperCase('pt-BR') === name)?.id ?? null;
   const site = { [sImovel]: 'https://cartas-demo.example/carta/', [sVeiculo]: 'https://cartas-demo.example/carta/', [sApi]: 'https://mercado-demo.example/cartas/', [sSemana]: 'https://mercado-demo.example/cartas/' };
   const stock = [
     [sImovel, 'I-101', ALFA, 'imovel', 300000, 96000, 160, 2150, { seen: 50, grupo: '4521', cota: '118' }],
@@ -926,7 +928,7 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
     const seen = x.stale ? at(24) : runAt(1);
     const id = insert('cont_letters', {
       code: nextCode(db, 'cont_letter', 'CT'), source_id: src, partner_id: partnerOf[src], external_key: `c:${key}`, administrator_name: adm,
-      administrator_id: admins.find((a) => a.name === adm)?.id ?? null, segment, credit, down_payment: entry, term, installment: inst, group_code: x.grupo || null, quota: x.cota || null,
+      administrator_id: adminIdOf(adm), segment, credit, down_payment: entry, term, installment: inst, group_code: x.grupo || null, quota: x.cota || null,
       status: x.status || 'disponivel', origin: 'coleta', source_url: `${site[src]}${key}`, extracted_at: seen, first_seen_at: first, last_seen_at: seen, stale: x.stale || 0,
       confidence: src === sApi || src === sSemana ? 95 : 100, hash: randomToken(12), raw: JSON.stringify({ codigo: key, administradora: adm, credito: credit, entrada: entry, prazo: term, parcela: inst }),
       created_at: first, updated_at: seen,
@@ -938,7 +940,7 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
   db.prepare('INSERT INTO cont_letter_events (letter_id, run_id, kind, changes, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ids['I-104'], null, 'manual', JSON.stringify({ status: { de: 'disponivel', para: 'reservada' } }), gestor.id, at(5));
   // Carta cadastrada à mão (oferta recebida por WhatsApp)
   const manual = insert('cont_letters', {
-    code: nextCode(db, 'cont_letter', 'CT'), administrator_name: BETA, administrator_id: admins.find((a) => a.name === BETA)?.id ?? null, segment: 'veiculo', credit: 75000, down_payment: 19000,
+    code: nextCode(db, 'cont_letter', 'CT'), administrator_name: BETA, administrator_id: adminIdOf(BETA), segment: 'veiculo', credit: 75000, down_payment: 19000,
     term: 48, installment: 1580, status: 'disponivel', origin: 'manual', notes: 'Oferta recebida por WhatsApp do parceiro; confirmar a transferência.', extracted_at: at(8), first_seen_at: at(8), last_seen_at: at(8),
     created_by: gestor.id, created_at: at(8), updated_at: at(8),
   });

@@ -6,7 +6,7 @@ import { html, render, $, $$, on, modal, field, toast, toastError, fmtDate, fmtD
 import { icon } from '../icons.js';
 import { bindDrawerLinks } from '../drawer.js';
 import { copyBox, bindCopy, fileToBase64 } from './record-tabs.js';
-import { BRL, BRL0, pct } from './contemplated-shared.js';
+import { BRL, BRL0, pct, waUrl } from './contemplated-shared.js';
 import { tabs } from './contemplated.js';
 
 const KIND = { pendente: 'warn', recusada: 'danger', em_analise: '', proposta: 'info', negociacao: 'warn', comprada: 'ok', perdida: 'muted' };
@@ -28,10 +28,6 @@ const MAX_FILE = 3 * 1024 * 1024;
 const statusBadge = (p) => badge(p.status_label, KIND[p.status] ?? '');
 /** Visualização da equipe: não conta como abertura do vendedor. */
 const teamUrl = (url) => `${url}${url.includes('?') ? '&' : '?'}equipe=1`;
-const waUrl = (phone, text) => {
-  const d = String(phone || '').replace(/\D/g, '');
-  return d ? `https://wa.me/${d.length <= 11 ? `55${d}` : d}?text=${encodeURIComponent(text)}` : null;
-};
 
 export async function show(view, { cfg, id, params = {} }) {
   if (!cfg.can_buy) {

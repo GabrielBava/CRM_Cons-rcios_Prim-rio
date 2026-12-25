@@ -1,12 +1,14 @@
-// Contemplada › Parceiros e coleta: cadastro dos sites parceiros (com o login, quando o site pede), as configurações de
+// Contemplada › Parceiros e coleta: cadastro dos parceiros (dados, contatos, endereço e o login, quando o site pede; quem
+// vende e quem compra cartas), as configurações de
 // coleta de cada um (uma por página ou segmento: endereço, paginação, XPath ou caminho JSON de cada campo), o teste da
-// configuração, a coleta manual, o filtro dos parceiros (nome ou endereço, ativo/inativo, coleta mais recente ou mais
+// configuração, a coleta manual, o filtro dos parceiros (nome, cidade, contato ou endereço do site, comprador/vendedor, ativo/inativo, coleta mais recente ou mais
 // antiga), a base de termos (padroniza administradora e segmento) e o histórico das execuções. A configuração do
 // módulo fica na página Configurações (contemplated-config.js).
 import { get, post, patch, put, del } from '../api.js';
-import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, relTime, selectOptions, empty, badge, confirmDialog, formData } from '../ui.js';
+import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, fmtPhone, relTime, selectOptions, empty, badge, confirmDialog, formData } from '../ui.js';
 import { icon } from '../icons.js';
-import { BRL, pct, parcelText, letterForm, resetConfig, loadConfig } from './contemplated-shared.js';
+import { bindCepAutofill } from './record-tabs.js';
+import { BRL, pct, parcelText, letterForm, resetConfig, loadConfig, waUrl } from './contemplated-shared.js';
 import { tabs, collectionLine } from './contemplated.js';
 
 const AUTH = { none: 'Sem login', form: 'Login pelo formulário do site', json: 'Login por API (JSON)' };
@@ -14,17 +16,31 @@ const RUN_STATUS = { rodando: ['Rodando', 'warn'], ok: ['OK', 'ok'], alerta: ['A
 const TRIGGER = { manual: 'manual', agendada: 'agendada (05h)' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Filtro da lista de parceiros (fica guardado enquanto o CRM estiver aberto)
-const PF_DEFAULT = { q: '', status: '', ordem: 'recente' };
+const PF_DEFAULT = { q: '', tipo: '', status: '', ordem: 'recente' };
 const pf = { ...PF_DEFAULT };
 const ORDER = [{ value: 'recente', label: 'Coleta mais recente' }, { value: 'antiga', label: 'Coleta mais antiga' }, { value: 'nome', label: 'Nome (A–Z)' }];
+const ROLES = { vendedor: 'Vendedor', comprador: 'Comprador', ambos: 'Comprador e vendedor' };
+// Contatos do parceiro: [nome na tela, campo do nome, campo do telefone]
+const CONTACTS = [['Proprietário', 'owner_name', 'owner_phone'], ['Comercial', 'contact_name', 'contact_phone'], ['Atendimento', 'support_name', 'support_phone']];
+const fmtDoc = (d) => {
+  const v = String(d || '').replace(/\D/g, '');
+  if (v.length === 11) return v.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  if (v.length === 14) return v.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  return d || '';
+};
+const onlyBuys = (p) => p.role === 'comprador' && !p.sources.length;
 const fold = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 // Última coleta do parceiro: a mais recente entre as configurações dele
 const lastRun = (p) => p.sources.reduce((m, x) => (x.last_run_at && (!m || x.last_run_at > m) ? x.last_run_at : m), null);
 function filterPartners(list) {
   const q = fold(pf.q.trim());
+  const n = pf.q.replace(/\D/g, '');
+  const digits = n.length >= 4 && !/[a-z]/i.test(pf.q) ? n : null;
   const rows = list.filter((p) => (pf.status !== 'ativo' || p.active) && (pf.status !== 'inativo' || !p.active)
-    && (!q || [p.name, p.site, ...p.sources.flatMap((x) => [x.name, x.url])].some((v) => fold(v).includes(q))));
-  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
+    && (!pf.tipo || p.role === pf.tipo || p.role === 'ambos')
+    && (!q || [p.name, p.trade_name, p.email, p.city, p.state, p.district, p.site, ...CONTACTS.map((c) => p[c[1]]), ...p.sources.flatMap((x) => [x.name, x.url])].some((v) => fold(v).includes(q))
+      || (digits && [p.doc, p.cep, ...CONTACTS.map((c) => p[c[2]])].some((v) => String(v || '').replace(/\D/g, '').includes(digits)))));
+  const byName = (a, b) => a.label.localeCompare(b.label, 'pt-BR');
   if (pf.ordem === 'nome') return rows.sort(byName);
   // Mais recente: quem nunca coletou fica no fim; mais antiga: fica no começo (é o dado mais velho)
   const old = pf.ordem === 'antiga';
@@ -53,7 +69,8 @@ export async function show(view, { cfg }) {
     ${tabs(cfg, 'parceiros')}
     <div data-status></div>
     <form class="filters ct-filters ct-pf" data-pf novalidate hidden>
-      <label class="grow">Buscar<input type="search" name="q" value="${pf.q}" placeholder="Nome do parceiro ou endereço (site ou página da coleta)" autocomplete="off"></label>
+      <label class="grow">Buscar<input type="search" name="q" value="${pf.q}" placeholder="Nome, cidade, contato, CNPJ ou site" autocomplete="off"></label>
+      <label>Tipo<select name="tipo">${selectOptions([{ value: 'vendedor', label: 'Vendem cartas' }, { value: 'comprador', label: 'Compram cartas' }], pf.tipo, { placeholder: 'Todos' })}</select></label>
       <label>Situação<select name="status">${selectOptions([{ value: 'ativo', label: 'Ativos' }, { value: 'inativo', label: 'Inativos' }], pf.status, { placeholder: 'Todos' })}</select></label>
       <label>Ordenar por<select name="ordem">${selectOptions(ORDER, pf.ordem)}</select></label>
       <span class="small muted ct-pf-count" data-pf-count></span>
@@ -184,7 +201,7 @@ export async function show(view, { cfg }) {
       return;
     }
     const list = filterPartners(data.partners);
-    const filtered = pf.q.trim() || pf.status;
+    const filtered = pf.q.trim() || pf.status || pf.tipo;
     render($('[data-pf-count]', view), filtered ? html`${list.length} de ${data.partners.length} parceiro(s) <button type="button" class="btn small ghost" data-pf-clear>Limpar filtro</button>` : `${data.partners.length} parceiro(s)`);
     if (!list.length) {
       render(box, html`<div class="card">${empty('Nenhum parceiro com esse filtro.')}<p class="ct-pf-none"><button type="button" class="btn small" data-pf-clear>Limpar filtro</button></p></div>`);
@@ -192,15 +209,16 @@ export async function show(view, { cfg }) {
     }
     render(box, html`${list.map((p) => html`<article class="card ct-partner ${p.active ? '' : 'off'}">
       <header class="ct-partner-head">
-        <div><h2>${p.name}</h2>
-          <div class="badges">${p.active ? badge('ativo', 'ok') : badge('inativo', 'muted')}${badge(p.auth_mode === 'none' ? 'sem autenticação' : `tem autenticação · ${p.auth_mode === 'json' ? 'API' : 'formulário'}`, p.auth_mode === 'none' ? '' : 'warn')}${p.site ? html`<a class="small" href="${p.site}" target="_blank" rel="noopener noreferrer">${p.site} ${icon('externo', 11)}</a>` : ''}<span class="small muted">${lastRun(p) ? `última coleta ${fmtDateTime(lastRun(p))}` : 'nunca coletado'}</span></div>
-          ${p.contact_name || p.contact_phone || p.notes ? html`<p class="small muted">${[p.contact_name, p.contact_phone].filter(Boolean).join(' · ')}${p.notes ? ` · ${p.notes}` : ''}</p>` : ''}
+        <div><h2>${p.label}</h2>
+          ${p.trade_name && p.trade_name !== p.name || p.doc ? html`<p class="small muted ct-partner-sub">${[p.trade_name && p.trade_name !== p.name ? p.name : '', fmtDoc(p.doc)].filter(Boolean).join(' · ')}</p>` : ''}
+          <div class="badges">${badge(ROLES[p.role] || ROLES.vendedor, p.role === 'vendedor' ? '' : 'info')}${p.active ? badge('ativo', 'ok') : badge('inativo', 'muted')}${onlyBuys(p) ? '' : badge(p.auth_mode === 'none' ? 'sem autenticação' : `tem autenticação · ${p.auth_mode === 'json' ? 'API' : 'formulário'}`, p.auth_mode === 'none' ? '' : 'warn')}${p.site ? html`<a class="small" href="${p.site}" target="_blank" rel="noopener noreferrer">${p.site} ${icon('externo', 11)}</a>` : ''}${onlyBuys(p) ? '' : html`<span class="small muted">${lastRun(p) ? `última coleta ${fmtDateTime(lastRun(p))}` : 'nunca coletado'}</span>`}</div>
+          ${partnerInfo(p)}
         </div>
-        <div class="actions"><button type="button" class="btn small" data-new-src="${p.id}">${icon('adicionar', 14)} Configuração</button><button type="button" class="btn small ghost" data-edit-partner="${p.id}">Editar</button><button type="button" class="btn small ghost" data-del-partner="${p.id}" aria-label="Remover ${p.name}">${icon('lixeira', 14)}</button></div>
+        <div class="actions">${onlyBuys(p) ? '' : html`<button type="button" class="btn small" data-new-src="${p.id}">${icon('adicionar', 14)} Configuração</button>`}<button type="button" class="btn small ghost" data-edit-partner="${p.id}">Editar</button><button type="button" class="btn small ghost" data-del-partner="${p.id}" aria-label="Remover ${p.label}">${icon('lixeira', 14)}</button></div>
       </header>
       ${p.sources.length ? html`<div class="table-wrap"><table class="compact ct-src-table"><thead><tr><th>Configuração</th><th>Endereço</th><th>Última coleta</th><th class="num">Cartas</th><th></th></tr></thead><tbody>${p.sources.map(sourceRow)}</tbody></table></div>`
-        : html`<p class="muted small">Sem configuração de coleta. Clique em "Configuração" para informar a página da lista de cartas e o XPath de cada campo.</p>`}
-      ${(() => {
+        : onlyBuys(p) ? '' : html`<p class="muted small">Sem configuração de coleta. Clique em "Configuração" para informar a página da lista de cartas e o XPath de cada campo.</p>`}
+      ${onlyBuys(p) ? '' : (() => {
         const mine = (termsData?.terms || []).filter((t) => t.partner_id === p.id);
         return html`<div class="ct-partner-terms"><span class="small muted">Termos deste parceiro:</span>${mine.length ? mine.map(termChip) : html`<span class="small muted">nenhum (valem os gerais)</span>`}<button type="button" class="btn small ghost" data-new-term-partner="${p.id}">${icon('adicionar', 13)} Termo</button></div>`;
       })()}
@@ -273,7 +291,7 @@ export async function show(view, { cfg }) {
   on(view, 'click', '[data-del-partner]', async (e, b) => {
     const p = partnerById(b.dataset.delPartner);
     const n = p.sources.reduce((t, x) => t + (x.letters || 0), 0);
-    if (!(await confirmDialog('Apagar parceiro', `Apagar ${p.name} e tudo dele? Sai do painel e do CRM: ${n ? `as ${n} carta(s) coletada(s) e o histórico delas, ` : ''}as coletas, as configurações, o HTML anexado e os termos do parceiro. As cartas cadastradas à mão ficam (sem o parceiro). Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar tudo' }))) return;
+    if (!(await confirmDialog('Apagar parceiro', `Apagar ${p.label} e tudo dele? Sai do painel e do CRM: ${n ? `as ${n} carta(s) coletada(s) e o histórico delas, ` : ''}as coletas, as configurações, o HTML anexado e os termos do parceiro. As cartas cadastradas à mão ficam (sem o parceiro). Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar tudo' }))) return;
     try {
       const r = await del(`/api/contempladas/parceiros/${p.id}`);
       toast(`Parceiro apagado${r.letters ? ` com ${r.letters} carta(s)` : ''}.${r.manual_kept ? ` ${r.manual_kept} carta(s) manual(is) ficaram sem o parceiro.` : ''}`);
@@ -300,7 +318,7 @@ export async function show(view, { cfg }) {
     try {
       const r = await post('/api/contempladas/fontes/testar', { partner_id: s.partner.id, source_id: s.id });
       await modal({
-        title: `Teste · ${s.partner.name} · ${s.name}`,
+        title: `Teste · ${s.partner.label || s.partner.name} · ${s.name}`,
         wide: true,
         body: html`${s.html ? html`<div class="ct-sum-actions"><button type="button" class="btn small" data-test-saved-html>${icon('documentos', 14)} Testar no HTML anexado</button><small class="muted">${s.html.name} · ${kbText(s.html.size)}</small></div>` : ''}<div data-test-box>${testResult(r, data.fields)}</div>`,
         onMount(form) {
@@ -324,7 +342,7 @@ export async function show(view, { cfg }) {
   });
   on(view, 'click', '[data-del-src]', async (e, b) => {
     const s = sourceById(b.dataset.delSrc);
-    if (!(await confirmDialog('Apagar configuração', `Apagar a configuração "${s.name}" de ${s.partner.name}? ${s.letters ? `As ${s.letters} carta(s) coletada(s) por ela saem do painel (com o histórico), junto com ` : 'Saem '}as coletas e o HTML anexado. Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar' }))) return;
+    if (!(await confirmDialog('Apagar configuração', `Apagar a configuração "${s.name}" de ${s.partner.label || s.partner.name}? ${s.letters ? `As ${s.letters} carta(s) coletada(s) por ela saem do painel (com o histórico), junto com ` : 'Saem '}as coletas e o HTML anexado. Não dá para desfazer.`, { danger: true, confirmLabel: 'Apagar' }))) return;
     try {
       const r = await del(`/api/contempladas/fontes/${s.id}`);
       toast(`Configuração apagada${r.letters ? ` com ${r.letters} carta(s)` : ''}.`);
@@ -373,19 +391,53 @@ export async function show(view, { cfg }) {
 
 /* ------------------------- Parceiro ------------------------- */
 
+/** Contatos (com o WhatsApp de cada um), cidade e observação do parceiro, no cartão da lista. */
+function partnerInfo(p) {
+  const people = CONTACTS.filter((c) => p[c[1]] || p[c[2]]);
+  const place = [p.city, p.state].filter(Boolean).join('/');
+  if (!people.length && !place && !p.email && !p.notes) return '';
+  const street = [[p.street, p.number].filter(Boolean).join(', '), p.district, place, p.cep ? `CEP ${p.cep.slice(0, 5)}-${p.cep.slice(5)}` : ''].filter(Boolean).join(' · ');
+  return html`<ul class="ct-partner-info">
+    ${people.map(([label, n, t]) => html`<li><span class="muted">${label}:</span> ${p[n] || ''} ${p[t] ? html`<a href="${waUrl(p[t])}" target="_blank" rel="noopener noreferrer" title="Abrir a conversa no WhatsApp">${icon('whatsapp', 13)} ${fmtPhone(p[t])}</a>` : ''}</li>`)}
+    ${place ? html`<li title="${street}">${icon('bandeira', 13)} ${place}</li>` : ''}
+    ${p.email ? html`<li><a href="mailto:${p.email}">${icon('email', 13)} ${p.email}</a></li>` : ''}
+    ${p.notes ? html`<li class="muted ct-partner-note">${p.notes}</li>` : ''}
+  </ul>`;
+}
+
 function partnerForm(p = null) {
   const mode = p?.auth_mode || 'none';
   return modal({
-    title: p ? `Parceiro · ${p.name}` : 'Novo parceiro',
+    title: p ? `Parceiro · ${p.label || p.name}` : 'Novo parceiro',
     wide: true,
-    body: html`<div class="grid three">
-        ${field({ name: 'name', label: 'Nome do parceiro', value: p?.name, required: true, placeholder: 'Ex.: LDCRED' })}
-        ${field({ name: 'site', label: 'Site', type: 'url', value: p?.site, placeholder: 'https://…' })}
-        ${field({ name: 'active', label: 'Ativo (entra na coleta diária)', type: 'checkbox', value: p ? p.active : true })}
-        ${field({ name: 'contact_name', label: 'Contato no parceiro', value: p?.contact_name })}
-        ${field({ name: 'contact_phone', label: 'Telefone do contato', value: p?.contact_phone })}
-        ${field({ name: 'notes', label: 'Observações', value: p?.notes })}
-      </div>
+    body: html`<fieldset class="ct-fieldset"><legend>Cadastro do parceiro</legend>
+        <div class="grid three">
+          ${field({ name: 'doc', label: 'CNPJ/CPF', value: fmtDoc(p?.doc), placeholder: '00.000.000/0000-00', maxlength: 18 })}
+          ${field({ name: 'name', label: 'Razão social / Nome do parceiro', value: p?.name, required: true, placeholder: 'Ex.: LDCRED Intermediação Ltda.' })}
+          ${field({ name: 'trade_name', label: 'Nome fantasia', value: p?.trade_name, placeholder: 'Como aparece no painel (ex.: LDCRED)' })}
+          ${field({ name: 'email', label: 'E-mail', type: 'email', value: p?.email, placeholder: 'contato@parceiro.com.br' })}
+          ${field({ name: 'role', label: 'Comprador ou vendedor', type: 'select', options: Object.entries(ROLES).map(([value, label]) => ({ value, label })), value: p?.role || 'vendedor', allowEmpty: false })}
+          ${field({ name: 'site', label: 'Site', type: 'url', value: p?.site, placeholder: 'https://…' })}
+          ${field({ name: 'active', label: 'Ativo (entra na coleta diária)', type: 'checkbox', value: p ? p.active : true })}
+        </div>
+      </fieldset>
+      <fieldset class="ct-fieldset"><legend>Contatos</legend>
+        <div class="ct-contacts">${CONTACTS.map(([label, n, t]) => html`<div class="ct-contact" role="group" aria-label="Contato ${label}"><strong>${label}</strong>
+          ${field({ name: n, label: 'Nome', value: p?.[n] })}
+          ${field({ name: t, label: 'Telefone / WhatsApp', type: 'tel', value: fmtPhone(p?.[t]), placeholder: '(00) 00000-0000' })}</div>`)}</div>
+        <small class="muted">Na ficha da carta, "Perguntar ao parceiro" abre o WhatsApp do Comercial (sem ele, o Atendimento ou o Proprietário) com a mensagem pronta.</small>
+      </fieldset>
+      <fieldset class="ct-fieldset"><legend>Endereço</legend>
+        <div class="grid three">
+          <div class="field"><label for="ct_cep">CEP</label><input name="cep" id="ct_cep" value="${p?.cep ? `${p.cep.slice(0, 5)}-${p.cep.slice(5)}` : ''}" inputmode="numeric" placeholder="00000-000" maxlength="9" autocomplete="off"><small class="cep-msg">Com os 8 números, o endereço é preenchido sozinho.</small></div>
+          ${field({ name: 'state', label: 'Estado (UF)', value: p?.state, maxlength: 2, placeholder: 'UF' })}
+          ${field({ name: 'city', label: 'Cidade', value: p?.city })}
+          ${field({ name: 'street', label: 'Logradouro', value: p?.street })}
+          ${field({ name: 'district', label: 'Bairro', value: p?.district })}
+          ${field({ name: 'number', label: 'Número', value: p?.number })}
+          ${field({ name: 'notes', label: 'Observação', type: 'textarea', rows: 2, value: p?.notes, full: true })}
+        </div>
+      </fieldset>
       <fieldset class="ct-fieldset"><legend>Autenticação</legend>
         <div class="grid three">
           ${field({ name: 'auth_mode', label: 'O site pede login?', type: 'select', options: Object.entries(AUTH).map(([value, label]) => ({ value, label })), value: mode, allowEmpty: false })}
@@ -407,6 +459,7 @@ function partnerForm(p = null) {
       </fieldset>
       ${field({ name: 'headers', label: 'Cabeçalhos extras em todas as chamadas (JSON, opcional)', type: 'textarea', rows: 2, value: p?.headers, placeholder: '{"Accept-Language": "pt-BR"}', full: true })}`,
     onMount(form) {
+      bindCepAutofill(form, (cep) => get(`/api/cep/${cep}`));
       const sync = () => {
         const m = form.auth_mode.value;
         $$('[data-auth]', form).forEach((el) => (el.hidden = !(el.dataset.auth === 'any' ? m !== 'none' : el.dataset.auth === m)));
@@ -432,7 +485,7 @@ function partnerForm(p = null) {
       const body = { ...d };
       if (!body.password) delete body.password;
       const r = p ? await patch(`/api/contempladas/parceiros/${p.id}`, body) : await post('/api/contempladas/parceiros', body);
-      toast(p ? 'Parceiro atualizado.' : 'Parceiro cadastrado. Agora cadastre a configuração da lista de cartas.');
+      toast(p ? 'Parceiro atualizado.' : d.role === 'comprador' ? 'Parceiro cadastrado.' : 'Parceiro cadastrado. Agora cadastre a configuração da lista de cartas.');
       return r;
     },
   });
@@ -603,7 +656,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
   // HTML da página: o anexado agora (ainda não salvo), o salvo na configuração ou a remoção pedida
   const h = { pending: null, saved: s?.html || null, remove: false };
   return modal({
-    title: s ? `${partner.name} · ${s.name}` : `${partner.name} · nova configuração`,
+    title: s ? `${partner.label || partner.name} · ${s.name}` : `${partner.label || partner.name} · nova configuração`,
     wide: true,
     submitLabel: 'Salvar configuração',
     body: html`<div class="ct-steps">

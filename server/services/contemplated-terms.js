@@ -4,11 +4,13 @@
  *
  * Cada parceiro escreve a administradora e o segmento do seu jeito ("Consórcio Magalu", "Magazine Luiza", "bens móveis").
  * Para a junção, os filtros e o ranking funcionarem, o CRM grava tudo no mesmo padrão:
- * 1. Termos cadastrados: primeiro os do parceiro da carta, depois os que valem para todos ("Magazine Luiza" → "Magalu",
+ * 1. Termos cadastrados: primeiro os do parceiro da carta, depois os que valem para todos ("Magazine Luiza" → "MAGALU",
  *    "bens móveis" → Veículo). "Igual" compara o nome inteiro; "contém" procura a palavra (ou as palavras) dentro do nome.
- * 2. Regra fixa: a palavra "Consórcio(s)" no começo ou no fim do nome sai ("Consórcio Magalu" → "Magalu", "HS Consórcios" → "HS",
- *    "Bradesco Administradora de Consórcios Ltda." → "Bradesco"). O termo cadastrado vale como está escrito.
- * 3. O nome padrão é ligado à administradora cadastrada no CRM, quando houver (no coletor).
+ * 2. Regra fixa: a palavra "Consórcio(s)" no começo ou no fim do nome sai ("Consórcio Magalu" → "MAGALU",
+ *    "Bradesco Administradora de Consórcios Ltda." → "BRADESCO").
+ * 3. Todo nome de administradora fica em caixa alta e sem espaço no começo ou no fim ("Yamaha", "YAMAHA " → "YAMAHA"), venha
+ *    da coleta, do termo cadastrado ou do cadastro da administradora.
+ * 4. O nome padrão é ligado à administradora cadastrada no CRM, quando houver (no coletor).
  * Acento, maiúsculas e espaços não contam na comparação.
  */
 const { nowIso, badRequest, notFound, forbidden, clean } = require('../util');
@@ -19,14 +21,17 @@ const KINDS = { administradora: 'Administradora', segmento: 'Segmento' };
 const MODES = { igual: 'Igual', contem: 'Contém' };
 const SEGMENT_VALUES = { imovel: 'Imóvel', veiculo: 'Veículo', servico: 'Serviços' };
 
-const squash = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+// Espaços repetidos viram um só e os das pontas saem, com os invisíveis que vêm dos sites (largura zero e hífen oculto)
+const squash = (t) => String(t ?? '').replace(/[\u200B-\u200D\u2060\u00AD]/g, '').replace(/\s+/g, ' ').trim();
+/** Nome de administradora no padrão do CRM: caixa alta e sem espaço sobrando. */
+const upperAdmin = (name) => squash(name).toLocaleUpperCase('pt-BR');
 const fold = (t) => squash(String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
 /** Só letras e números, separados por um espaço (para comparar palavra por palavra). */
 const words = (t) => fold(t).replace(/[^a-z0-9]+/g, ' ').trim();
 
 /**
- * Tira "Consórcio(s)" (e "Administradora de Consórcios", "S.A.", "Ltda.") do começo ou do fim do nome da administradora.
- * Se não sobrar nome, devolve o original.
+ * Tira "Consórcio(s)" (e "Administradora de Consórcios", "S.A.", "Ltda.") do começo ou do fim do nome da administradora
+ * e devolve em caixa alta. Se não sobrar nome, devolve o original (também em caixa alta).
  */
 function cleanAdminName(name) {
   const s = squash(name);
@@ -35,7 +40,7 @@ function cleanAdminName(name) {
   t = t.replace(/^(?:administradora\s+de\s+)?cons[oó]rcios?(?:\s*[-–—:|]\s*|\s+)(?:(?:de|do|da|dos|das)\s+(?=\S+\s+\S))?/i, '');
   t = t.replace(/(?:\s*[-–—:|]\s*|\s+)(?:administradora\s+de\s+)?cons[oó]rcios?$/i, '');
   t = t.replace(/^[\s\-–—:|,.]+|[\s\-–—:|,]+$/g, '');
-  return t.length >= 2 ? t : s;
+  return upperAdmin(t.length >= 2 ? t : s);
 }
 
 const requireManage = (user) => {
@@ -71,7 +76,7 @@ function standardAdmin(rules, partnerId, raw) {
   const name = squash(raw);
   if (!name) return { name: null, term_id: null };
   const hit = findTerm(rules.administradora, partnerId, name) || findTerm(rules.administradora, partnerId, cleanAdminName(name));
-  if (hit) return { name: hit.replacement, term_id: hit.id };
+  if (hit) return { name: upperAdmin(hit.replacement), term_id: hit.id };
   return { name: cleanAdminName(name), term_id: null };
 }
 
@@ -83,9 +88,12 @@ function standardSegment(rules, partnerId, raw) {
 
 /* ------------------------- Cadastro (tela) ------------------------- */
 
+/** Nome do parceiro na tela (o fantasia, quando houver). */
+const PARTNER_NAME = "COALESCE(NULLIF(p.trade_name, ''), p.name)";
+
 const publicTerm = (r) => ({
   id: r.id, partner_id: r.partner_id, partner_name: r.partner_name || null, kind: r.kind, kind_label: KINDS[r.kind], term: r.term, mode: r.mode, mode_label: MODES[r.mode],
-  replacement: r.replacement, replacement_label: r.kind === 'segmento' ? SEGMENT_VALUES[r.replacement] || r.replacement : r.replacement, updated_at: r.updated_at,
+  replacement: r.replacement, replacement_label: r.kind === 'segmento' ? SEGMENT_VALUES[r.replacement] || r.replacement : upperAdmin(r.replacement), updated_at: r.updated_at,
 });
 
 /**
@@ -94,9 +102,9 @@ const publicTerm = (r) => ({
  */
 function overview(db, user) {
   requireManage(user);
-  const terms = db.prepare(`SELECT t.*, p.name AS partner_name FROM cont_terms t LEFT JOIN cont_partners p ON p.id = t.partner_id
+  const terms = db.prepare(`SELECT t.*, ${PARTNER_NAME} AS partner_name FROM cont_terms t LEFT JOIN cont_partners p ON p.id = t.partner_id
     ORDER BY t.kind, p.name IS NOT NULL, p.name, t.term`).all().map(publicTerm);
-  const rows = db.prepare(`SELECT l.partner_id, p.name AS partner_name, l.raw, l.administrator_name, l.segment, a.name AS official FROM cont_letters l
+  const rows = db.prepare(`SELECT l.partner_id, ${PARTNER_NAME} AS partner_name, l.raw, l.administrator_name, l.segment, a.name AS official FROM cont_letters l
     LEFT JOIN cont_partners p ON p.id = l.partner_id LEFT JOIN administrators a ON a.id = l.administrator_id
     WHERE l.origin = 'coleta' AND l.raw IS NOT NULL ORDER BY l.id DESC LIMIT 5000`).all();
   const seen = new Map();
@@ -108,7 +116,7 @@ function overview(db, user) {
       continue;
     }
     // "No CRM": como o painel mostra (a administradora cadastrada, quando a carta está ligada a ela)
-    const adm = r.official ? cleanAdminName(r.official) : r.administrator_name;
+    const adm = r.official ? cleanAdminName(r.official) : upperAdmin(r.administrator_name);
     for (const [kind, value, result] of [['administradora', raw.administradora, adm], ['segmento', raw.segmento, SEGMENT_VALUES[r.segment] || r.segment]]) {
       const v = squash(value);
       if (!v) continue;
@@ -122,7 +130,7 @@ function overview(db, user) {
   return {
     terms,
     kinds: KINDS, modes: MODES, segments: SEGMENT_VALUES,
-    partners: db.prepare('SELECT id, name FROM cont_partners ORDER BY active DESC, name').all(),
+    partners: db.prepare(`SELECT p.id, ${PARTNER_NAME} AS name FROM cont_partners p ORDER BY p.active DESC, 2`).all(),
     administrators: db.prepare('SELECT name FROM administrators WHERE active = 1 ORDER BY name').all().map((a) => cleanAdminName(a.name)),
     seen: list.slice(0, 300),
   };
@@ -155,7 +163,9 @@ function termInput(db, data, before = null) {
     if (!seg) throw badRequest('Segmento padrão: Imóvel, Veículo ou Serviços.');
     m.replacement = seg;
   } else if (!m.replacement || m.replacement.length < 2) {
-    throw badRequest('Informe o nome padrão da administradora (ex.: Magalu).');
+    throw badRequest('Informe o nome padrão da administradora (ex.: MAGALU).');
+  } else {
+    m.replacement = upperAdmin(m.replacement);
   }
   const dup = db.prepare('SELECT id FROM cont_terms WHERE kind = ? AND term_key = ? AND COALESCE(partner_id, 0) = ? AND id <> ?')
     .get(m.kind, m.term_key, m.partner_id ?? 0, before?.id ?? 0);
@@ -191,4 +201,4 @@ function remove(db, user, id) {
   return { removed: true };
 }
 
-module.exports = { KINDS, MODES, SEGMENT_VALUES, cleanAdminName, load, findTerm, standardAdmin, standardSegment, overview, save, remove, requireManage, words };
+module.exports = { KINDS, MODES, SEGMENT_VALUES, cleanAdminName, upperAdmin, load, findTerm, standardAdmin, standardSegment, overview, save, remove, requireManage, words };
