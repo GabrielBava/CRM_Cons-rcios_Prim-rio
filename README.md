@@ -224,7 +224,7 @@ docs/
 
 ## Contemplada (cartas contempladas)
 
-- **Painel de cartas** dos parceiros com filtros, destaques, régua de comissão (2, 3, 5 ou 10% somados à entrada), junção manual e automática com o fluxo por faixa de meses, **ranking** (top 10) e **simulador** do módulo contemplado (cliente primeiro, proposta por link).
+- **Painel de cartas** dos parceiros com filtros, destaques, régua de comissão (2, 3, 5 ou 10% somados à entrada), junção manual e automática (só da mesma administradora e do mesmo segmento) com o fluxo por faixa de meses, **ranking** com o Match Perfeito e **simulador** do módulo contemplado (cliente primeiro, proposta por link).
 - **Parceiros e coleta diária às 05h** (XPath ou JSON, login por formulário ou API, coleta educada, dado desatualizado em vez de apagar, alertas antes das 8h), **compras de cartas** (LP com aprovação por e-mail, leitor de extrato, proposta de compra por link) e **disparo para a comunidade** no WhatsApp. Detalhes em `docs/ESPECIFICACAO.md` §27 e `docs/INTEGRACOES.md` §22.
 
 ## Domínio e cópia de teste no Supabase

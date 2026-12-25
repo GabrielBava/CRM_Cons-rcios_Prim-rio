@@ -15,7 +15,7 @@
  * - Na Vercel, cada execução tem até 60 s: a fila guarda onde parou e continua na execução seguinte.
  */
 const { getSetting, setSetting, tx, nextCode } = require('../db');
-const { nowIso, badRequest, notFound, forbidden, clean, sealSecret, openSecret, sha256 } = require('../util');
+const { nowIso, badRequest, notFound, forbidden, clean, sealSecret, openSecret, sha256, digits, isValidCPF, isValidCNPJ, normalizeEmail, isValidEmail, normalizePhone } = require('../util');
 const { audit, isManager } = require('../core');
 const perms = require('../permissions');
 const hx = require('./htmlxpath');
@@ -25,6 +25,8 @@ const terms = require('./contemplated-terms');
 const cardsLib = require('./contemplated-cards');
 const tablesLib = require('./contemplated-tables');
 const pagedata = require('./contemplated-pagedata');
+// Carregado só no uso (o record.js depende de outros serviços)
+const record = () => require('./record');
 
 const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
 const FIELDS = {
@@ -74,8 +76,15 @@ function checkUrl(u, label = 'Endereço') {
   return x.toString();
 }
 
+const PARTNER_ROLES = { vendedor: 'Vendedor', comprador: 'Comprador', ambos: 'Comprador e vendedor' };
+// Contatos do parceiro: [nome na tela, campo do nome, campo do telefone]
+const PARTNER_CONTACTS = [['Proprietário', 'owner_name', 'owner_phone'], ['Comercial', 'contact_name', 'contact_phone'], ['Atendimento', 'support_name', 'support_phone']];
+const partnerLabel = (p) => p.trade_name || p.name;
+
 const publicPartner = (p) => ({
-  id: p.id, name: p.name, site: p.site, contact_name: p.contact_name, contact_phone: p.contact_phone, notes: p.notes, auth_mode: p.auth_mode,
+  id: p.id, name: p.name, trade_name: p.trade_name, label: partnerLabel(p), doc: p.doc, email: p.email, role: p.role || 'vendedor', role_label: PARTNER_ROLES[p.role] || PARTNER_ROLES.vendedor,
+  site: p.site, notes: p.notes, ...Object.fromEntries(PARTNER_CONTACTS.flatMap(([, n, t]) => [[n, p[n]], [t, p[t]]])),
+  cep: p.cep, state: p.state, city: p.city, street: p.street, district: p.district, number: p.number, auth_mode: p.auth_mode,
   login_url: p.login_url, username: p.username, has_password: !!p.password_enc, login_user_field: p.login_user_field, login_pass_field: p.login_pass_field,
   login_extra: p.login_extra, login_token_path: p.login_token_path, login_token_header: p.login_token_header, login_token_prefix: p.login_token_prefix,
   login_steps: p.login_steps, headers: p.headers, active: !!p.active, created_at: p.created_at, updated_at: p.updated_at,
@@ -97,7 +106,7 @@ function overview(db, user) {
   const manual = db.prepare("SELECT COUNT(*) AS n FROM cont_letters WHERE origin = 'manual' AND status IN ('disponivel','reservada')").get().n;
   const htmls = db.prepare('SELECT source_id, name, size, created_at FROM cont_source_html').all();
   return {
-    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES, page_kinds: cardsLib.PAGE_KINDS, model: tablesLib.MODEL,
+    fields: FIELDS, required: REQUIRED, nav_modes: scrape.NAV_MODES, page_kinds: cardsLib.PAGE_KINDS, model: tablesLib.MODEL, partner_roles: PARTNER_ROLES,
     partners: partners.map((p) => ({
       ...publicPartner(p),
       sources: sources.filter((s) => s.partner_id === p.id).map((s) => ({ ...publicSource(s), letters: nOf(counts, s.id), stale: nOf(stale, s.id), html: htmls.find((h) => h.source_id === s.id) || null })),
@@ -111,8 +120,34 @@ function overview(db, user) {
 
 function partnerInput(data, before = null) {
   const o = {};
-  for (const f of ['name', 'contact_name', 'contact_phone', 'notes', 'username', 'login_user_field', 'login_pass_field', 'login_token_path', 'login_token_header', 'login_token_prefix', 'login_steps']) {
+  for (const f of ['name', 'trade_name', 'owner_name', 'contact_name', 'support_name', 'street', 'district', 'city', 'number', 'notes', 'username', 'login_user_field', 'login_pass_field', 'login_token_path', 'login_token_header', 'login_token_prefix', 'login_steps']) {
     if (data[f] !== undefined) o[f] = clean(data[f]);
+  }
+  if (data.doc !== undefined) {
+    const d = digits(data.doc);
+    if (clean(data.doc) && !(d.length === 11 ? isValidCPF(d) : isValidCNPJ(d))) throw badRequest('CNPJ/CPF do parceiro inválido: confira os números.');
+    o.doc = d || null;
+  }
+  if (data.email !== undefined) {
+    o.email = normalizeEmail(data.email);
+    if (o.email && !isValidEmail(o.email)) throw badRequest('E-mail do parceiro inválido.');
+  }
+  if (data.role !== undefined) {
+    if (!PARTNER_ROLES[data.role]) throw badRequest('Tipo do parceiro: vendedor, comprador ou os dois.');
+    o.role = data.role;
+  }
+  for (const [label, , f] of PARTNER_CONTACTS) {
+    if (data[f] === undefined) continue;
+    const t = clean(data[f]);
+    const n = t && !/\p{L}/u.test(t) ? normalizePhone(t) : null;
+    if (t && (!n || n.length > 11)) throw badRequest(`Telefone do contato ${label} inválido: use o DDD e o número.`);
+    o[f] = n;
+  }
+  if (data.cep !== undefined) o.cep = record().normalizeCep(data.cep);
+  if (data.state !== undefined) {
+    const uf = clean(data.state)?.toUpperCase() || null;
+    if (uf && !record().UFS.includes(uf)) throw badRequest('Estado (UF) inválido.');
+    o.state = uf;
   }
   if (data.site !== undefined) o.site = clean(data.site) ? checkUrl(data.site, 'Site') : null;
   if (data.login_url !== undefined) o.login_url = clean(data.login_url) ? checkUrl(data.login_url, 'Endereço do login') : null;
@@ -142,11 +177,18 @@ function partnerInput(data, before = null) {
   return o;
 }
 
+/** O mesmo CNPJ/CPF não entra em dois parceiros. */
+function checkPartnerDoc(db, doc, id = 0) {
+  const dup = doc && db.prepare('SELECT * FROM cont_partners WHERE doc = ? AND id <> ?').get(doc, id);
+  if (dup) throw badRequest(`Já existe um parceiro com este CNPJ/CPF: ${partnerLabel(dup)}.`);
+}
+
 function savePartner(db, user, id, data) {
   requireManage(user);
   const now = nowIso();
   if (!id) {
     const o = partnerInput({ auth_mode: 'none', ...data });
+    checkPartnerDoc(db, o.doc);
     const full = { ...o, active: o.active ?? 1, created_by: user.id, created_at: now, updated_at: now };
     const cols = Object.keys(full);
     const r = db.prepare(`INSERT INTO cont_partners (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => full[c] ?? null));
@@ -156,6 +198,7 @@ function savePartner(db, user, id, data) {
   const before = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(id));
   if (!before) throw notFound('Parceiro não encontrado.');
   const o = partnerInput(data, before);
+  checkPartnerDoc(db, o.doc, before.id);
   const keys = Object.keys(o);
   if (keys.length) db.prepare(`UPDATE cont_partners SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => o[k] ?? null), now, before.id);
   if (o.active === 0) {
@@ -900,8 +943,26 @@ function upsert(db, src, n, raw, { runId, now, pageUrl: url }) {
 
 /* ------------------------- Base de termos: padronizar o estoque ------------------------- */
 
-// Sobe quando a padronização muda (nome da administradora sem "Consórcio", base de termos): o estoque é refeito uma vez
-const STANDARD_VERSION = 1;
+// Sobe quando a padronização muda e o estoque é refeito uma vez. 1: nome sem "Consórcio" e base de termos; 2: nome da
+// administradora em caixa alta e sem espaço nas pontas
+const STANDARD_VERSION = 2;
+
+/**
+ * Nomes de administradora já gravados (cartas e termos) em caixa alta e sem espaço sobrando: um UPDATE por nome diferente.
+ * A chave e o hash das cartas não mudam (a comparação já ignora maiúsculas), então não vira alteração no histórico.
+ */
+function upperStock(db) {
+  let changed = 0;
+  tx(db, () => {
+    for (const [table, col, where] of [['cont_letters', 'administrator_name', ''], ['cont_terms', 'replacement', " AND kind = 'administradora'"]]) {
+      for (const { n } of db.prepare(`SELECT DISTINCT ${col} AS n FROM ${table} WHERE ${col} IS NOT NULL${where}`).all()) {
+        const up = terms.upperAdmin(n);
+        if (up !== n) changed += Number(db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?${where}`).run(up || null, n).changes);
+      }
+    }
+  });
+  return changed;
+}
 
 /**
  * Passa o estoque pela base de termos de novo (depois de mudar um termo ou de uma atualização da padronização): administradora,
@@ -954,8 +1015,12 @@ function reapplyTerms(db, { userId = null } = {}) {
 
 /** Na primeira vez depois de uma atualização da padronização, refaz o estoque (barato quando já está em dia). */
 function ensureStandard(db) {
-  if (Number(getSetting(db, 'cont_padrao_versao')) === STANDARD_VERSION) return null;
-  return reapplyTerms(db);
+  const version = Number(getSetting(db, 'cont_padrao_versao')) || 0;
+  if (version === STANDARD_VERSION) return null;
+  const changed = upperStock(db);
+  if (version < 1) return reapplyTerms(db);
+  setSetting(db, 'cont_padrao_versao', STANDARD_VERSION);
+  return { changed };
 }
 
 /* ------------------------- Base de termos (tela) ------------------------- */
@@ -982,7 +1047,7 @@ const QKEY = 'cont_fila';
 const todayBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 
 function runs(db, { sourceId = null, limit = 30 } = {}) {
-  return db.prepare(`SELECT r.*, s.name AS source_name, p.name AS partner_name, u.name AS user_name FROM cont_runs r
+  return db.prepare(`SELECT r.*, s.name AS source_name, ${cont.partnerNameSql()} AS partner_name, u.name AS user_name FROM cont_runs r
     LEFT JOIN cont_sources s ON s.id = r.source_id LEFT JOIN cont_partners p ON p.id = r.partner_id LEFT JOIN users u ON u.id = r.user_id
     ${sourceId ? 'WHERE r.source_id = ?' : ''} ORDER BY r.id DESC LIMIT ${Number(limit) || 30}`).all(...(sourceId ? [Number(sourceId)] : []))
     .map((r) => ({ ...r, log: parseJson(r.log, []) }));
@@ -991,7 +1056,7 @@ function runs(db, { sourceId = null, limit = 30 } = {}) {
 function queueStatus(db) {
   const q = getSetting(db, QKEY);
   if (!q) return null;
-  const name = (id) => db.prepare('SELECT s.name, p.name AS partner FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.id = ?').get(id);
+  const name = (id) => db.prepare(`SELECT s.name, ${cont.partnerNameSql()} AS partner FROM cont_sources s JOIN cont_partners p ON p.id = s.partner_id WHERE s.id = ?`).get(id);
   const cur = q.current ? name(q.current.source_id) : null;
   return {
     day: q.day, trigger: q.trigger, started_at: q.started_at, finished_at: q.finished_at, pending: q.pending.length + (q.current ? 1 : 0),
@@ -1542,7 +1607,7 @@ function finalizeRun(db, cur, result) {
 async function finishQueue(db, q) {
   // Vale a última execução de cada fonte (a segunda tentativa substitui a primeira)
   const last = [...new Map(q.done.map((d) => [d.source_id, d])).values()];
-  const list = last.map((d) => ({ ...d, run: db.prepare(`SELECT r.*, s.name AS source_name, p.name AS partner_name FROM cont_runs r
+  const list = last.map((d) => ({ ...d, run: db.prepare(`SELECT r.*, s.name AS source_name, ${cont.partnerNameSql()} AS partner_name FROM cont_runs r
     LEFT JOIN cont_sources s ON s.id = r.source_id LEFT JOIN cont_partners p ON p.id = r.partner_id WHERE r.id = ?`).get(d.run_id) })).filter((d) => d.run);
   const sum = (k) => list.reduce((t, d) => t + (d.run[k] || 0), 0);
   const errors = list.filter((d) => d.run.status === 'erro');
@@ -2138,8 +2203,9 @@ async function testAccess(db, user, data = {}) {
   requireManage(user);
   const saved = data.id ? db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(Number(data.id)) : null;
   if (data.id && !saved) throw notFound('Parceiro não encontrado.');
-  // Os dados do formulário valem por cima do cadastro salvo (o nome não importa para o teste)
-  const o = partnerInput({ ...(saved ? {} : { auth_mode: 'none' }), ...data, name: clean(data.name) || saved?.name || 'teste' }, saved);
+  // Os dados de acesso do formulário valem por cima do cadastro salvo (o nome e o resto do cadastro não importam para o teste)
+  const access = Object.fromEntries(Object.entries(data).filter(([k]) => ['site', 'auth_mode', 'username', 'password', 'clear_password', 'headers'].includes(k) || k.startsWith('login_')));
+  const o = partnerInput({ ...(saved ? {} : { auth_mode: 'none' }), ...access, name: clean(data.name) || saved?.name || 'teste' }, saved);
   const partner = { ...(saved || {}), ...o };
   const log = [];
   const out = { ok: false, log, auth_mode: partner.auth_mode || 'none' };

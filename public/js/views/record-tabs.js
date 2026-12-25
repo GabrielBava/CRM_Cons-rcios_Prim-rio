@@ -96,7 +96,8 @@ export async function origem(box, c, reload, extra) {
  */
 export function bindCepAutofill(form, lookup) {
   const msg = $('.cep-msg', form);
-  let last = '';
+  // Endereço já preenchido: o CEP só é consultado de novo quando muda (senão apagaria um ajuste feito à mão)
+  let last = form.street?.value ? form.cep.value.replace(/\D/g, '') : '';
   const run = async () => {
     const cep = form.cep.value.replace(/\D/g, '');
     if (cep.length > 5) form.cep.value = `${cep.slice(0, 5)}-${cep.slice(5, 8)}`;

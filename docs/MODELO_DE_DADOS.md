@@ -668,7 +668,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`cont_letters`** — `id` (PK), `code`, `source_id` (FK), `partner_id` (FK), `external_key`, `administrator_name`, `administrator_id` (FK), `segment`, `credit`, `down_payment`, `term`, `installment`, `balance`, `group_code`, `quota`, `status`, `origin`, `source_url`, `extracted_at`, `first_seen_at`, `last_seen_at`, `missing_since`, `stale`, `confidence`, `hash`, `raw`, `notes`, `created_by` (FK), `created_at`, `updated_at`
 
-**`cont_partners`** — `id` (PK), `name`, `site`, `contact_name`, `contact_phone`, `notes`, `auth_mode`, `login_url`, `username`, `password_enc`, `login_user_field`, `login_pass_field`, `login_extra`, `login_token_path`, `login_token_header`, `login_token_prefix`, `login_steps`, `headers`, `active`, `created_by` (FK), `created_at`, `updated_at`
+**`cont_partners`** — `id` (PK), `name`, `site`, `contact_name`, `contact_phone`, `notes`, `auth_mode`, `login_url`, `username`, `password_enc`, `login_user_field`, `login_pass_field`, `login_extra`, `login_token_path`, `login_token_header`, `login_token_prefix`, `login_steps`, `headers`, `active`, `created_by` (FK), `created_at`, `updated_at`, `trade_name`, `doc`, `email`, `role`, `owner_name`, `owner_phone`, `support_name`, `support_phone`, `cep`, `state`, `city`, `street`, `district`, `number`
 
 **`cont_purchase_events`** — `id` (PK), `purchase_id` (FK), `kind`, `note`, `user_id` (FK), `created_at`
 

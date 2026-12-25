@@ -1559,6 +1559,12 @@ const ADDED_COLUMNS = {
   // Contemplada: navegação da listagem (nenhuma, rolar, proxima, carregar_mais, endereco) com o XPath do botão ou a URL
   // padrão das páginas; tipo da página (tabela ou listagem de cards) e abrir a página de cada card para completar
   cont_sources: [['nav_mode', 'TEXT'], ['nav_xpath', 'TEXT'], ['nav_url', 'TEXT'], ['page_kind', 'TEXT'], ['card_open', 'INTEGER NOT NULL DEFAULT 0']],
+  // Contemplada: cadastro do parceiro (contact_name e contact_phone são o contato Comercial; notes, a observação)
+  cont_partners: [
+    ['trade_name', 'TEXT'], ['doc', 'TEXT'], ['email', 'TEXT'], ['role', "TEXT NOT NULL DEFAULT 'vendedor'"],
+    ['owner_name', 'TEXT'], ['owner_phone', 'TEXT'], ['support_name', 'TEXT'], ['support_phone', 'TEXT'],
+    ['cep', 'TEXT'], ['state', 'TEXT'], ['city', 'TEXT'], ['street', 'TEXT'], ['district', 'TEXT'], ['number', 'TEXT'],
+  ],
   teams: [['leader_id', 'INTEGER REFERENCES users(id)']],
   pipeline_stages: [['key', 'TEXT'], ['playbook', 'TEXT'], ['rot_days', 'INTEGER'], ['training_id', 'INTEGER']],
   tasks: [

@@ -2041,7 +2041,21 @@ CREATE TABLE IF NOT EXISTS cont_partners (
   active INTEGER NOT NULL DEFAULT 1,
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  trade_name TEXT,
+  doc TEXT,
+  email TEXT,
+  role TEXT NOT NULL DEFAULT 'vendedor',
+  owner_name TEXT,
+  owner_phone TEXT,
+  support_name TEXT,
+  support_phone TEXT,
+  cep TEXT,
+  state TEXT,
+  city TEXT,
+  street TEXT,
+  district TEXT,
+  number TEXT
 );
 
 CREATE TABLE IF NOT EXISTS cont_purchase_events (

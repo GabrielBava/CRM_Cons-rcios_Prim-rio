@@ -20,6 +20,11 @@ export const segBadge = (l) => html`<span class="badge ct-seg seg-${l.segment}">
 const STATUS_KIND = { disponivel: 'ok', reservada: 'warn', vendida: 'muted', indisponivel: 'muted' };
 export const statusBadge = (l) => badge(l.status_label || l.status, STATUS_KIND[l.status] || '');
 export const staleBadge = (l) => (l.stale ? html`<span class="badge warn" title="A última coleta deste parceiro falhou: confirme a disponibilidade antes de oferecer.">dado desatualizado</span>` : '');
+/** Link para abrir a conversa no WhatsApp (com a mensagem pronta, quando houver). Nada é enviado sozinho. */
+export const waUrl = (phone, text = '') => {
+  const d = String(phone || '').replace(/\D/g, '');
+  return d ? `https://wa.me/${d.length <= 11 ? `55${d}` : d}${text ? `?text=${encodeURIComponent(text)}` : ''}` : null;
+};
 /** Segmento em texto curto com ícone (linha de baixo da carta, na tabela do painel). */
 export const segLine = (l) => html`<span class="ct-segtxt seg-${l.segment}">${segIcon(l.segment, 12)}${l.segment_label || l.segment}</span>`;
 /**
@@ -279,7 +284,7 @@ export async function openSummary(ids, ctx, { title = null, useInCart = false } 
     return;
   }
   await modal({
-    title: title || (sum.totals.count === 1 ? `Carta ${sum.items[0].code}` : `Junção de ${sum.totals.count} cartas`),
+    title: title || (sum.totals.count === 1 ? `Carta ${sum.items[0].code}` : 'Junção'),
     wide: true,
     body: html`${summaryBody(sum, ctx.cfg)}
       <div class="ct-sum-actions">
@@ -335,6 +340,13 @@ const changesText = (c) => {
   }).join(' · ');
 };
 
+/** Mensagem para o parceiro da carta: interesse e se ela ainda está disponível (com os dados do anúncio, sem a comissão). */
+function partnerMessage(l) {
+  const own = String(l.external_key || '').startsWith('c:') ? l.external_key.slice(2) : '';
+  const code = own ? ` (código ${own})` : l.group_code ? ` (grupo ${l.group_code}${l.quota ? `, cota ${l.quota}` : ''})` : '';
+  return `Olá${l.partner_contact.name ? `, ${l.partner_contact.name}` : ''}! Aqui é da Vero Consórcios. Tenho interesse na carta contemplada ${l.administrator_name}${code}: ${(l.segment_label || '').toLowerCase()}, crédito de ${BRL(l.credit)}, entrada de ${BRL(l.down_payment_base)}${l.term && l.installment ? ` e ${parcelText(l)}` : ''}. Ela ainda está disponível?${l.source_url ? `\n${l.source_url}` : ''}`;
+}
+
 export async function openLetter(id, ctx) {
   let l;
   try {
@@ -368,7 +380,8 @@ export async function openLetter(id, ctx) {
       </div>
       <div class="ct-sum-actions">
         ${manage ? html`<button type="button" class="btn" data-l-edit>${icon('editar', 15)} ${l.can_edit_all ? 'Editar carta' : 'Status e observações'}</button>` : ''}
-        <button type="button" class="btn" data-l-wa>${icon('whatsapp', 15)} Comunidade</button>
+        ${l.partner_contact ? html`<a class="btn" href="${waUrl(l.partner_contact.phone, partnerMessage(l))}" target="_blank" rel="noopener noreferrer" title="Abre o WhatsApp com a mensagem pronta para ${l.partner_contact.name || l.partner_name} (${l.partner_contact.role})">${icon('whatsapp', 15)} Perguntar ao parceiro</a>` : ''}
+        <button type="button" class="btn" data-l-wa>${icon('enviar', 15)} Comunidade</button>
         <button type="button" class="btn" data-l-cart>${icon('selecionar', 15)} ${cart.has(l.id) ? 'Tirar da junção' : 'Incluir na junção'}</button>
         <button type="button" class="btn primary" data-l-sim>${icon('simulador', 15)} Simulador</button>
       </div>
@@ -458,6 +471,7 @@ export async function openCommunity(ids, ctx) {
     toastError(e);
     return undefined;
   }
+  mode = first.mode;
   const c = cfg.community;
   const status = c.configured
     ? html`<p class="small ${c.instance_connected ? 'ok-text' : 'warn-text'}">${icon('whatsapp', 13)} Grupo: <strong>${c.group_name || 'grupo de avisos'}</strong> · número ${c.instance_name || '—'} ${c.instance_connected ? '(conectado)' : '(desconectado: reconecte em Integrações › WhatsApp Lite)'}</p>`
@@ -467,7 +481,7 @@ export async function openCommunity(ids, ctx) {
     wide: true,
     submitLabel: 'Enviar para a comunidade',
     body: html`${status}
-      ${multi ? html`<div class="seg" role="group" aria-label="Formato da mensagem"><button type="button" class="btn small ${mode === 'juncao' ? 'active' : ''}" data-mode="juncao">Junção (uma mensagem)</button><button type="button" class="btn small ${mode === 'cartas' ? 'active' : ''}" data-mode="cartas">Uma mensagem por carta</button></div>` : ''}
+      ${first.mixed ? html`<div class="alert warn small">${first.reason} Cada carta sai na sua mensagem.</div>` : multi ? html`<div class="seg" role="group" aria-label="Formato da mensagem"><button type="button" class="btn small ${mode === 'juncao' ? 'active' : ''}" data-mode="juncao">Junção (uma mensagem)</button><button type="button" class="btn small ${mode === 'cartas' ? 'active' : ''}" data-mode="cartas">Uma mensagem por carta</button></div>` : ''}
       <div class="field full"><label for="ct-wa-text">Mensagem (pode editar antes de enviar)</label><textarea id="ct-wa-text" name="text" rows="14" required>${first.text}</textarea><small>O parceiro de onde veio a carta nunca aparece na mensagem.</small></div>
       <details class="ct-tpl"><summary>Modelo da mensagem${cfg.is_admin ? ' (o administrador salva o modelo padrão)' : ''}</summary>
         <textarea name="modelo" rows="9" data-nofocus>${tpl()}</textarea>
