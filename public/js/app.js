@@ -83,8 +83,10 @@ const NAV_GROUPS = () => [
   ['Contemplada', true, [
     ['contemplada/painel', 'Painel', 'painel', 'contemplada'],
     ['contemplada/ranking', 'Ranking', 'metas', 'contemplada'],
-    ...(['admin', 'gestor'].includes(state.user?.role) ? [['contemplada/parceiros', 'Parceiros', 'link', 'contemplada']] : []),
+    ['contemplada/simulador', 'Simulador', 'simulador', 'contemplada'],
+    ...(['admin', 'gestor'].includes(state.user?.role) ? [['contemplada/parceiros', 'Parceiros e coleta', 'link', 'contemplada']] : []),
     ['contemplada/compras', 'Compras', 'entrada', 'contemplada_compras'],
+    ...(state.user?.role === 'admin' ? [['contemplada/configuracoes', 'Configurações', 'configuracoes', 'contemplada']] : []),
   ]],
   ['Consórcios', true, [['administradoras', 'Administradoras', 'administradoras', 'administradoras'], ['planos', 'Planos', 'planos', 'planos']]],
   ['Administração', true, [['integracoes', 'Integrações', 'link', null], ['colaboradores', 'Colaboradores', 'colaboradores', 'colaboradores'], ['documentos', 'Central de documentos', 'documentos', 'documentos'], ['usuarios', 'Usuários', 'usuarios', 'usuarios'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes']]],
@@ -501,8 +503,8 @@ async function route() {
   if (key === 'financeiro') navKey = parts[1] ? `financeiro/${parts[1]}` : state.user.role === 'admin' && allowed('financeiro') ? 'financeiro' : 'financeiro/pagar';
   if (key === 'time') navKey = `time/${parts[1] || 'organograma'}`;
   if (key === 'comunicacao') navKey = `comunicacao/${parts[1] || 'inbox'}`;
-  // O simulador da contemplada abre pelo painel (e por Ferramentas)
-  if (key === 'contemplada') navKey = `contemplada/${['ranking', 'parceiros', 'compras'].includes(parts[1]) ? parts[1] : 'painel'}`;
+  // Cada página do módulo Contemplada tem o seu item no menu (o simulador também abre por Ferramentas)
+  if (key === 'contemplada') navKey = `contemplada/${['ranking', 'simulador', 'parceiros', 'compras', 'configuracoes'].includes(parts[1]) ? parts[1] : 'painel'}`;
   // Kit do especialista e manual da marca abrem pela tela Ferramentas; as etapas da integração, por Treinamentos
   if (key === 'integracao' && ['marca', 'kit'].includes(parts[1])) navKey = 'ferramentas';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));

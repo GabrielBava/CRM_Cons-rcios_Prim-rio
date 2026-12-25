@@ -440,7 +440,7 @@ async function sendToChat(db, instId, chat, text) {
     r = await evo(cfg, 'POST', `/message/sendText/${inst.instance_key}`, { number: to, text }, 20000);
   } catch (e) {
     if (to.endsWith('@g.us') && /group not found|not-authorized|forbidden|item-not-found/i.test(e.message)) {
-      throw badRequest(`O número "${inst.name}" não participa deste grupo (ou saiu dele). Em Contemplada › Parceiros › Configuração do módulo, cole o link de convite da comunidade e clique em Reconhecer.`);
+      throw badRequest(`O número "${inst.name}" não participa deste grupo (ou saiu dele). Em Contemplada › Configurações, cole o link de convite da comunidade e clique em Reconhecer.`);
     }
     throw e;
   }

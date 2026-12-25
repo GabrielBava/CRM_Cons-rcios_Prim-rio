@@ -668,7 +668,8 @@ function parseStatus(s) {
 /**
  * Bruto → carta: números, segmento, status e administradora; confiança de 0 a 100 conforme o que veio completo.
  * Administradora e segmento passam pela base de termos (do parceiro e gerais) para ficarem no padrão do CRM.
- * Sem crédito ou entrada (ou entrada maior que o crédito), a carta é rejeitada.
+ * Sem crédito ou entrada (ou entrada maior que o crédito), a carta é rejeitada; também a que não passa na dupla
+ * checagem dos valores (cont.crossCheck: parcela única abaixo de R$ 50, saldo ou CET impossíveis).
  */
 function normalizeItem(db, raw, src, adminCache) {
   if (!adminCache.rules) adminCache.rules = terms.load(db);
@@ -735,6 +736,8 @@ function normalizeItem(db, raw, src, adminCache) {
     t = null;
     confidence -= 20;
   }
+  const wrong = cont.crossCheck({ credit, entry, inst, term: t, balance, composite: !!composite });
+  if (wrong) return { ok: false, reason: wrong };
   const status = parseStatus(raw.status);
   const letter = {
     administrator_name: adminStd || null, administrator_id: admin?.id ?? null, segment, credit, down_payment: entry, term: t, installment: inst,
@@ -1111,6 +1114,11 @@ async function stepSource(db, cur, deadline, sessions) {
       if (ex.plan) cur.plan = ex.plan;
       if (n === 1 && ex.notes && ex.notes.length) log(`ajustes automáticos: ${ex.notes.join(' ')}`.slice(0, 700));
       if (ex.cards && (n === 1 || !ex.items.length)) log(`listagem: ${ex.cards.count} card(s) · ${ex.cards.links} com link`);
+      // Tabela incompleta: a página diz que tem mais linhas do que as lidas (sem navegação, as outras ficam de fora)
+      if (n === 1 && ex.doc && src.mode !== 'json') {
+        const pgi = tablesLib.pagingOf(ex.doc, { rows: ex.items.length });
+        if (pgi?.short) log(`a página diz que tem ${Math.max(pgi.total || 0, pgi.filtered || 0)} linha(s) e trouxe ${ex.items.length}${nav.limit > 1 ? ': a navegação segue as próximas páginas' : ': configure a navegação (etapa 5) ou a API (JSON) para ler as outras'}`);
+      }
       // A navegação sai da página lida (antes de abrir os cards, que pode passar para a execução seguinte)
       const nx = nav.follow && ex.items.length ? nextOf(src, nav, ex, res, cur.next, n) : null;
       pg = { n, url: res.url, items: ex.items, i: 0, nx };
@@ -1509,6 +1517,11 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
     };
   }
   out.items_found = ex.items.length;
+  // Tabela incompleta: a página diz que tem mais linhas (ou mais páginas) do que as lidas
+  if (src.mode !== 'json' && ex.doc) {
+    const p = tablesLib.pagingOf(ex.doc, { rows: ex.items.length });
+    if (p) out.paging = { ...p, advice: tablesLib.pagingAdvice(p, { origin: out.origin, nav: navigation(src).limit > 1, unit: listing ? 'carta(s)' : 'linha(s)' }) };
+  }
   out.notes = ex.notes || [];
   out.adjusted = !!ex.adjusted;
   out.effective = ex.adjusted ? ex.effective : null;
@@ -1622,6 +1635,36 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
  * uma prévia das cartas lidas com esse mapa (os termos e valores fixos já configurados entram também). Não grava nada:
  * a tela preenche o formulário; o usuário testa no site e salva.
  */
+// Como o campo foi achado no card (listagem) ou na tabela, em palavras para a tela
+const HOW_FIELD = {
+  nome: 'pelo nome no card', formato: 'pelo formato do valor', logo: 'pelo logo da administradora', 'cabeçalho': 'pelo nome da coluna',
+  'maior valor': 'o maior valor do card', link: 'o link do card', 'configuração': 'o caminho ou termo do formulário',
+};
+
+/**
+ * Tabela ou listagem: a que lê mais cartas com crédito e entrada. A tabela vence quando os cards achados são as próprias
+ * linhas dela (ou quando lê quase tantas cartas quanto os cards); a escolha do formulário desempata.
+ */
+function pickKind(tab, lst, hint) {
+  const tabRows = tab.ok ? tab.rows : 0;
+  const tabGood = tab.ok && !!tab.fields.credito && !!tab.fields.entrada;
+  const c = lst?.cards;
+  const lstGood = c ? Math.min(c.fields?.credito || 0, c.fields?.entrada || 0) : 0;
+  const rowsAsCards = !!c?.count && lst.nodes.every((n) => n.tag === 'tr');
+  if (hint === 'listagem' && lstGood >= Math.max(1, tabGood ? tabRows : 0) && !rowsAsCards) return 'listagem';
+  if (tabGood && (rowsAsCards || lstGood <= tabRows * 1.5)) return 'tabela';
+  if (lstGood >= 1 && !rowsAsCards) return 'listagem';
+  if (tab.ok) return 'tabela';
+  if (lstGood >= 1) return 'listagem';
+  return null;
+}
+
+/**
+ * Reconhecer campos (HTML anexado ou site): descobre se a página é tabela ou listagem, acha a tabela (ou os cards) e o
+ * campo de cada coluna, e monta o teste dos campos com tudo o que foi reconhecido (para validar com a tela do site):
+ * de onde vem cada campo, exemplos e a lista de cartas lidas. config: a configuração dos campos que o "Validar" aplica
+ * no formulário (o reconhecido mais o que o formulário já tinha nos outros campos). paging: aviso de tabela incompleta.
+ */
 async function recognizeSource(db, user, data = {}) {
   requireManage(user);
   const { partner, offline, src } = testConfig(db, data);
@@ -1638,34 +1681,123 @@ async function recognizeSource(db, user, data = {}) {
     out.error = `O site respondeu HTTP ${res.status}.`;
     return out;
   }
+  const url = offline ? src.url : res.url;
   const doc = hx.parseHtml(res.text);
-  const rec = tablesLib.recognize(doc, { itemPath: src.item_path || '', admins: knownAdmins(db), labels: FIELDS });
-  Object.assign(out, rec);
-  if (!rec.ok) return out;
-  // Prévia com o mapa reconhecido; o campo sem coluna fica com o termo ou o valor fixo que já estava configurado
-  const conf = parseJson(src.fields, {});
-  const fields = { ...rec.fields };
-  for (const [k, f] of Object.entries(conf)) {
-    if (!fields[k] && f && (f.term || f.value)) fields[k] = { ...(f.term ? { term: f.term } : {}), ...(f.value ? { value: f.value } : {}) };
-  }
-  out.keep = Object.keys(fields).filter((k) => !rec.fields[k]);
-  const trial = { ...src, mode: 'html', page_kind: 'tabela', item_path: rec.table_path, fields: JSON.stringify(fields) };
+  const admins = knownAdmins(db);
+  const hint = isListing(src) ? 'listagem' : 'tabela';
+  const tab = tablesLib.recognize(doc, { itemPath: hint === 'tabela' ? src.item_path || '' : '', admins, labels: FIELDS });
+  let lst = null;
   try {
-    const ex = extractItems(trial, res.text, { pageUrl: offline ? src.url : res.url });
+    lst = cardsLib.readListing(doc, { itemPath: hint === 'listagem' ? src.item_path || '' : '', pageUrl: url, labels: FIELDS, admins });
+  } catch {
+    lst = null;
+  }
+  const kind = pickKind(tab, lst, hint);
+  out.kind_hint = hint;
+  if (!kind) {
+    // Nem tabela nem cards: o aviso da tabela (ele explica a listagem e o HTML como o navegador mostra)
+    Object.assign(out, tab, { ok: false });
+    return out;
+  }
+  out.kind = kind;
+  const has = (f) => !!(f && (f.path || f.term || f.value));
+  const pick = (f) => Object.fromEntries(Object.entries({ path: f.path, term: f.term, regex: f.regex, value: f.value }).filter(([, v]) => v));
+  // Com o tipo trocado, os caminhos do formulário eram do outro tipo de página (coluna da tabela × trecho do card): ficam
+  // de fora, com o termo que dependia deles; o valor fixo e o termo sem caminho continuam
+  let conf = parseJson(src.fields, {});
+  const dropped = kind === hint ? [] : Object.keys(conf).filter((k) => conf[k]?.path);
+  if (dropped.length) {
+    conf = Object.fromEntries(Object.entries(conf).map(([k, f]) => [k, f && pick({ term: f.path ? '' : f.term, regex: f.path ? '' : f.regex, value: f.value })]));
+  }
+  // Configuração para validar: na tabela, o caminho (e o termo) reconhecido de cada campo, mantendo o termo, a expressão e o
+  // valor fixo que o formulário já tinha; os outros campos do formulário ficam como estão. Na listagem, os campos são
+  // reconhecidos em cada card (automático): ficam só os do formulário, que valem por cima.
+  const config = {};
+  let recognized = {};
+  if (kind === 'tabela') {
+    Object.assign(out, tab);
+    out.item_path = tab.table_path;
+    recognized = tab.fields;
+    for (const k of Object.keys(FIELDS)) {
+      const r = recognized[k];
+      const f = conf[k] || {};
+      if (r) config[k] = pick({ path: r.path, term: r.term || f.term, regex: r.term ? '' : f.regex, value: f.value });
+      else if (has(f)) config[k] = pick(f);
+    }
+    if (hint === 'listagem') out.notes = [`A página tem uma tabela com as cartas: o tipo de página passa a "Tabela" (cada linha da tabela é uma carta).`, ...(out.notes || [])];
+  } else {
+    out.item_path = lst.cards.path;
+    out.cards = lst.cards;
+    out.notes = [...(hint === 'tabela' ? ['As cartas estão em blocos (cards), não numa tabela: o tipo de página passa a "Listagem".'] : []), ...(lst.notes || [])];
+    out.fields = {};
+    for (const k of Object.keys(FIELDS)) if (has(conf[k])) config[k] = pick(conf[k]);
+  }
+  out.kind_changed = kind !== hint;
+  if (dropped.length) out.notes = [...(out.notes || []), `Os caminhos que estavam no formulário (${dropped.map((k) => FIELDS[k] || k).join(', ')}) eram do outro tipo de página e ficam de fora.`];
+  out.config = config;
+  out.keep = Object.keys(config).filter((k) => !recognized[k]);
+  // Teste dos campos com a configuração reconhecida: a lista das cartas lidas e de onde vem cada campo
+  const trial = { ...src, mode: 'html', page_kind: kind, item_path: out.item_path, fields: JSON.stringify(config) };
+  let ex = null;
+  try {
+    ex = extractItems(trial, res.text, { pageUrl: url, admins: kind === 'listagem' ? admins : [] });
+  } catch (e) {
+    out.preview = { items: 0, ok: 0, list: [], error: e.message };
+  }
+  const MAIN = tablesLib.MAIN;
+  if (ex) {
     const cache = new Map();
     const read = ex.items.map((raw) => ({ raw, n: normalizeItem(db, raw, trial, cache) }));
     out.preview = {
       items: read.length,
       ok: read.filter((x) => x.n.ok).length,
-      list: read.slice(0, 8).map(({ raw, n }) => ({
-        ok: n.ok, reason: n.reason || null, administradora: n.ok ? n.letter.administrator_name || raw.administradora || '' : raw.administradora || '',
+      list: read.slice(0, 200).map(({ raw, n }) => ({
+        ok: n.ok, reason: n.reason || null, codigo: raw.codigo || null, administradora: n.ok ? n.letter.administrator_name || raw.administradora || '' : raw.administradora || '',
         segmento: n.ok ? n.letter.segment : raw.segmento || '', credito: n.ok ? n.letter.credit : raw.credito || '', entrada: n.ok ? n.letter.down_payment : raw.entrada || '',
-        prazo: n.ok ? n.letter.term : raw.prazo || '', parcela: n.ok ? n.letter.installment : raw.parcela || '',
+        prazo: n.ok ? n.letter.term : raw.prazo || '', parcela: n.ok ? n.letter.installment : raw.parcela || '', saldo: n.ok ? n.letter.balance : raw.saldo || '',
+        parcelas: raw.parcelas || null, grupo: raw.grupo || null, cota: raw.cota || null, status: raw.status || null, link: raw.link || null,
       })),
     };
-  } catch (e) {
-    out.preview = { items: 0, ok: 0, list: [], error: e.message };
+    // Campo a campo: de onde veio (coluna, linha de grupo, nome no card…), o caminho ou termo, exemplos e quantas cartas tiveram valor
+    const total = ex.items.length;
+    const rows = [];
+    if (kind === 'tabela') {
+      let map = null;
+      try {
+        map = tablesLib.fieldMap(ex.doc, ex.nodes || [], ex.plan, config, ex.items, { labels: FIELDS, found: ex.term_found || {} });
+      } catch {
+        map = null;
+      }
+      for (const f of map?.fields || []) {
+        const col = tab.columns.find((c) => c.key === f.key);
+        const how = recognized[f.key]
+          ? f.key === 'link' ? 'link de cada linha' : tab.group?.key === f.key ? 'linha de grupo' : col ? (col.how === 'nome' ? 'pelo nome da coluna' : 'pelo formato dos valores') : 'termo fixo na coluna'
+          : null;
+        rows.push({ ...f, source: recognized[f.key] ? 'reconhecido' : 'formulário', how });
+      }
+    } else {
+      for (const k of Object.keys(FIELDS)) {
+        const withValue = ex.items.filter((it) => it[k]);
+        if (!withValue.length && !config[k]) continue;
+        const f = config[k] || {};
+        rows.push({
+          key: k, label: FIELDS[k], source: config[k] ? 'formulário' : 'automático', how: config[k] ? HOW_FIELD['configuração'] : HOW_FIELD[lst.cards.field_how?.[k]] || 'pelo nome no card',
+          where: config[k] ? (f.path ? 'carta' : f.term ? 'texto da carta' : 'valor fixo') : 'card', path: f.path || '', term: f.term || '', regex: f.regex || '', value: f.value || '',
+          filled: withValue.length, total, example: String(withValue[0]?.[k] || '').slice(0, 80), examples: tablesLib.examplesOf(withValue, k),
+          ...(ex.term_found?.[k] ? { term_found: ex.term_found[k] } : {}),
+        });
+      }
+    }
+    // Os campos principais que não vieram: aparecem no teste para ajustar
+    const got = new Set(rows.filter((r) => r.filled || r.value).map((r) => r.key));
+    if (got.has('parcelas')) ['parcela', 'prazo'].forEach((k) => got.add(k));
+    for (const k of MAIN) if (!got.has(k) && !rows.some((r) => r.key === k)) rows.push({ key: k, label: FIELDS[k], source: 'faltando', how: null, where: null, path: '', term: '', value: '', filled: 0, total, example: '', examples: [] });
+    out.field_rows = rows.sort((a, b) => Object.keys(FIELDS).indexOf(a.key) - Object.keys(FIELDS).indexOf(b.key));
+    if (kind === 'listagem') out.missing = MAIN.filter((k) => !got.has(k));
   }
+  // Tabela incompleta: a página diz que tem mais linhas (ou mais páginas) do que as lidas
+  const p = tablesLib.pagingOf(doc, { rows: kind === 'tabela' ? tab.rows : lst.cards.count });
+  if (p) out.paging = { ...p, advice: tablesLib.pagingAdvice(p, { origin: out.origin, nav: navigation(src).limit > 1, unit: kind === 'tabela' ? 'linha(s)' : 'carta(s)' }) };
   out.ok = true;
   return out;
 }

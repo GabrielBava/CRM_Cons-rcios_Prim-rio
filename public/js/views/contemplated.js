@@ -10,8 +10,9 @@ import {
 import * as partnersView from './contemplated-partners.js';
 import * as buyView from './contemplated-buy.js';
 import * as simView from './contemplated-sim.js';
+import * as configView from './contemplated-config.js';
 
-const PAGES = ['painel', 'ranking', 'simulador', 'parceiros', 'compras'];
+const PAGES = ['painel', 'ranking', 'simulador', 'parceiros', 'compras', 'configuracoes'];
 
 export async function show(view, { id, sub, params = {} } = {}) {
   const page = PAGES.includes(id) ? id : 'painel';
@@ -25,6 +26,7 @@ export async function show(view, { id, sub, params = {} } = {}) {
   if (page === 'parceiros') return partnersView.show(view, { cfg, params });
   if (page === 'compras') return buyView.show(view, { cfg, id: sub, params });
   if (page === 'simulador') return simView.show(view, { cfg, params });
+  if (page === 'configuracoes') return configView.show(view, { cfg });
   if (page === 'ranking') return rankingPage(view, cfg, params);
   return panelPage(view, cfg, params);
 }
@@ -37,6 +39,7 @@ export function tabs(cfg, active) {
     ['#/contemplada/simulador', 'Simulador', 'simulador'],
     ...(cfg.can_manage ? [['#/contemplada/parceiros', 'Parceiros e coleta', 'parceiros']] : []),
     ...(cfg.can_buy ? [['#/contemplada/compras', 'Compras', 'compras']] : []),
+    ...(cfg.is_admin ? [['#/contemplada/configuracoes', 'Configurações', 'configuracoes']] : []),
   ], active);
 }
 
@@ -371,7 +374,7 @@ async function rankingPage(view, cfg, params) {
       render(box, html`<div class="alert danger">${e.message}</div>`);
       return;
     }
-    render(box, html`<p class="muted small">${r.total} carta(s) disponível(is) de ${cfg.segments[segment].toLowerCase()} (sem as desatualizadas).</p>
+    render(box, html`<p class="muted small">${r.total} carta(s) disponível(is) de ${cfg.segments[segment].toLowerCase()} (sem as desatualizadas).${r.excluded ? html` <span class="warn-text" title="Dupla checagem dos valores: parcela única abaixo de R$ 50, parcela maior que o crédito, entrada abaixo de 1% do crédito, saldo devedor que não bate com parcela × prazo ou entrada + saldo abaixo do crédito">${r.excluded} com valores que não fecham ficaram de fora (erro do site).</span>` : ''}</p>
       <div class="ct-rank-grid">${r.lists.map((list) => html`<section class="ct-rank card">
         <header><h2>${list.title}</h2><small class="muted">${list.sub}</small></header>
         ${list.rows.length ? html`<ol class="ct-rank-list">${list.rows.map((l, i) => html`<li data-letter-row="${l.id}" tabindex="0">

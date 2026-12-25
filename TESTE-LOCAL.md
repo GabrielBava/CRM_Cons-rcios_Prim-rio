@@ -356,20 +356,30 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    teclado também mudam): a entrada e o CET de todas as cartas mudam, e o Ranking usa a mesma régua.
 2. **Junção manual:** marque duas cartas de imóvel e abra o carrinho: somas, fluxo "do mês X ao Y" e os avisos.
    **Junção automática:** crédito 500.000, entrada disponível e parcela máxima: as opções saem ordenadas por CET.
-3. **Simulador** (do carrinho ou em Ferramentas): escolha o cliente, confirme as cartas e **Gerar proposta**. Abra o link
+3. **Simulador** (do carrinho, na aba Simulador ou em Ferramentas): escolha o cliente. Na etapa 2, clique em **Imóvel**,
+   digite o crédito 250.000 (margem ±3%) e **Buscar cartas**: os cartões trazem as opções dentro do pedido (cota única
+   ou junção, a de menor CET primeiro), com a entrada, a parcela, o CET e o prazo. Troque para 500.000, a entrada de
+   **200 mil** (atalho) e a parcela 5.000: aparecem a cota única e as junções que fecham o valor. Com a entrada 20.000 e
+   a parcela 1.000, nada cabe e o aviso sugere aumentar a margem, a entrada ou as cartas por junção. **Usar esta** leva
+   a opção para o resumo; **Escolher as cartas na lista** continua com a escolha manual. Confirme e **Gerar proposta**. Abra o link
    numa janela anônima (o parceiro não aparece) e veja a proposta em **Propostas**.
 4. **Comunidade:** ícone do WhatsApp na carta → texto editável → **Disparar** (modo de teste: aparece como simulado) →
    o envio fica no histórico da carta. **Ranking:** as quatro listas de imóvel e de veículo.
-5. **Parceiros** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por JSON) e
-   o histórico das execuções. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
+   **Dupla checagem:** em Parceiros e coleta, **Carta manual** de veículo com crédito 80.000, entrada 20.000, prazo 60 e
+   parcela R$ 30: a carta aparece na lista do Painel, mas não no Ranking nem nos destaques (o Ranking diz "1 com valores
+   que não fecham ficaram de fora"), e o detalhe dela mostra "parcela abaixo de R$ 50 (erro do site)".
+5. **Parceiros e coleta** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por
+   JSON) e o histórico das execuções. No topo da lista, a **barra de filtro**: digite parte do nome ou do site de um
+   parceiro, escolha **Inativos** e troque a ordem (coleta mais recente, mais antiga ou nome): a contagem mostra "N de M
+   parceiros" e **Limpar filtro** volta à lista inteira. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
    (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
-   **Configuração do módulo** (comissão padrão, coleta diária, alerta de queda, aprovadores e comunidade; os alertas da
-   coleta vão só para o sino, sem e-mail).
+   **Contemplada › Configurações** (item próprio no menu e nas abas: comissão padrão, coleta diária, alerta de queda,
+   aprovadores e comunidade; os alertas da coleta vão só para o sino, sem e-mail).
    **Base de termos** (na mesma tela): em "Como os parceiros escrevem hoje", clique em **Criar termo** numa linha (ex.:
    "Gama Adm. (fictícia)" → "Administradora Gama (fictícia)") e salve: o aviso conta as cartas padronizadas e o filtro de
    administradora do Painel junta os nomes. No cartão de um parceiro, **+ Termo** cria um termo só dele (ex.: segmento
    "Linha amarela" → Veículo). Remover o termo devolve as cartas ao nome lido do site.
-   **Comunidade pelo link** (administrador, em Configuração do módulo): escolha o número, cole um link de convite
+   **Comunidade pelo link** (administrador, em Contemplada › Configurações): escolha o número, cole um link de convite
    qualquer no formato `https://chat.whatsapp.com/…` e clique em **Reconhecer**: no modo de teste, o CRM acha o grupo de
    avisos da comunidade de teste. **Escolher na lista** mostra "Comunidade › Avisos" primeiro e a comunidade em si
    desabilitada (não recebe mensagens). Com o WhatsApp Lite de verdade, um número fora da comunidade recebe a opção
@@ -431,11 +441,16 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    Teste") e, nele, **+ Configuração**: preencha o nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`). A
    caixa **Ativa** começa desmarcada (a configuração nova só entra na coleta depois de validada no site). Na etapa 3,
    **Colar HTML** com o exemplo abaixo (tabela com cabeçalho, parcelas juntas e grupo e cota na mesma coluna) e **Usar
-   este HTML**: no tipo Tabela, o CRM já **reconhece os campos** e, com o formulário vazio, preenche tudo: a tabela
+   este HTML**: o CRM já **reconhece os campos** e mostra o teste no fim do formulário (nada vai para o formulário antes
+   de validar): o tipo da página (Tabela), a tabela
    (`//table[@id="estoque"]`), o mapa (cada coluna, o nome na página, o campo do CRM, como foi ligado, o exemplo e o
    caminho; "Ágio" vira entrada, "Parcelas" com "120x R$ 1.500,00" vira parcelas juntas, "Ação" vira o link de cada
    linha) e a prévia (2 de 2 cartas válidas); grupo e cota saem da mesma coluna pelo termo fixo (`Grupo {valor}` e
-   `Cota {valor}`). O botão **Reconhecer campos** refaz a busca (no HTML anexado ou, sem ele, no site) e **Modelo padrão de
+   `Cota {valor}`). Clique em **Não validar**: aparece a coluna **Fiel?**; marque só a primeira linha (cada carta) e o
+   crédito e **Manter os marcados**: os outros campos ficam em branco e em amarelo na tabela dos campos, com o que foi
+   achado como lembrete. **Reconhecer campos** de novo e, agora, **Validar**: tudo vai para o formulário. **Tabela
+   incompleta:** cole o mesmo HTML com `<p>Mostrando 1 a 2 de 450 registros</p>` depois do `</table>`: o teste avisa "A
+   página diz que tem 450 linha(s), mas este HTML traz só 2." e explica o código-fonte (Ctrl+U). O botão **Reconhecer campos** refaz a busca (no HTML anexado ou, sem ele, no site) e **Modelo padrão de
    campos** lista os nomes que o CRM reconhece. Na tabela de campos, a coluna **Termo fixo** mostra um exemplo em cada
    campo (`R$ {valor}`, `{valor}x`…), "Como cada campo é lido" explica as colunas e "Mostrar a expressão avançada" mostra
    a coluna da expressão. **Testar no HTML anexado**: "De onde vem cada campo" mostra a coluna de cada campo e, no grupo e
@@ -465,7 +480,7 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    ```
    A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
    cada aprovador recebe Aprovar e Recusar; com `"email"` no corpo, o vendedor recebe a confirmação "Recebemos a sua carta").
-   Aviso no grupo: em Parceiros › Configuração do módulo › **Aviso das cartas da LP no WhatsApp**, escolha o número do
+   Aviso no grupo: em Contemplada › Configurações › **Aviso das cartas da LP no WhatsApp**, escolha o número do
    WhatsApp Lite (no modo de teste, conecte com **Simular leitura** do QR Code), cole um link de convite, **Reconhecer**, **Enviar
    mensagem de teste** e **Salvar configuração**. O envio seguinte pelo terminal aparece em Integrações › Avisos por
    WhatsApp ("Carta oferecida pela LP") e no histórico da compra (**Aviso no WhatsApp**).
