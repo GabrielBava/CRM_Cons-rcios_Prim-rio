@@ -534,3 +534,57 @@ Para o formulário da LP onde o dono da carta oferece a cota à Vero (outro dom�
 ### 22.7 Testes
 
 `test/api.test.js` (os testes "Tela Contemplada"): site de teste local com login por formulário (senha errada primeiro) e API JSON com token; Testar sem gravar; rede local recusada sem `CONT_ALLOW_LOCAL`; coleta com normalização, administradora ligada à do CRM e a mesma carta em dois parceiros mostrada uma vez; nova coleta sem duplicar (só a carta que mudou conta como alterada) e carta que saiu do site; queda brusca e site fora do ar (segunda tentativa, dado desatualizado, nada apagado) com o aviso só no sino (nenhum e-mail); base viva (a carta que saiu do site sai do estoque e a proposta com ela responde 404); ativar com validação (recusada com o motivo, desativada não coleta, ativada pelo PATCH e pelo botão), desativar (cartas desatualizadas) e apagar o parceiro (cartas, coletas e configurações; a carta manual fica sem o parceiro); agendamento (`/api/cron/contempladas` com e sem o segredo, uma coleta por dia, continuação); painel, filtros, comissão, destaques e ranking; junção manual e automática; proposta com o cliente (sem o parceiro na página); comunidade (texto, grupos com o tipo, link de convite, a comunidade trocada pelo grupo de avisos, modo de teste, permissões) e, no teste do WhatsApp Lite com o conector simulado, o convite expirado, o número fora da comunidade, entrar pelo link e o aviso de administrador; base de termos (limpeza automática, termos gerais e do parceiro, estoque refeito, coleta seguinte sem duplicar, carta manual e remoção); LP de compra (armadilha, limite por IP, e-mails de aprovação com o extrato e os botões, aprovação e recusa pelo link e pela tela, confirmação ao vendedor com o limite por endereço, aviso no grupo do WhatsApp em modo de teste com a configuração, o teste e o texto sem telefone nem e-mail); proposta de compra, aceite e etapas; leitor de extrato por texto (padrões) e por PDF (IA com o Gemini simulado). O teste da listagem usa um site local com cards (nomes dos campos, entrada antiga riscada, "Anúncio", link "Ver cota" e favoritar `#`), a página de cada card (grupo, cota e saldo; reaproveitada na coleta seguinte; retomada quando o tempo acaba no meio da abertura), a URL base (`?page=N` até a página vazia; o endereço de uma página virando a base; erro sem a URL), outra vitrine sem links (código `#EMB-0001`, "120x R$", administradora pela imagem, cota em negociação como reservada) e a listagem numa tabela (nomes pelo cabeçalho), além da parcela composta (média ponderada e maior prazo), da composição no detalhe da carta e do crédito por segmento nos destaques. O teste do scraper usa um site local com tabela sem `<tbody>` e XPath copiado do Chrome (todas as linhas, campos com `//`), "Próxima" até o botão desativado, "Carregar mais" com o trecho seguinte em JSON, rolagem por `rel="next"`, página ASP.NET com `__doPostBack` e botão só de JavaScript (aviso); HTML anexado (guardado limpo, testado sem o site, fora da lista, removido) e Testar acesso (login por formulário com a senha errada e a certa). O teste das tabelas usa um site local com dados fictícios: o modelo padrão (nomes de coluna), reconhecer no HTML anexado e no site (tabela com `thead`, link de cada linha sem o WhatsApp, linhas de grupo como segmento, títulos numa tabela separada, página sem tabela e o 400 do JSON), o XPath da tabela como carta, o mapa de onde vem cada campo (coluna, grupo, texto da carta e colunas livres), o termo fixo (`R$ {valor}`, `{valor}x`, `Grupo {valor}` e o valor fixo como reserva), grupo e cota com o nome na célula, as validações do termo e a coleta com o XPath da tabela. Também: o reconhecimento com o tipo trocado (os caminhos do outro tipo ficam de fora, com a nota) e com o mesmo tipo (os campos do formulário ficam), a listagem com caminhos de tabela no formulário, a tabela incompleta (450 linhas anunciadas e 100 no HTML, com o aviso), a dupla checagem (as regras, a normalização, a carta manual com parcela de R$ 30 fora do ranking, dos destaques e da junção automática, com o motivo no detalhe) e as sugestões do simulador (cota única exata, junção exata, as mais próximas e as que passam da entrada).
+
+## 23. Vero Academy (treinamentos com login único)
+
+O item **Treinamentos** do menu abre o Vero Academy numa nova guia, já logado com a conta do CRM. O Academy é a plataforma de treinamentos da Vero: trilhas, apostilas, avaliações e dúvidas.
+
+**Quem está logado no CRM.** O CRM assina um token com quem é a pessoa: e-mail, nome, perfil, equipe, equipes que lidera e cargo.
+- O token vale 60 segundos e uma única vez.
+- O Academy confere a assinatura com o segredo compartilhado e abre a sessão.
+- Só abre para quem está ativo e tem o módulo **Treinamentos** (Usuários › módulos).
+- O perfil segue o CRM a cada entrada: administrador vira administrador, gestor vira líder, e especialista e leitura viram colaborador.
+- Administradores e líderes confirmam a verificação em duas etapas do Academy.
+
+**Cadastro espelhado.** O Academy é só para colaboradores internos e usa o cadastro daqui:
+- **Equipes:** cada equipe do CRM existe no Academy com o mesmo nome. Renomear aqui renomeia lá.
+- **Liderança:** o líder da equipe aqui é líder da mesma equipe lá. Ele acompanha o progresso, as validações e as dúvidas do time.
+- **Cargo:** o cargo daqui filtra as trilhas recomendadas lá.
+- **Na hora:** ao salvar um usuário ou uma equipe, o CRM avisa o Academy (`POST {ACADEMY_URL}/api/integracoes/crm/usuarios`).
+- **Desativar:** desativar alguém aqui, ou tirar o módulo Treinamentos dessa pessoa, tranca o acesso no Academy na hora. O histórico de aprendizagem fica guardado. Reativar aqui libera de novo.
+- **Conferência:** o Academy busca a lista completa (`GET /api/integracoes/academy/usuarios`) a cada 6 horas e quando o administrador de lá clica em **Atualizar do CRM**. Pessoas novas aparecem lá antes do primeiro acesso, para já receberem trilhas.
+- Se o Academy estiver fora do ar, o CRM salva normalmente; a conferência acerta depois.
+
+**Quem não está logado no CRM.** Vai para a tela inicial do site, a LP de consórcios (`/lp/`, ou o endereço de `ACADEMY_SEM_LOGIN_URL`).
+
+**Quem tenta abrir o Academy por fora.** O Academy manda de volta para `GET /api/academy/abrir` do CRM:
+- com sessão no CRM, a pessoa entra;
+- sem sessão, cai na LP.
+
+No Academy, e-mail e senha valem só como acesso de emergência de administradores.
+
+**Senha provisória.** Quem ainda está com a senha provisória troca primeiro no CRM.
+
+**Avisos.**
+- O Academy envia ao sino do CRM os avisos de cada pessoa por `POST /api/integracoes/academy/notificacoes`. São avisos como nova dúvida de colaborador (para o líder da área e os administradores), prazos, avaliações e certificados.
+- O item Treinamentos mostra quantos avisos ainda não foram vistos.
+- Clicar num aviso abre o Academy no ponto certo (por exemplo, na dúvida, para responder).
+- Abrir o Academy pelo menu marca os avisos dele como vistos.
+
+**Configuração na Vercel.** Em Settings › Environment Variables, marque Production e Preview e, depois, faça Redeploy nos dois projetos.
+
+| Projeto | Variável | Valor |
+| --- | --- | --- |
+| CRM | `ACADEMY_URL` | endereço do Academy (ex.: `https://academy.veroconsorciosbr.com.br`) |
+| CRM | `CRM_ACADEMY_SECRET` | segredo gerado uma vez: `openssl rand -base64 48` |
+| CRM (opcional) | `ACADEMY_SEM_LOGIN_URL` | para onde vai quem não está logado no CRM (padrão `/lp/`) |
+| Academy | `CRM_URL` | endereço deste CRM (ex.: `https://crm.veroconsorciosbr.com.br`) |
+| Academy | `CRM_ACADEMY_SECRET` | **o mesmo valor** cadastrado no CRM |
+
+Sem essas variáveis, o item Treinamentos continua abrindo os materiais internos do CRM, como antes.
+
+**Segurança.**
+- O segredo nunca trafega. Dele saem chaves separadas: uma para assinar o login, uma para os avisos e uma para o cadastro (as duas últimas enviadas só por HTTPS).
+- O destino depois do login é sempre um caminho dentro do Academy, sem redirecionamento para outros sites.
+- Contas desligadas no Academy continuam bloqueadas.
+- Cada entrada fica registrada na auditoria do Academy.

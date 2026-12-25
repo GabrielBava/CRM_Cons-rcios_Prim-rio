@@ -119,6 +119,10 @@ de especialistas cabem bem; se forem muitos números, suba o plano para 2 GB no 
 > das R1 e Google Drive), siga [`deploy/n8n/LEIA-ME.md`](../n8n/LEIA-ME.md). O instalador do n8n usa este mesmo conector.
 > No CRM, o ligar e desligar continua igual.
 
+> **Vero Academy na mesma VPS (opcional):** a plataforma de treinamentos aberta pelo menu **Treinamentos** do CRM pode
+> rodar nesta mesma VPS, atrás do mesmo Caddy, sem desligar o WhatsApp. O passo a passo fica no repositório da Academy:
+> `docs/VPS-LOCAWEB.md` (github.com/GabrielBava/GLB_HubClass). Recomendado: VPS de 2 GB.
+
 ## Começar do zero (zerar a VPS)
 
 1. **Painel da Locaweb:** na VPS, use a opção de **reinstalar o sistema operacional** e escolha **Ubuntu 24.04**.
@@ -142,11 +146,13 @@ de especialistas cabem bem; se forem muitos números, suba o plano para 2 GB no 
 | `vero-whatsapp reiniciar` | Reinicia o conector (o WhatsApp continua conectado) |
 | `vero-whatsapp dados` | Mostra o endereço e a chave para o CRM (e o login do n8n, se instalado) |
 | `vero-whatsapp registros-n8n` | Registros do n8n ao vivo, se instalado (Ctrl+C para sair) |
+| `vero-whatsapp registros-academy` | Registros da Vero Academy ao vivo, se instalada (Ctrl+C para sair) |
 | `vero-whatsapp diagnostico` | Confere números, webhook do CRM, últimas mensagens e erros (sem mostrar a chave nem os números completos) |
 
 - **Reiniciar a VPS:** o conector volta sozinho.
 - **Mudar algo ou corrigir o domínio:** rode `sudo DOMINIO=... bash instalar.sh` de novo. A chave, as senhas e os
-  números conectados são mantidos. Com o n8n instalado, ele também é mantido (e o aviso do conector para ele).
+  números conectados são mantidos. Com o n8n instalado, ele também é mantido (e o aviso do conector para ele). Com a
+  Vero Academy instalada, ela e o endereço dela também são mantidos.
 - **Versão fixa:** a versão do conector é a **v2.3.8**. A partir da 2.4, a Evolution API passou a exigir a ativação
   de uma licença; confira isso antes de atualizar.
 - **Arquivos:** ficam em `/opt/vero-whatsapp`. O `.env` guarda a chave do conector e a senha do banco: não publique

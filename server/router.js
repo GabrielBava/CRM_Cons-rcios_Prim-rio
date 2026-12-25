@@ -40,6 +40,7 @@ const meetings = require('./services/meetings');
 const contemp = require('./services/contemplated');
 const contColl = require('./services/contemplated-collect');
 const contBuy = require('./services/contemplated-buy');
+const academy = require('./services/academy');
 
 function createRouter(db) {
   const routes = [];
@@ -55,6 +56,8 @@ function createRouter(db) {
   add('POST', '/api/setup', ({ req, res, body }) => auth.setup(db, req, res, body), { public: true });
   add('POST', '/api/login', ({ req, res, body }) => auth.login(db, req, res, body), { public: true });
   add('POST', '/api/logout', ({ req, res }) => auth.logout(db, req, res), { public: true });
+  // Menu Treinamentos: abre o Vero Academy já logado (sem sessão no CRM, leva à LP de consórcios)
+  add('GET', '/api/academy/abrir', ({ req, res, query }) => academy.open(db, req, res, query), { public: true });
 
   /* ---------- Integrações externas (autenticação por token da integração) ---------- */
   add('POST', '/api/integracoes/discadora/eventos', ({ req, body }) => {
@@ -73,6 +76,9 @@ function createRouter(db) {
     const integ = integrations.authenticate(db, 'api_leads', req);
     return { resultados: inbound.receiveLeads(db, integ, body) };
   }, { integration: true });
+  // Avisos do Vero Academy para o sino do CRM (autenticação pelo segredo compartilhado CRM_ACADEMY_SECRET)
+  add('POST', '/api/integracoes/academy/notificacoes', ({ req, body }) => academy.receiveNotifications(db, req, body), { integration: true });
+  add('GET', '/api/integracoes/academy/usuarios', ({ req }) => academy.listPeople(db, req), { integration: true });
   add('POST', '/api/integracoes/whatsapp/mensagens', ({ req, body }) => {
     const integ = integrations.authenticate(db, 'whatsapp', req);
     return { resultados: inbound.receiveMessages(db, integ, body) };
@@ -798,10 +804,19 @@ function createRouter(db) {
 
   /* ---------- Administração ---------- */
   add('GET', '/api/usuarios', ({ user }) => admin.listUsers(db, user));
-  add('POST', '/api/usuarios', ({ user, body }) => ({ id: admin.saveUser(db, user, body) }));
+  add('POST', '/api/usuarios', async ({ user, body }) => {
+    const id = admin.saveUser(db, user, body);
+    await academy.pushPeople(db, [id]); // Vero Academy: perfil, equipe, cargo e desativação valem lá na hora
+    return { id };
+  });
   add('GET', '/api/permissoes', ({ user }) => admin.permissionsMatrix(db, user));
   add('GET', '/api/equipes', () => admin.listTeams(db));
-  add('POST', '/api/equipes', ({ user, body }) => ({ id: admin.saveTeam(db, user, body) }));
+  add('POST', '/api/equipes', async ({ user, body }) => {
+    const before = body.id ? db.prepare('SELECT leader_id FROM teams WHERE id = ?').get(Number(body.id)) : null;
+    const id = admin.saveTeam(db, user, body);
+    await academy.pushTeam(db, id, before && before.leader_id); // Vero Academy: nome da equipe e liderança
+    return { id };
+  });
   add('POST', '/api/opcoes', ({ user, body }) => ({ id: admin.saveOption(db, user, body) }));
   add('GET', '/api/produtos', () => admin.listProducts(db));
   add('POST', '/api/produtos', ({ user, body }) => ({ id: admin.saveProduct(db, user, body) }));
