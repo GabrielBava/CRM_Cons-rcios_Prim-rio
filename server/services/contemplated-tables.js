@@ -70,7 +70,7 @@ const spanOf = (c) => Math.max(1, Math.min(50, parseInt(c.attrs?.colspan, 10) ||
 const widthOf = (tr) => cellsOf(tr).reduce((t, c) => t + spanOf(c), 0);
 const cellText = (c) => hx.squash(hx.textOf(c));
 const bare = (f) => String(f || '').replace(/^[\s•·|*:-]+|[\s:–—|•·*.!-]+$/g, '');
-const labelAttr = (c) => hx.squash(c.attrs?.['data-label'] || c.attrs?.['data-title'] || c.attrs?.['data-th'] || c.attrs?.['data-column'] || c.attrs?.['data-header'] || '');
+const labelAttr = (c) => hx.squash(c.attrs?.['data-label'] || c.attrs?.['data-title'] || c.attrs?.['data-th'] || c.attrs?.['data-column'] || c.attrs?.['data-col'] || c.attrs?.['data-header'] || '');
 
 /** Linhas da tabela (sem as das tabelas que estão dentro dela). */
 function ownRows(table) {
@@ -364,13 +364,16 @@ function recognize(doc, { itemPath = '', admins = [], labels = {} } = {}) {
     else if (half(col, 'admin')) set(col, 'administradora', 'formato');
     else if (half(col, 'seg') && !half(col, 'money')) set(col, 'segmento', 'formato');
     else if (half(col, 'status')) set(col, 'status', 'formato');
-    else if (half(col, 'terms') && !col.money) set(col, 'prazo', 'formato');
+    else if (half(col, 'terms') && !col.money && !taken.has('parcelas')) set(col, 'prazo', 'formato');
   }
   // 3) Valores em R$ sem nome: o maior é o crédito; depois, a entrada e a parcela (cada uma menor que a anterior)
   const free = cols.filter((c) => !c.key && !c.dup && half(c, 'money') && c.values.length).sort((a, b) => median(b.values) - median(a.values));
   const med = (k) => (taken.get(k)?.values.length ? median(taken.get(k).values) : null);
   for (const k of ['credito', 'entrada', 'parcela']) {
     if (taken.has(k)) continue;
+    // As parcelas juntas ("120x 1.500,00") já trazem a parcela: outra coluna em reais sem nome conhecido (ex.: taxa de
+    // transferência, avaliação) não vira parcela
+    if (k === 'parcela' && taken.has('parcelas')) continue;
     const limit = k === 'entrada' ? med('credito') : k === 'parcela' ? med('entrada') ?? med('credito') : null;
     const c = free.find((x) => !x.key && (limit == null || median(x.values) < limit));
     if (c) set(c, k, 'formato');
@@ -378,14 +381,15 @@ function recognize(doc, { itemPath = '', admins = [], labels = {} } = {}) {
   if (cols.some((c) => c.how === 'formato')) notes.push('Colunas sem nome reconhecido foram ligadas pelo formato dos valores: confira no mapa.');
   // Campos: o caminho da coluna dentro de cada linha
   const fields = {};
-  for (const c of cols) if (c.key) fields[c.key] = { path: cellPathFor(data, c.n) };
-  // Grupo e cota escritos com o nome na célula ("Grupo 1234 · Cota 12"): cada um sai pelo termo fixo, na coluna onde aparecem
+  // Com o nome da coluna junto (dupla validação: na coleta, o campo confere a coluna pelo nome)
+  for (const c of cols) if (c.key) fields[c.key] = { path: cellPathFor(data, c.n), ...(c.header ? { col: c.header } : {}) };
+  // Grupo e cota escritos com o nome na célula ("Grupo 1234 · Cota 12"): cada um sai pelo termo de procura, na coluna onde aparecem
   for (const [k, word] of [['grupo', 'Grupo'], ['cota', 'Cota']]) {
     const col = cols.find((c) => half(c, `${k}Lab`));
     const own = taken.get(k);
     if (!col || (own && own !== col)) continue;
     const term = `${word}${half(col, `${k}Colon`) ? ':' : ''} {valor}`;
-    fields[k] = { path: cellPathFor(data, col.n), term };
+    fields[k] = { path: cellPathFor(data, col.n), ...(col.header ? { col: col.header } : {}), term };
     col.labeled = { ...(col.labeled || {}), [k]: term };
   }
   for (const c of cols.filter((x) => x.labeled)) {
@@ -420,7 +424,7 @@ function recognize(doc, { itemPath = '', admins = [], labels = {} } = {}) {
   if (!head.source) notes.push('A tabela não tem nomes nas colunas: os campos foram ligados pelo formato dos valores. Confira no mapa e acerte o que faltar.');
   const has = (k) => !!fields[k] || ((k === 'prazo' || k === 'parcela') && !!fields.parcelas);
   const missing = MAIN.filter((k) => !has(k));
-  if (missing.length) notes.push(`Sem coluna para: ${missing.map(label).join(', ')}. Use o "Termo fixo" ou o "Valor fixo" desses campos, se o dado estiver em outra coluna ou não estiver na página.`);
+  if (missing.length) notes.push(`Sem coluna para: ${missing.map(label).join(', ')}. Use o "Termo de procura" ou o "Valor fixo" desses campos, se o dado estiver em outra coluna ou não estiver na página.`);
   return {
     ok: true,
     table_path: tablePath(doc, table),
@@ -540,6 +544,146 @@ function fieldMap(doc, nodes, plan, fields, items, { labels = {}, found = {} } =
   return { fields: out, free_columns: free, header_source: head?.source || null, columns: info ? info.width : null };
 }
 
+/** A tabela da página com mais nomes de coluna reconhecidos, mesmo sem linhas de dados: { path, names } ou null. */
+function headerTable(doc) {
+  let best = null;
+  for (const t of safeNodes('//table', doc) || []) {
+    const head = headerOf(t, rowsOf(t), doc);
+    const score = head.names.filter((n) => headerField(n)).length;
+    if (score >= 2 && (!best || score > best.score)) best = { path: tablePath(doc, t), names: head.names, score };
+  }
+  return best;
+}
+
+/* ------------------------- Dupla validação pelo nome da coluna ------------------------- */
+
+const sameHead = (a, b) => !!headText(a) && headText(a) === headText(b);
+// Campos de parcela que dividem a mesma coluna ("Parcelas" com "120 x R$ 1.500,00" dá o prazo e a parcela)
+const FAMILY = ['parcela', 'parcelas', 'prazo'];
+const MONEY_KEYS = ['credito', 'entrada', 'parcela', 'saldo'];
+
+/**
+ * Coluna pelo nome (1, 2, 3…): a de nome igual (sem diferença de acento, maiúscula ou "(R$)") e, sem ela, a única cujo
+ * nome liga ao mesmo campo do modelo ("Crédito" ↔ "Valor do crédito"). names: os nomes das colunas (posição 0 = coluna 1).
+ */
+function columnByName(names, col, key) {
+  const exact = (names || []).findIndex((n) => sameHead(n, col));
+  if (exact >= 0) return exact + 1;
+  const k = headerField(col) || key;
+  const same = (names || []).map((n, i) => (n && headerField(n) === k ? i + 1 : 0)).filter(Boolean);
+  return same.length === 1 ? same[0] : null;
+}
+/** Colunas cujo nome liga ao campo (as de parcela valem entre si quando o campo não tem coluna própria). */
+function columnsFor(names, key) {
+  const own = names.map((n, i) => (n && headerField(n) === key ? i + 1 : 0)).filter(Boolean);
+  if (own.length || !FAMILY.includes(key)) return own;
+  return names.map((n, i) => (n && FAMILY.includes(headerField(n)) ? i + 1 : 0)).filter(Boolean);
+}
+/** Os valores da coluna servem para o campo? (valores em reais, parcelas "120 x 1.500" ou prazo com número) */
+function fitsField(key, texts) {
+  const filled = texts.filter(Boolean);
+  if (!filled.length) return false;
+  const share = (fn) => filled.filter(fn).length / filled.length;
+  if (MONEY_KEYS.includes(key)) return share((t) => cards.hasMoney(t) || /\d{3,}|\d[.,]\d/.test(t)) >= 0.5;
+  if (key === 'parcelas' || key === 'prazo') return share((t) => /\d/.test(t)) >= 0.5;
+  return true;
+}
+/** O mesmo caminho na coluna n: td[3] → td[5], td[3]/span → td[5]/span; outro formato vira o caminho da célula. */
+function withColumn(path, n, data) {
+  const p = String(path || '').trim();
+  const m = /^(\.\/)?(td|th|\*)\[\d+\]/.exec(p);
+  return m ? `${m[1] || ''}${m[2]}[${n}]${p.slice(m[0].length)}` : cellPathFor(data, n);
+}
+
+/**
+ * Dupla validação dos campos da tabela: confere o caminho (XPath) de cada campo pelo nome da coluna onde ele cai na página
+ * lida. Com o nome da coluna informado no campo (col), vale a coluna desse nome; sem ele, o nome da coluna tem de combinar
+ * com o campo ("Entrada" não serve para o crédito). Quando o caminho cai em outra coluna (ex.: o HTML salvo do navegador
+ * tem uma coluna de seleção a mais, que a página do site não tem) ou não acha nada, o campo passa para a coluna certa
+ * pelo nome, se os valores dela servem para o campo. O campo só com o nome da coluna (sem caminho) é lido por ele.
+ * Devolve null (sem tabela com nomes nas colunas) ou { fields, changed, checks: { campo: { status, column, header,
+ * from?, from_header?, col? } }, notes }. status: ok · trocada · pelo nome · sem coluna · sem nome · conferir.
+ */
+function checkColumns(doc, nodes, plan, fields, { labels = {} } = {}) {
+  const label = (k) => labels[k] || k;
+  const row = (nodes || []).find((n) => n && n.tag === 'tr');
+  const table = row ? closest(row, ['table']) : null;
+  if (!table) return null;
+  const info = rowsOf(table);
+  const head = headerOf(table, info, doc);
+  const names = head.names || [];
+  if (!names.some(Boolean)) return null;
+  const data = (head.row ? info.data.filter((tr) => tr !== head.row) : info.data).slice(0, 30);
+  const texts = (n) => data.map((tr) => {
+    const c = grid(tr)[n - 1];
+    return c ? cellText(c) : '';
+  });
+  const out = { ...fields };
+  const checks = {};
+  const notes = [];
+  let changed = false;
+  for (const [k, f] of Object.entries(fields || {})) {
+    if (!f || k === 'link' || !(f.path || f.col)) continue;
+    const pf = plan?.fields?.[k];
+    if (pf && pf.how === 'pagina') continue;
+    // Onde o caminho cai na primeira carta
+    let hit = null;
+    if (f.path) {
+      let res = null;
+      try {
+        res = pf?.how === 'dentro' ? hx.xpathInside(pf.path, row) : hx.xpath(pf ? pf.path : f.path, row);
+      } catch {
+        res = null;
+      }
+      const node = Array.isArray(res) && res.length ? res[0] : null;
+      const el = node ? hx.elementOf(node) : null;
+      // Linha de grupo ou valor fora da linha: não é uma coluna da tabela
+      if (el && !isInside(el, row)) continue;
+      hit = el ? columnOf(node, row) : null;
+    }
+    const hitName = hit ? names[hit - 1] || '' : '';
+    let target = null;
+    let ok = false;
+    if (f.col) {
+      target = columnByName(names, f.col, k);
+      ok = !!hit && target === hit;
+    } else {
+      const hk = headerField(hitName);
+      ok = !!hit && !!hk && (hk === k || (FAMILY.includes(k) && FAMILY.includes(hk)));
+      if (!ok && hitName) {
+        const cands = columnsFor(names, k);
+        target = cands.length === 1 ? cands[0] : null;
+      } else if (!hit) {
+        const cands = columnsFor(names, k);
+        target = cands.length === 1 ? cands[0] : null;
+      }
+    }
+    const info1 = { col: f.col || null, column: hit, header: hitName };
+    if (ok) {
+      checks[k] = { ...info1, status: 'ok' };
+      continue;
+    }
+    if (target && target !== hit && fitsField(k, texts(target))) {
+      out[k] = { ...f, path: f.path ? withColumn(f.path, target, data) : cellPathFor(data, target) };
+      changed = true;
+      checks[k] = { col: f.col || null, column: target, header: names[target - 1] || '', status: f.path ? 'trocada' : 'pelo nome', ...(hit ? { from: hit, from_header: hitName } : {}) };
+      if (f.path) {
+        notes.push(`Dupla validação — ${label(k)}: ${hit ? `o XPath cai na coluna ${hit}${hitName ? ` ("${hitName}")` : ''}` : 'o XPath não acha nada'} nesta página; lida a coluna ${target} ("${names[target - 1]}") pelo nome.`);
+      }
+      continue;
+    }
+    if (f.col && !target) {
+      checks[k] = { ...info1, status: 'sem coluna' };
+      notes.push(`Dupla validação — ${label(k)}: a coluna "${f.col}" não está nesta página${hit ? '; vale o XPath' : ''}.`);
+    } else if (!hitName) checks[k] = { ...info1, status: 'sem nome' };
+    else {
+      checks[k] = { ...info1, status: 'conferir' };
+      if (f.col) notes.push(`Dupla validação — ${label(k)}: o XPath cai na coluna "${hitName}", não em "${f.col}"; os valores da coluna "${f.col}" não servem para o campo, então vale o XPath.`);
+    }
+  }
+  return { fields: out, changed, checks, notes, names };
+}
+
 /* ------------------------- Tabela incompleta (paginação) ------------------------- */
 
 // Programas de tabela que mostram as linhas por páginas no navegador (o HTML copiado pelo F12 traz só a página da tela)
@@ -655,4 +799,4 @@ function pagingAdvice(p, { origin = 'html', nav = false, unit = 'linha(s)' } = {
   return { level: p.short && !(nav && !fromHtml) ? 'danger' : 'warn', title, tips };
 }
 
-module.exports = { MODEL, MAIN, headerField, recognize, fieldMap, tableRows, dataRows, rowsOf, columnOf, examplesOf, pagingOf, pagingAdvice };
+module.exports = { MODEL, MAIN, headerField, recognize, fieldMap, tableRows, dataRows, rowsOf, columnOf, examplesOf, pagingOf, pagingAdvice, checkColumns, columnByName, headerTable };

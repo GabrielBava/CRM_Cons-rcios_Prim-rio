@@ -2588,6 +2588,13 @@ td.center, th.center { text-align: center; }
 .ct-fields:not(.with-regex) .ct-rx { display: none; }
 .ct-fields input::placeholder { color: color-mix(in srgb, var(--text-muted) 70%, transparent); }
 .ct-rx-toggle { margin: 6px 0 0; }
+/* Nome da coluna (dupla validação): só na tabela da página HTML */
+.ct-fields .ct-colname[hidden] { display: none; }
+.ct-fields th.ct-colname small { white-space: nowrap; }
+/* Fonte de dados da página no resultado do teste */
+.ct-data-src p { margin: 0 0 4px; }
+.ct-data-src p:last-child { margin-bottom: 0; }
+.ct-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; margin: 2px 4px 2px 0; border-radius: 99px; border: 1px solid var(--border-soft); background: var(--pill-bg); font-size: var(--fs-xs); }
 .ct-fields-help ul { margin: 2px 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .ct-fields-help code, .ct-map code, .ct-rec code { font-size: var(--fs-xs); word-break: break-all; }
 /* Reconhecer campos (tabela) e o mapa de onde vem cada campo */
