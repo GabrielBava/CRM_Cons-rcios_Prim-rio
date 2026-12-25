@@ -7,7 +7,8 @@
  * fica cifrado e nunca volta para a tela. A validade depende da configuração escolhida na Meta; se houver data, o CRM avisa antes.
  *
  * O que ele faz:
- *  - Busca comentários dos nossos posts e DMs (a cada 5 minutos com o CRM em uso, ao abrir a tela e no botão "Buscar agora") e entrega
+ *  - Busca comentários dos nossos posts e DMs (a cada 5 minutos com o CRM em uso, ao abrir a tela, no botão "Buscar agora" e, com a
+ *    busca 24 horas ligada, também com o CRM fechado: server/services/relogio.js) e entrega
  *    para a Interação do Perfil, com as mesmas regras de gatilho, triagem e pedido para sair.
  *  - Envia só o que uma pessoa aprovou e mandou enviar. A Meta não permite DM para quem nunca nos procurou, então o Caçador e o
  *    Garimpo continuam pelo aplicativo.
@@ -18,6 +19,7 @@ const { getSetting, setSetting } = require('../db');
 const { audit } = require('../core');
 const { HttpError, badRequest, conflict, notFound, nowIso, sealSecret, openSecret } = require('../util');
 const { guard } = require('./engenharia');
+const relogio = require('./relogio');
 
 const HOST = 'https://graph.facebook.com';
 const VERSION = 'v27.0';
@@ -148,15 +150,21 @@ function disconnect(db, user) {
   const c = load(db);
   // O ponto da última busca fica: se a mesma conta voltar, continua de onde parou
   setSetting(db, 'instagram', { user_id: c.user_id, username: c.username, since: c.since });
+  relogio.off(db);
   audit(db, user, 'settings', null, 'instagram_desconectado', { conta: c.username });
   return status(db);
 }
-function saveOptions(db, user, body = {}) {
+function saveOptions(db, user, body = {}, base = null) {
   guard(user);
   if (!connected(load(db))) throw badRequest('Conecte o Instagram primeiro.');
   const f = {};
   for (const k of ['comentarios', 'dms']) if (body[k] !== undefined) f[k] = !!body[k];
   patch(db, f);
+  if (body.sempre !== undefined) {
+    if (body.sempre) relogio.on(db, base);
+    else relogio.off(db);
+    f.sempre = !!body.sempre;
+  }
   audit(db, user, 'settings', null, 'instagram_opcoes', f);
   return status(db);
 }
@@ -184,7 +192,9 @@ function status(db) {
   if (!connected(c)) return { conectado: false };
   const on = require('./engenharia-social').settings(db).etapas.captura;
   const notes = [];
+  const always = relogio.state(db);
   if (!c.broken) {
+    if (always?.parado) notes.push('A busca 24 horas parou de dar sinal. Em Gerenciar, desmarque e marque a opção de novo. Com o CRM aberto, a busca continua.');
     if (c.comentarios && c.problems?.posts) notes.push(`Comentários: ${c.problems.posts}`);
     if (c.dms && c.problems?.dms) notes.push(`DMs: ${c.problems.dms}`);
     if (c.comentarios && c.problems?.empty) notes.push(`Os posts mostram ${c.problems.empty} comentário(s), mas a Meta não entregou nenhum. O aplicativo da Meta pode estar em modo de desenvolvimento: publique-o no painel da Meta e busque de novo.`);
@@ -193,7 +203,7 @@ function status(db) {
   }
   return {
     conectado: true, reconectar: !!c.broken, captura: on, conta: { usuario: c.username, nome: c.name, seguidores: c.followers }, comentarios: !!c.comentarios, dms: !!c.dms, conectado_em: c.connected_at, desde: c.since, vence: c.expires_at,
-    ultima_busca: c.synced_at || null, esperando_ate: c.pause_until && c.pause_until > nowIso() ? c.pause_until : null, avisos: notes,
+    ultima_busca: c.synced_at || null, esperando_ate: c.pause_until && c.pause_until > nowIso() ? c.pause_until : null, sempre: always, avisos: notes,
   };
 }
 const view = (db, user) => (guard(user), status(db));
@@ -376,6 +386,13 @@ function warn(db, text = { kind: 'instagram', level: 'danger', title: 'O Instagr
   const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all().map((u) => u.id);
   require('./notifications').notify(db, admins, { ...text, link: '#/engenharia/interacao', dedupe: true });
 }
+/** Chamada do relógio (busca 24 horas): só busca, e pula se a tela aberta acabou de buscar. Nulo: chave errada ou busca desligada. */
+async function clock(db, key) {
+  if (!relogio.accept(db, key)) return null;
+  if (Date.now() - Date.parse(load(db).synced_at || 0) < 3 * MIN) return { ok: true, buscou: false };
+  const r = await tick(db);
+  return { ok: !!r, buscou: !!r?.buscou };
+}
 /** Botão "Buscar agora" e a tela aberta (`quieta`: só se a última já tem 2 minutos). */
 async function syncNow(db, user, body = {}) {
   guard(user);
@@ -455,4 +472,4 @@ async function send(db, user, id) {
   return social.confirmSent(db, user, m.id, { ext: sent.message_id || sent.id, igId: sent.recipient_id });
 }
 
-module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, sendInfo, send, reply };
+module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, clock, sendInfo, send, reply };
