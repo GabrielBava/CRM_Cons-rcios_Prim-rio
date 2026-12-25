@@ -350,33 +350,39 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
 1. Menu **Contemplada › Painel**: o topo mostra o estoque e a última coleta (a fonte "Ofertas da semana" falhou de
    propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo (ao lado
    da quantidade de cartas disponíveis, o **crédito disponível** somado do segmento), use os
-   filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. A tabela é enxuta: a coluna
+   filtros (**Desejado** com crédito 250.000 e a margem, mínimo e máximo de CET, parcela e entrada) e a ordenação. A tabela é enxuta: a coluna
    Carta traz o segmento e o status embaixo do código, e a Fonte só o parceiro com a data e a hora da extração (o resto
    no balão). Arraste a **régua de comissão** discreta no canto superior direito (0 a 10%, de 0,1 em 0,1; as setas do
    teclado também mudam): a entrada e o CET de todas as cartas mudam, e o Ranking usa a mesma régua.
-2. **Junção manual:** marque duas cartas de imóvel e abra o carrinho: somas, fluxo "do mês X ao Y" e os avisos.
-   **Junção automática:** crédito 500.000, entrada disponível e parcela máxima: as opções saem ordenadas por CET.
+2. **Junção manual:** marque duas cartas de imóvel da mesma administradora e abra o carrinho: somas e o fluxo "do mês X
+   ao Y". Marque uma de outra administradora (ou de veículo): o aviso diz que não podem ser juntadas, e o Simulador não
+   deixa gerar a proposta. **Junção automática:** crédito 550.000, entrada disponível e parcela máxima: as opções saem
+   ordenadas por CET, sempre da mesma administradora e do mesmo segmento.
 3. **Simulador** (do carrinho, na aba Simulador ou em Ferramentas): escolha o cliente. Na etapa 2, clique em **Imóvel**,
-   digite o crédito 250.000 (margem ±3%) e **Buscar cartas**: os cartões trazem as opções dentro do pedido (cota única
-   ou junção, a de menor CET primeiro), com a entrada, a parcela, o CET e o prazo. Troque para 500.000, a entrada de
-   **200 mil** (atalho) e a parcela 5.000: aparecem a cota única e as junções que fecham o valor. Com a entrada 20.000 e
-   a parcela 1.000, nada cabe e o aviso sugere aumentar a margem, a entrada ou as cartas por junção. **Usar esta** leva
+   digite o crédito 250.000 (margem ±3%) e **Buscar cartas**: os cartões trazem as opções dentro do pedido (**Cota** ou
+   **Junção**, a de menor CET primeiro), com a entrada, a parcela, o CET e o prazo. Troque para 550.000, a entrada de
+   **200 mil** (atalho) e a parcela 5.000: aparecem duas junções, uma da Alfa e uma da Beta. Com **Prazo mínimo** 140, a
+   da Beta sai (uma das cartas tem 120 meses). Com a entrada 20.000 e a parcela 1.000, nada cabe e o aviso sugere
+   aumentar a margem ou a entrada, ou diminuir o prazo mínimo. **Usar esta** leva
    a opção para o resumo; **Escolher as cartas na lista** continua com a escolha manual. Confirme e **Gerar proposta**. Abra o link
    numa janela anônima (o parceiro não aparece) e veja a proposta em **Propostas**.
 4. **Comunidade:** ícone do WhatsApp na carta → texto editável → **Disparar** (modo de teste: aparece como simulado) →
-   o envio fica no histórico da carta. **Ranking:** as quatro listas de imóvel e de veículo.
+   o envio fica no histórico da carta. **Ranking:** em Imóvel, o **Match Perfeito** mostra 4
+   cartas no carrossel; embaixo, os quatro blocos com as 5 primeiras (role o bloco para ver as outras). Em Veículo,
+   nenhuma carta da demonstração passa de 70 meses, e o bloco do Match avisa.
    **Dupla checagem:** em Parceiros e coleta, **Carta manual** de veículo com crédito 80.000, entrada 20.000, prazo 60 e
    parcela R$ 30: a carta aparece na lista do Painel, mas não no Ranking nem nos destaques (o Ranking diz "1 com valores
    que não fecham ficaram de fora"), e o detalhe dela mostra "parcela abaixo de R$ 50 (erro do site)".
 5. **Parceiros e coleta** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por
-   JSON) e o histórico das execuções. No topo da lista, a **barra de filtro**: digite parte do nome ou do site de um
-   parceiro, escolha **Inativos** e troque a ordem (coleta mais recente, mais antiga ou nome): a contagem mostra "N de M
+   JSON) e o histórico das execuções. **Novo parceiro** abre o cadastro em blocos (Cadastro, Contatos, Endereço com a busca
+   pelo CEP e login do site). No topo da lista, a **barra de filtro**: digite parte do nome, da cidade ou do site de um
+   parceiro, escolha **Compram cartas** ou **Inativos** e troque a ordem (coleta mais recente, mais antiga ou nome): a contagem mostra "N de M
    parceiros" e **Limpar filtro** volta à lista inteira. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
    (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
    **Contemplada › Configurações** (item próprio no menu e nas abas: comissão padrão, coleta diária, alerta de queda,
    aprovadores e comunidade; os alertas da coleta vão só para o sino, sem e-mail).
    **Base de termos** (na mesma tela): em "Como os parceiros escrevem hoje", clique em **Criar termo** numa linha (ex.:
-   "Gama Adm. (fictícia)" → "Administradora Gama (fictícia)") e salve: o aviso conta as cartas padronizadas e o filtro de
+   "Gama Adm. (fictícia)" → "ADMINISTRADORA GAMA (FICTÍCIA)") e salve: o aviso conta as cartas padronizadas e o filtro de
    administradora do Painel junta os nomes. No cartão de um parceiro, **+ Termo** cria um termo só dele (ex.: segmento
    "Linha amarela" → Veículo). Remover o termo devolve as cartas ao nome lido do site.
    **Comunidade pelo link** (administrador, em Contemplada › Configurações): escolha o número, cole um link de convite

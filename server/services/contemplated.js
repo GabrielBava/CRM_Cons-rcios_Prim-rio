@@ -4,8 +4,9 @@
  * - métricas de cada carta: entrada (R$ e %), taxa de parcela (parcela / crédito), saldo devedor (R$ e % do crédito),
  *   custo total e CET (taxa mensal que iguala o valor financiado — crédito menos entrada — às parcelas);
  * - comissão da Vero somada à entrada (régua do painel: 2, 3, 5 ou 10%, padrão definido pelo administrador);
- * - painel com filtros e ordenação, destaques de imóvel e veículo, ranking (top 10) e junção manual ou automática
- *   (fluxo de parcelas por faixa de meses, já que cada carta tem o seu prazo);
+ * - painel com filtros e ordenação, destaques de imóvel e veículo, ranking por característica (com o Match Perfeito no
+ *   topo) e junção manual ou automática (fluxo de parcelas por faixa de meses, já que cada carta tem o seu prazo);
+ * - junção só com cartas da mesma administradora e do mesmo segmento (o crédito de administradoras diferentes não se soma);
  * - proposta por link a partir da junção (sempre para um cliente escolhido antes) e disparo para a comunidade no WhatsApp.
  * O parceiro (fonte) aparece só para a equipe: a proposta e a mensagem da comunidade nunca mostram de onde veio a carta.
  */
@@ -201,12 +202,19 @@ const letterProblem = (l) => crossCheck({ credit: l.credit, entry: l.down_paymen
 
 /* ------------------------- Leitura do estoque ------------------------- */
 
-const LETTER_SELECT = `SELECT l.*, p.name AS partner_name, s.name AS source_name, a.name AS administrator_official
+/** Nome do parceiro nas telas: o nome fantasia, quando houver; senão a razão social (ou o nome do parceiro). */
+const partnerNameSql = (p = 'p') => `COALESCE(NULLIF(${p}.trade_name, ''), ${p}.name)`;
+
+const LETTER_SELECT = `SELECT l.*, ${partnerNameSql()} AS partner_name, s.name AS source_name, a.name AS administrator_official
   FROM cont_letters l LEFT JOIN cont_partners p ON p.id = l.partner_id LEFT JOIN cont_sources s ON s.id = l.source_id
   LEFT JOIN administrators a ON a.id = l.administrator_id`;
 
-/** Nome da administradora na tela: o da administradora cadastrada no CRM (sem "Consórcio"), senão o nome padronizado da carta. */
-const adminName = (l) => (l.administrator_official ? terms.cleanAdminName(l.administrator_official) : null) || l.administrator_name || 'Administradora não informada';
+const NO_ADMIN = 'Administradora não informada';
+/**
+ * Nome da administradora na tela, sempre em caixa alta e sem espaço sobrando nas pontas: o da administradora cadastrada
+ * no CRM (sem "Consórcio"), senão o nome padronizado da carta.
+ */
+const adminName = (l) => (l.administrator_official ? terms.cleanAdminName(l.administrator_official) : null) || terms.upperAdmin(l.administrator_name) || NO_ADMIN;
 
 /** Carta como a equipe vê (com a fonte); a versão para o cliente sai de publicLetter. */
 function present(l, commission) {
@@ -294,8 +302,8 @@ function sortRows(rows, ordem, dirParam) {
 const inRange = (v, min, max) => (min == null || (v != null && v >= min)) && (max == null || (v != null && v <= max));
 
 /**
- * Painel: filtros (segmento, administradora, status, crédito ou entrada desejada com tolerância, parcela mínima e máxima,
- * CET mínimo e máximo), ordenação e contagens do estoque. A comissão da régua entra na entrada e no CET.
+ * Painel: filtros (segmento, administradora, status, crédito ou entrada desejada com tolerância; mínimo e máximo do CET,
+ * da parcela e da entrada), ordenação e contagens do estoque. A comissão da régua entra na entrada e no CET.
  */
 function list(db, user, query = {}) {
   perms.requireModule(user, 'contemplada');
@@ -308,9 +316,10 @@ function list(db, user, query = {}) {
   const pMax = num(query.parcela_max);
   const cMin = num(query.cet_min);
   const cMax = num(query.cet_max);
+  const eMin = num(query.entrada_min);
   const eMax = num(query.entrada_max);
   let rows = all.filter((l) => (alvo == null || (l[key] >= alvo * (1 - tol) && l[key] <= alvo * (1 + tol)))
-    && inRange(l.installment, pMin, pMax) && inRange(l.cet_month, cMin, cMax) && (eMax == null || l.down_payment <= eMax));
+    && inRange(l.installment, pMin, pMax) && inRange(l.cet_month, cMin, cMax) && inRange(l.down_payment, eMin, eMax));
   rows = sortRows(rows, query.ordem, query.dir);
   const limit = Math.max(1, Math.min(200, Number(query.limit) || 60));
   const offset = Math.max(0, Number(query.offset) || 0);
@@ -323,10 +332,34 @@ function list(db, user, query = {}) {
       total: stock.length, imovel: count((l) => l.segment === 'imovel'), veiculo: count((l) => l.segment === 'veiculo'), servico: count((l) => l.segment === 'servico'),
       disponivel: count((l) => l.status === 'disponivel'), reservada: count((l) => l.status === 'reservada'), desatualizadas: count((l) => l.stale),
     },
-    administradoras: [...new Set(stock.map((l) => l.administrator_name))].sort((a, b) => a.localeCompare(b, 'pt-BR')),
-    parceiros: db.prepare('SELECT id, name FROM cont_partners WHERE active = 1 ORDER BY name').all(),
+    administradoras: adminNames(stock),
+    parceiros: db.prepare(`SELECT p.id, ${partnerNameSql()} AS name FROM cont_partners p WHERE p.active = 1
+      AND (p.role <> 'comprador' OR EXISTS (SELECT 1 FROM cont_letters l WHERE l.partner_id = p.id))`).all().sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     commission, last_collection: lastRun,
   };
+}
+
+/** Administradoras do estoque, uma vez cada (nomes que só mudam no acento contam como um: fica o mais usado). */
+function adminNames(rows) {
+  const by = new Map();
+  for (const l of rows) {
+    const k = fold(l.administrator_name);
+    if (!by.has(k)) by.set(k, new Map());
+    by.get(k).set(l.administrator_name, (by.get(k).get(l.administrator_name) || 0) + 1);
+  }
+  return [...by.values()].map((names) => [...names].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0], 'pt-BR'))[0][0]).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+/**
+ * Quem atende no parceiro da carta (para perguntar se ela ainda está disponível): o comercial, senão o atendimento ou o
+ * proprietário. Só para o líder e o administrador, que são quem cuida dos parceiros.
+ */
+function partnerContact(db, user, l) {
+  if (!l.partner_id || !isManager(user)) return null;
+  const p = db.prepare('SELECT * FROM cont_partners WHERE id = ?').get(l.partner_id);
+  if (!p) return null;
+  const who = [['Comercial', p.contact_name, p.contact_phone], ['Atendimento', p.support_name, p.support_phone], ['Proprietário', p.owner_name, p.owner_phone]].find((c) => c[2]);
+  return who ? { role: who[0], name: who[1] || null, phone: who[2] } : null;
 }
 
 /** Carta com o histórico (coletas, mudanças e envios). */
@@ -336,7 +369,7 @@ function getLetter(db, user, id, query = {}) {
   if (!l) throw notFound('Carta não encontrada.');
   const events = db.prepare(`SELECT e.kind, e.changes, e.created_at, u.name AS user_name FROM cont_letter_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.letter_id = ? ORDER BY e.id DESC LIMIT 60`).all(l.id).map((e) => ({ ...e, changes: e.changes ? JSON.parse(e.changes) : null }));
-  return { ...present(l, commissionFrom(db, query)), events, can_edit_all: l.origin === 'manual', composition: composition(l.raw), problem: letterProblem(l) };
+  return { ...present(l, commissionFrom(db, query)), events, can_edit_all: l.origin === 'manual', composition: composition(l.raw), problem: letterProblem(l), partner_contact: partnerContact(db, user, l) };
 }
 
 /**
@@ -493,20 +526,55 @@ function highlights(db, user, query = {}) {
   return { ...out, commission };
 }
 
-/** Ranking: as 10 melhores de cada característica (entrada, taxa de parcela, CET e % do saldo devedor) no segmento. */
+/** As quatro características do ranking. */
+const RANK_LISTS = [
+  { key: 'entrada', title: 'Menor entrada', sub: 'Entrada / crédito (com a comissão)', field: 'entry_pct' },
+  { key: 'taxa_parcela', title: 'Menor taxa de parcela', sub: 'Parcela / crédito', field: 'installment_rate' },
+  { key: 'cet', title: 'Menor CET', sub: 'Custo efetivo total ao mês', field: 'cet_month' },
+  { key: 'saldo', title: 'Menor saldo devedor', sub: 'Saldo devedor / crédito', field: 'balance_pct' },
+];
+
+/**
+ * Match Perfeito: a carta única que é boa em tudo ao mesmo tempo. Entrada bruta (sem a comissão) abaixo de 35% do
+ * crédito, taxa de parcela abaixo de 1%, CET abaixo de 1,2% ao mês e prazo acima de 150 meses no imóvel e de 70 no
+ * veículo (serviços: a mesma régua do veículo). O saldo devedor não conta.
+ */
+const MATCH = { entry_pct: 35, installment_rate: 1, cet_month: 1.2, term: { imovel: 150, veiculo: 70, servico: 70 } };
+
+/** Cartas que fecham os quatro critérios do Match Perfeito, da que mais se afasta dos limites para a que passa raspando. */
+function perfectMatch(rows, segment) {
+  const minTerm = MATCH.term[segment];
+  return rows.map((l) => ({ ...l, entry_gross_pct: l.credit ? (l.down_payment_base / l.credit) * 100 : null }))
+    .filter((l) => l.entry_gross_pct != null && l.entry_gross_pct < MATCH.entry_pct && l.installment_rate != null && l.installment_rate < MATCH.installment_rate
+      && l.cet_month != null && l.cet_month < MATCH.cet_month && l.term > minTerm)
+    .map((l) => ({ ...l, match_score: (l.entry_gross_pct / MATCH.entry_pct + l.installment_rate / MATCH.installment_rate + l.cet_month / MATCH.cet_month + minTerm / l.term) / 4 }))
+    .sort((a, b) => a.match_score - b.match_score || b.id - a.id);
+}
+
+/**
+ * Ranking: as melhores de cada característica (entrada, taxa de parcela, CET e % do saldo devedor) no segmento, em
+ * páginas: a tela mostra as 5 primeiras de cada bloco e busca as seguintes conforme rola (`lista` + `offset`). A primeira
+ * chamada traz também o Match Perfeito.
+ */
 function ranking(db, user, query = {}) {
   perms.requireModule(user, 'contemplada');
   const commission = commissionFrom(db, query);
   const segment = SEGMENTS[query.segmento] ? query.segmento : 'imovel';
   const { rows, excluded } = usableAll(db, commission, segment);
+  const only = RANK_LISTS.find((x) => x.key === query.lista);
+  if (query.lista && !only) throw badRequest('Lista do ranking inválida.');
+  const limit = Math.max(1, Math.min(50, Number(query.limit) || 15));
+  const offset = only ? Math.max(0, Number(query.offset) || 0) : 0;
+  const page = (x) => {
+    const all = rows.filter((l) => l[x.field] != null).sort((a, b) => a[x.field] - b[x.field] || b.id - a.id);
+    return { ...x, total: all.length, offset, rows: all.slice(offset, offset + limit) };
+  };
+  const out = { segment, total: rows.length, excluded, commission, lists: (only ? [only] : RANK_LISTS).map(page) };
+  if (only) return out;
+  const match = perfectMatch(rows, segment);
   return {
-    segment, total: rows.length, excluded, commission,
-    lists: [
-      { key: 'entrada', title: 'Menor entrada', sub: 'Entrada / crédito (com a comissão)', field: 'entry_pct', rows: top(rows, 'entry_pct', 10) },
-      { key: 'taxa_parcela', title: 'Menor taxa de parcela', sub: 'Parcela / crédito', field: 'installment_rate', rows: top(rows, 'installment_rate', 10) },
-      { key: 'cet', title: 'Menor CET', sub: 'Custo efetivo total ao mês', field: 'cet_month', rows: top(rows, 'cet_month', 10) },
-      { key: 'saldo', title: 'Menor saldo devedor', sub: 'Saldo devedor / crédito', field: 'balance_pct', rows: top(rows, 'balance_pct', 10) },
-    ],
+    ...out,
+    match: { total: match.length, criteria: { entry_pct: MATCH.entry_pct, installment_rate: MATCH.installment_rate, cet_month: MATCH.cet_month, term: MATCH.term[segment] }, rows: match.slice(0, 24) },
   };
 }
 
@@ -527,6 +595,19 @@ function flowRanges(items) {
   return { flows, ranges };
 }
 
+/**
+ * O que impede uma junção: cartas de administradoras ou de segmentos diferentes não se juntam (nem as sem administradora,
+ * porque não dá para saber se é a mesma). Lista vazia: pode juntar.
+ */
+function mixProblems(rows) {
+  if (rows.length < 2) return [];
+  const out = [];
+  if (new Set(rows.map((r) => fold(r.administrator_name))).size > 1) out.push('Cartas de administradoras diferentes não podem ser juntadas: escolha cartas da mesma administradora.');
+  else if (rows.some((r) => r.administrator_name === NO_ADMIN)) out.push('Carta sem administradora informada não entra em junção: confirme a administradora antes.');
+  if (new Set(rows.map((r) => r.segment)).size > 1) out.push('Cartas de segmentos diferentes não podem ser juntadas: escolha cartas do mesmo segmento.');
+  return out;
+}
+
 /** Resumo de uma junção: soma do crédito, da entrada (com a comissão), do saldo, parcela inicial, fluxo por faixa e CET. */
 function summarize(items, commission) {
   const rows = items.map((l) => (l.cet_month !== undefined && l.down_payment_base !== undefined ? l : present(l, commission)));
@@ -539,9 +620,8 @@ function summarize(items, commission) {
   const rate = incomplete.length ? null : monthlyRate(credit - entry, flows);
   const admins = [...new Set(rows.map((r) => r.administrator_name))];
   const segments = [...new Set(rows.map((r) => r.segment))];
-  const warnings = [];
-  if (admins.length > 1) warnings.push('Cartas de administradoras diferentes: confirme com as administradoras se os créditos podem ser usados juntos na compra do bem.');
-  if (segments.length > 1) warnings.push('Cartas de segmentos diferentes (imóvel e veículo) não costumam ser usadas juntas no mesmo bem.');
+  const mixed = mixProblems(rows);
+  const warnings = [...mixed];
   for (const r of incomplete) warnings.push(`Carta ${r.code || r.id} sem prazo ou parcela: o fluxo e o CET ficam incompletos.`);
   const stale = rows.filter((r) => r.stale);
   if (stale.length) warnings.push(`${stale.length === 1 ? 'Uma carta está' : `${stale.length} cartas estão`} com dado desatualizado (a última coleta do parceiro falhou): confirme a disponibilidade antes de oferecer.`);
@@ -554,7 +634,7 @@ function summarize(items, commission) {
       total_cost_pct: credit ? ((entry + balance - credit) / credit) * 100 : null,
       cet_month: rate == null ? null : rate * 100, cet_year: rate == null ? null : ((1 + rate) ** 12 - 1) * 100,
     },
-    ranges, administrators: admins, segments, warnings, commission,
+    ranges, administrators: admins, segments, warnings, mixed: mixed.length > 0, commission,
   };
 }
 
@@ -577,57 +657,130 @@ function combine(db, user, body = {}) {
   return summarize(loadLetters(db, body.ids), commissionFrom(db, body));
 }
 
+/** Grupos em que a junção pode acontecer: mesma administradora e mesmo segmento. A carta sem administradora fica sozinha (só como cota). */
+function comboGroups(pool) {
+  const by = new Map();
+  for (const l of pool) {
+    const k = l.administrator_name === NO_ADMIN ? `#${l.id}` : `${fold(l.administrator_name)}|${l.segment}`;
+    if (by.has(k)) by.get(k).push(l);
+    else by.set(k, [l]);
+  }
+  return [...by.values()];
+}
+
 /**
- * Busca em profundidade das junções de até `maxCards` cartas cuja soma de `key` (crédito ou entrada) fique entre lo e
- * hi, com a entrada e a parcela inicial (a soma das parcelas) até eMax e pMax quando informadas. `score` dá a nota de
- * cada junção achada (menor é melhor; null descarta). Cada grupo vem do maior para o menor valor: quando nem as maiores
- * que restam chegam no mínimo, o ramo para. Guarda as 300 melhores e para no limite de nós.
+ * Taxa mensal (CET) de um conjunto de cartas, cada uma com a sua parcela e o seu prazo, para dar a nota na busca: Newton
+ * a partir da média dos CETs. O valor exato de cada opção sai depois, no resumo. null quando falta prazo ou parcela.
+ */
+function comboRate(pick) {
+  if (pick.some((l) => l.cet_month == null)) return null;
+  if (pick.length === 1) return pick[0].cet_month / 100;
+  let financed = 0;
+  let w = 0;
+  let sum = 0;
+  for (const l of pick) {
+    const f = l.credit - l.down_payment;
+    financed += f;
+    w += f * l.term;
+    sum += (f * l.term * l.cet_month) / 100;
+  }
+  const start = w > 0 ? sum / w : 0.01;
+  let i = start;
+  for (let k = 0; k < 6; k++) {
+    let pv = 0;
+    let d = 0;
+    for (const { installment: p, term: n } of pick) {
+      if (Math.abs(i) < 1e-7) {
+        pv += p * n;
+        d -= (p * n * (n + 1)) / 2;
+      } else {
+        const v = (1 + i) ** -n;
+        pv += (p * (1 - v)) / i;
+        d += p * ((n * v) / (i * (1 + i)) - (1 - v) / (i * i));
+      }
+    }
+    const step = (pv - financed) / d;
+    i -= step;
+    if (!(i > -0.2 && i < 1)) return start;
+    if (Math.abs(step) < 1e-9) break;
+  }
+  return i;
+}
+
+// Quantas cartas de cada grupo entram na busca, pelo tamanho da junção (as de menor CET): todas as cotas e quase todos os
+// pares; de 3 cartas em diante o número de combinações explode e ficam as melhores
+const COMBO_CUT = { 1: 5000, 2: 600, 3: 160, 4: 70, 5: 40, 6: 30 };
+const COMBO_NODES = 400000;
+
+/**
+ * Busca das junções de 1 até `maxCards` cartas cuja soma de `key` (crédito ou entrada) fique entre lo e hi, com a entrada
+ * e a parcela inicial (a soma das parcelas) até eMax e pMax quando informadas. Cada grupo é buscado sozinho, então as
+ * cartas de uma junção são sempre do mesmo grupo (administradora e segmento), e cada um tem a sua parte do limite de nós.
+ * `score` dá a nota de cada junção achada (menor é melhor). Guarda as 300 melhores. Se com as cartas de menor CET não
+ * fechar nenhuma, tenta de novo com todas.
  */
 function searchCombos(groups, { key, lo, hi, maxCards, eMax = null, pMax = null, score }) {
   const found = [];
   let nodes = 0;
-  const NODE_CAP = 250000;
+  let truncated = false;
   const keepBest = () => {
     found.sort((a, b) => a.score - b.score);
     found.length = Math.min(found.length, 300);
   };
-  for (const g of groups) {
-    const prefix = [0];
-    for (const l of g) prefix.push(prefix[prefix.length - 1] + l[key]);
-    const pick = [];
-    const dfs = (start, sumK, sumE, sumP, sumCost) => {
-      for (let i = start; i < g.length; i++) {
-        if (++nodes > NODE_CAP) return;
-        const r = maxCards - pick.length;
-        // Mesmo com as maiores cartas que restam, não chega no mínimo: as próximas são menores
-        if (sumK + (prefix[Math.min(g.length, i + r)] - prefix[i]) < lo) return;
-        const l = g[i];
-        const k = sumK + l[key];
-        if (k > hi) continue;
-        const e = sumE + l.down_payment;
-        if (eMax != null && e > eMax) continue;
-        const p = sumP + (l.installment || 0);
-        if (pMax != null && p > pMax) continue;
-        const cost = sumCost + (l.down_payment + (l.balance ?? Infinity) - l.credit);
-        pick.push(l);
-        if (k >= lo) {
-          const credit = pick.reduce((t, x) => t + x.credit, 0);
-          const s = score({ pick, credit, entry: e, installment: p, cost });
-          if (s != null) {
-            found.push({ ids: pick.map((x) => x.id), score: s });
-            if (found.length > 2000) keepBest();
+  const run = (full) => {
+    let shortened = false;
+    const order = [...groups].sort((a, b) => a.length - b.length);
+    let left = COMBO_NODES;
+    order.forEach((group, gi) => {
+      let budget = Math.floor(left / (order.length - gi));
+      left -= budget;
+      const best = [...group].sort((a, b) => (a.cet_month ?? 1e9) - (b.cet_month ?? 1e9) || b.id - a.id);
+      for (let size = 1; size <= Math.min(maxCards, group.length) && budget > 0; size++) {
+        const n = full && size > 1 ? 400 : COMBO_CUT[size];
+        if (best.length > n) shortened = true;
+        const g = best.slice(0, n).sort((a, b) => b[key] - a[key]);
+        const prefix = [0];
+        for (const l of g) prefix.push(prefix[prefix.length - 1] + l[key]);
+        // Soma das r menores: o mínimo que ainda falta somar
+        const tail = (r) => prefix[g.length] - prefix[g.length - r];
+        const pick = [];
+        const dfs = (start, sumK, sumE, sumP) => {
+          const r = size - pick.length;
+          for (let i = start; i <= g.length - r; i++) {
+            if (--budget < 0) return;
+            nodes += 1;
+            // Mesmo com as maiores que restam não chega no mínimo: as próximas são menores
+            if (sumK + (prefix[i + r] - prefix[i]) < lo) return;
+            const l = g[i];
+            const k = sumK + l[key];
+            if (k + tail(r - 1) > hi) continue;
+            const e = sumE + l.down_payment;
+            if (eMax != null && e > eMax) continue;
+            const p = sumP + (l.installment || 0);
+            if (pMax != null && p > pMax) continue;
+            pick.push(l);
+            if (r === 1) {
+              const s = score({ pick, credit: pick.reduce((t, x) => t + x.credit, 0), entry: e, installment: p, rate: comboRate(pick) });
+              found.push({ ids: pick.map((x) => x.id), score: s });
+              if (found.length > 2000) keepBest();
+            } else dfs(i + 1, k, e, p);
+            pick.pop();
           }
-        }
-        if (pick.length < maxCards) dfs(i + 1, k, e, p, cost);
-        pick.pop();
-        if (nodes > NODE_CAP) return;
+        };
+        dfs(0, 0, 0, 0);
       }
-    };
-    dfs(0, 0, 0, 0, 0);
-  }
+      if (budget < 0) truncated = true;
+      else left += budget;
+    });
+    return shortened;
+  };
+  const shortened = run(false);
+  if (!found.length && shortened) run(true);
   keepBest();
-  return { found, nodes, truncated: nodes > NODE_CAP };
+  return { found, nodes, truncated };
 }
+/** Nota pelo menor CET (sem CET, no fim); no empate, menos cartas. */
+const rateScore = (rate, n) => (rate == null ? 10 : rate) + n * 1e-7;
 
 /** Junções achadas → resumos (sem repetir a mesma combinação de cartas iguais), na ordem da nota. */
 function optionsFrom(found, pool, commission) {
@@ -648,9 +801,9 @@ function optionsFrom(found, pool, commission) {
 const byCet = (a, b) => (a.totals.cet_month ?? Infinity) - (b.totals.cet_month ?? Infinity) || a.totals.down_payment - b.totals.down_payment || a.totals.count - b.totals.count;
 
 /**
- * Junção automática: procura combinações de até N cartas (padrão 4) cuja soma do crédito (ou da entrada) fique no alvo,
- * com a tolerância, respeitando a entrada disponível e a parcela máxima. Busca em profundidade com cortes e limite de
- * nós; as melhores (pelo custo total) têm o CET calculado e saem ordenadas por CET, entrada e quantidade de cartas.
+ * Junção automática: procura combinações de até N cartas (padrão 4), sempre da mesma administradora e do mesmo segmento,
+ * cuja soma do crédito (ou da entrada) fique no alvo, com a tolerância, respeitando a entrada disponível e a parcela
+ * máxima. As de menor CET primeiro (depois a entrada e a quantidade de cartas).
  */
 function autoCombine(db, user, body = {}) {
   perms.requireModule(user, 'contemplada');
@@ -669,17 +822,17 @@ function autoCombine(db, user, body = {}) {
   let pool = usable(db, commission, segment).filter((l) => (!admins.length || admins.includes(fold(l.administrator_name)))
     && (eMax == null || l.down_payment <= eMax) && (pMax == null || (l.installment ?? Infinity) <= pMax));
   const key = byEntry ? 'down_payment' : 'credit';
-  pool = pool.filter((l) => l[key] > 0 && l[key] <= hi).sort((a, b) => b[key] - a[key]).slice(0, 400);
-  const groups = body.mesma_administradora ? [...new Set(pool.map((l) => l.administrator_name))].map((a) => pool.filter((l) => l.administrator_name === a)) : [pool];
-  const { found, nodes, truncated } = searchCombos(groups, { key, lo, hi, maxCards, eMax, pMax, score: ({ pick, credit, cost }) => cost / credit + pick.length * 0.0005 });
+  pool = pool.filter((l) => l[key] > 0 && l[key] <= hi);
+  const { found, nodes, truncated } = searchCombos(comboGroups(pool), { key, lo, hi, maxCards, eMax, pMax, score: ({ pick, rate }) => rateScore(rate, pick.length) });
   const options = optionsFrom(found, pool, commission).sort(byCet);
   return { options: options.slice(0, 20), searched: nodes, truncated, pool: pool.length, commission };
 }
 
 /**
  * Simulador, etapa 2 (filtros para qualificação): o crédito que o cliente procura com a margem (±%), a entrada que ele
- * tem e a parcela que cabe no bolso. Devolve as propostas de uma carta só ou de junção que cabem (as de menor CET
- * primeiro). Sem nenhuma exata, as mais próximas: primeiro dentro da entrada e da parcela, com o crédito mais perto do
+ * tem, a parcela que cabe no bolso e o prazo mínimo (vale para cada carta: a junção toda dura pelo menos isso). Devolve
+ * as propostas de uma carta só ou de junção que cabem, sempre da mesma administradora e do mesmo segmento (as de menor
+ * CET primeiro). Sem nenhuma exata, as mais próximas: primeiro dentro da entrada e da parcela, com o crédito mais perto do
  * pedido (até 30% para menos ou para mais); se nem assim, as que passam um pouco (até 50%) da entrada ou da parcela.
  * Cada opção traz `fit`: a diferença do crédito e o quanto passa da entrada e da parcela.
  */
@@ -693,27 +846,28 @@ function suggest(db, user, body = {}) {
   const pMax = num(body.parcela) > 0 ? num(body.parcela) : null;
   const segment = SEGMENTS[body.segmento] ? body.segmento : null;
   const admin = fold(body.administradora || '');
+  const tMin = num(body.prazo_min) > 0 ? Math.min(600, Math.ceil(num(body.prazo_min))) : null;
   const maxCards = Math.max(1, Math.min(6, Number(body.max_cartas) || 4));
-  const all = usable(db, commission, segment).filter((l) => !admin || fold(l.administrator_name) === admin);
-  const costOf = (cost, credit) => (Number.isFinite(cost / credit) ? Math.max(0, Math.min(1, cost / credit)) : 1);
+  const all = usable(db, commission, segment).filter((l) => (!admin || fold(l.administrator_name) === admin) && (tMin == null || l.term >= tMin));
   const run = ({ w, eLim, pLim, score }) => {
     const lo = alvo * (1 - w);
     const hi = alvo * (1 + w);
-    const pool = all.filter((l) => l.credit > 0 && l.credit <= hi && (eLim == null || l.down_payment <= eLim) && (pLim == null || (l.installment ?? 0) <= pLim))
-      .sort((a, b) => b.credit - a.credit).slice(0, 400);
-    const res = searchCombos([pool], { key: 'credit', lo, hi, maxCards, eMax: eLim, pMax: pLim, score });
+    const pool = all.filter((l) => l.credit > 0 && l.credit <= hi && (eLim == null || l.down_payment <= eLim) && (pLim == null || (l.installment ?? 0) <= pLim));
+    const res = searchCombos(comboGroups(pool), { key: 'credit', lo, hi, maxCards, eMax: eLim, pMax: pLim, score });
     return { ...res, options: optionsFrom(res.found, pool, commission) };
   };
   const m = margin / 100;
   const wide = Math.max(0.3, m * 3);
   const dist = (credit) => Math.abs(credit - alvo) / alvo;
+  // Entre as que ficam à mesma distância do pedido, a de menor CET
+  const tie = (rate, n) => Math.min(0.05, rateScore(rate, n));
   // 1) Exatas: crédito dentro da margem, entrada e parcela dentro do que o cliente tem
-  let r = run({ w: m, eLim: eMax, pLim: pMax, score: ({ pick, credit, cost }) => cost / credit + pick.length * 0.0005 });
+  let r = run({ w: m, eLim: eMax, pLim: pMax, score: ({ pick, rate }) => rateScore(rate, pick.length) });
   let mode = 'exato';
   let options = r.options.sort(byCet);
   // 2) Dentro da entrada e da parcela, o crédito mais perto do pedido
   if (!options.length) {
-    r = run({ w: wide, eLim: eMax, pLim: pMax, score: ({ pick, credit, cost }) => dist(credit) + costOf(cost, credit) * 0.01 + pick.length * 0.0005 });
+    r = run({ w: wide, eLim: eMax, pLim: pMax, score: ({ pick, credit, rate }) => dist(credit) + tie(rate, pick.length) });
     mode = 'proximo';
     options = r.options;
   }
@@ -721,8 +875,8 @@ function suggest(db, user, body = {}) {
   if (!options.length && (eMax != null || pMax != null)) {
     r = run({
       w: wide, eLim: eMax == null ? null : eMax * 1.5, pLim: pMax == null ? null : pMax * 1.5,
-      score: ({ pick, credit, entry, installment, cost }) => dist(credit) + (eMax ? Math.max(0, entry - eMax) / eMax : 0) + (pMax ? Math.max(0, installment - pMax) / pMax : 0)
-        + costOf(cost, credit) * 0.01 + pick.length * 0.0005,
+      score: ({ pick, credit, entry, installment, rate }) => dist(credit) + (eMax ? Math.max(0, entry - eMax) / eMax : 0) + (pMax ? Math.max(0, installment - pMax) / pMax : 0)
+        + tie(rate, pick.length),
     });
     mode = 'acima';
     options = r.options;
@@ -734,7 +888,7 @@ function suggest(db, user, body = {}) {
   });
   return {
     mode, options: options.slice(0, 8).map((o) => ({ ...o, fit: fit(o.totals) })), pool: all.length, searched: r.nodes, truncated: r.truncated, commission,
-    target: { credito: alvo, margem: margin, entrada: eMax, parcela: pMax, segmento: segment, administradora: body.administradora || null, max_cartas: maxCards },
+    target: { credito: alvo, margem: margin, entrada: eMax, parcela: pMax, segmento: segment, administradora: body.administradora || null, prazo_min: tMin, max_cartas: maxCards },
   };
 }
 
@@ -814,6 +968,8 @@ function toProposal(db, user, body = {}) {
   const letters = loadLetters(db, body.ids, { requireAvailable: true });
   const commission = commissionFrom(db, body);
   const sum = summarize(letters, commission);
+  // A proposta vai para o cliente: junção que mistura administradora ou segmento não sai
+  if (sum.mixed) throw badRequest(mixProblems(sum.items).join(' '));
   const t = sum.totals;
   const adminIds = [...new Set(letters.map((l) => l.administrator_id))];
   const admin = adminIds.length === 1 && adminIds[0] ? db.prepare('SELECT id FROM administrators WHERE id = ? AND active = 1').get(adminIds[0]) : null;
@@ -841,13 +997,17 @@ function fill(template, vars) {
   return String(template || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m));
 }
 
-/** Texto da comunidade: uma mensagem por carta ou a junção (sem o parceiro), a partir do modelo editável. */
+/**
+ * Texto da comunidade: uma mensagem por carta ou a junção (sem o parceiro), a partir do modelo editável. Cartas que não podem
+ * ser juntadas (administradoras ou segmentos diferentes) saem uma por mensagem, com o motivo.
+ */
 function communityText(db, user, body = {}) {
   perms.requireModule(user, 'contemplada');
   const cfg = config(db);
   const commission = commissionFrom(db, body);
   const letters = loadLetters(db, body.ids, { requireAvailable: true }).map((l) => present(l, commission));
-  if (body.modo === 'juncao' && letters.length > 1) {
+  const mix = body.modo === 'juncao' ? mixProblems(letters) : [];
+  if (body.modo === 'juncao' && letters.length > 1 && !mix.length) {
     const sum = summarize(letters, commission);
     const t = sum.totals;
     const text = fill(body.modelo || cfg.comunidade.modelo_juncao, {
@@ -859,12 +1019,12 @@ function communityText(db, user, body = {}) {
     });
     return { text, mode: 'juncao', count: letters.length };
   }
-  const text = letters.map((l) => fill(body.modelo || cfg.comunidade.modelo, {
+  const text = letters.map((l) => fill((!mix.length && body.modelo) || cfg.comunidade.modelo, {
     segmento: (SEGMENTS[l.segment] || '').toUpperCase(), administradora: l.administrator_name, credito: BRL(l.credit), entrada: BRL(l.down_payment),
     entrada_pct: PCT(l.entry_pct, 1), parcelas: parcelText(l), parcela: BRL(l.installment), prazo: l.term ? `${l.term} meses` : '—',
     saldo: BRL(l.balance), cet: l.cet_month != null ? `${PCT(l.cet_month)} a.m.` : '—', codigo: l.code, taxa_parcela: PCT(l.installment_rate),
   })).join('\n\n— — —\n\n');
-  return { text, mode: 'cartas', count: letters.length };
+  return { text, mode: 'cartas', count: letters.length, ...(mix.length ? { mixed: true, reason: mix.join(' ') } : {}) };
 }
 
 /** Disparo para a comunidade: envia o texto (revisado na tela) ao grupo de avisos configurado, pelo WhatsApp Lite. */
@@ -1042,7 +1202,7 @@ function saveConfig(db, user, data = {}) {
 
 module.exports = {
   SEGMENTS, STATUS, ORDER, DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_JUNCAO, config, fold, BRL, PCT, metrics, monthlyRate, annuityRate, commissionFrom,
-  PARCELA_MIN, crossCheck, letterProblem,
+  PARCELA_MIN, crossCheck, letterProblem, partnerNameSql, mixProblems, MATCH,
   present, list, getLetter, createLetter, updateLetter, letterEvent, matchAdministrator, highlights, ranking, flowRanges, summarize, combine,
   autoCombine, suggest, toProposal, communityText, sendCommunity, communityGroups, communityFromLink, uiConfig, saveConfig,
 };

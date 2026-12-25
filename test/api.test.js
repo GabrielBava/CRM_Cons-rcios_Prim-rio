@@ -4956,9 +4956,9 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     assert.equal(t1.sample[3].reason, 'sem crédito');
     assert.deepEqual(
       [t1.sample[0].letter.administrator_name, t1.sample[0].letter.segment, t1.sample[0].letter.credit, t1.sample[0].letter.down_payment, t1.sample[0].letter.term, t1.sample[0].letter.installment],
-      ['Porto Seguro', 'imovel', 300000, 90000, 150, 2100],
+      ['PORTO SEGURO', 'imovel', 300000, 90000, 150, 2100],
     );
-    assert.equal(t1.sample[2].letter.administrator_name, 'Itaú', 'nome padronizado (sem "Consórcios"), ligado à administradora cadastrada');
+    assert.equal(t1.sample[2].letter.administrator_name, 'ITAÚ', 'nome padronizado (sem "Consórcios"), ligado à administradora cadastrada');
     assert.equal(t1.sample[2].letter.administrator_id, itau.data.id);
     assert.ok(t1.log.length > 0 && t1.sample_html.includes('carta'));
     assert.equal((await call('gestor', 'GET', '/api/contempladas')).data.total, 0, 'o teste não grava cartas');
@@ -5001,7 +5001,7 @@ test('Tela Contemplada: parceiros (login por formulário e API JSON), campos por
     const all = (await call('c1', 'GET', '/api/contempladas?limit=200&comissao=0')).data;
     assert.equal(all.total, 7);
     assert.deepEqual([all.counts.imovel, all.counts.veiculo, all.counts.reservada], [4, 3, 1]);
-    assert.ok(all.administradoras.includes('Itaú') && all.administradoras.includes('Bradesco'));
+    assert.ok(all.administradoras.includes('ITAÚ') && all.administradoras.includes('BRADESCO'));
     const byExt = (k) => all.rows.find((r) => r.external_key === `c:${k}`);
     const a2 = all.rows.find((r) => r.credit === 200000);
     assert.deepEqual([a2.partner_name, ...a2.also_in].sort(), ['API Parceira', 'Parceiro Formulário']);
@@ -5230,8 +5230,7 @@ test('Tela Contemplada: junção manual e automática com o fluxo das parcelas, 
     assert.equal((await auto({ alvo: 500000, tolerancia: 5, entrada_max: 100000 })).options.length, 0, 'entrada disponível');
     assert.equal((await auto({ alvo: 500000, tolerancia: 5, parcela_max: 4000 })).options.length, 0, 'parcela máxima');
     assert.equal((await auto({ alvo_tipo: 'entrada', alvo: 140000, tolerancia: 1 })).options.length, 1);
-    assert.equal((await auto({ alvo: 400000, tolerancia: 1 })).options.length, 1);
-    assert.equal((await auto({ alvo: 400000, tolerancia: 1, mesma_administradora: true })).options.length, 0);
+    assert.equal((await auto({ alvo: 400000, tolerancia: 1 })).options.length, 0, 'só fecharia misturando administradoras: nunca');
     assert.equal((await call('c1', 'POST', '/api/contempladas/juncao/automatica', {})).status, 400);
 
     // Proposta (simulador módulo contemplado): o cliente vem antes; link sem PDF e sem o parceiro
@@ -5548,7 +5547,7 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
   const T = require('../server/services/contemplated-terms');
   // Regra fixa: "Consórcio(s)" sai do começo ou do fim do nome (e "Administradora de Consórcios", "S.A.", "Ltda.")
   assert.deepEqual(['Consórcio Magalu', 'HS Consórcios', 'Consórcio Banco do Brasil', 'Bradesco Administradora de Consórcios Ltda.', 'Itaú Consórcios S.A.', 'Consórcio', 'Embracon'].map(T.cleanAdminName),
-    ['Magalu', 'HS', 'Banco do Brasil', 'Bradesco', 'Itaú', 'Consórcio', 'Embracon']);
+    ['MAGALU', 'HS', 'BANCO DO BRASIL', 'BRADESCO', 'ITAÚ', 'CONSÓRCIO', 'EMBRACON']);
   process.env.CONT_PACE = '0.01';
   process.env.CONT_ALLOW_LOCAL = '1';
   const site = await contPartnerSite();
@@ -5579,7 +5578,7 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     const byCredit = async () => Object.fromEntries((await rows()).map((r) => [r.credit, r]));
     let r = await byCredit();
     assert.equal(Object.keys(r).length, 5);
-    assert.deepEqual([r[150000].administrator_name, r[60000].administrator_name, r[120000].administrator_name, r[90000].administrator_name], ['Magalu', 'Magazine Luiza', 'HS', 'Banco do Brasil']);
+    assert.deepEqual([r[150000].administrator_name, r[60000].administrator_name, r[120000].administrator_name, r[90000].administrator_name], ['MAGALU', 'MAGAZINE LUIZA', 'HS', 'BANCO DO BRASIL']);
     assert.deepEqual([r[150000].segment, r[60000].segment, r[200000].segment], ['imovel', 'veiculo', 'imovel'], '"bens móveis" é veículo; "linha amarela" ainda não é conhecido');
     assert.ok(r[60000].external_key.startsWith('h:'));
 
@@ -5590,7 +5589,7 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     const ov = (await call('gestor', 'GET', '/api/contempladas/termos')).data;
     assert.deepEqual(ov.terms, []);
     const seenML = ov.seen.find((x) => x.kind === 'administradora' && x.value === 'Magazine Luiza');
-    assert.deepEqual([seenML.partner_name, seenML.result, seenML.count], ['Parceiro Termos', 'Magazine Luiza', 1]);
+    assert.deepEqual([seenML.partner_name, seenML.result, seenML.count], ['Parceiro Termos', 'MAGAZINE LUIZA', 1]);
     assert.ok(ov.seen.some((x) => x.kind === 'segmento' && x.value === 'Linha amarela' && x.result === 'Imóvel'));
 
     // Termo geral: "Magazine Luiza" → "Magalu"; o estoque é refeito na hora (com o evento no histórico da carta)
@@ -5598,10 +5597,10 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     assert.equal(t1.status, 200, JSON.stringify(t1.data));
     assert.equal(t1.data.applied.changed, 1);
     r = await byCredit();
-    assert.equal(r[60000].administrator_name, 'Magalu');
+    assert.equal(r[60000].administrator_name, 'MAGALU');
     const ev = (await call('c1', 'GET', `/api/contempladas/${r[60000].id}`)).data.events[0];
     assert.equal(ev.kind, 'padronizada');
-    assert.deepEqual(ev.changes.administrator_name, { de: 'Magazine Luiza', para: 'Magalu' });
+    assert.deepEqual(ev.changes.administrator_name, { de: 'MAGAZINE LUIZA', para: 'MAGALU' });
     assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'administradora', term: 'Magazine Luiza', replacement: 'Outra' })).status, 400, 'termo repetido');
     assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'segmento', term: 'Pesados', replacement: 'Barcos' })).status, 400, 'segmento padrão: imóvel, veículo ou serviços');
     assert.equal((await call('gestor', 'POST', '/api/contempladas/termos', { kind: 'cor', term: 'X', replacement: 'Y' })).status, 400);
@@ -5617,12 +5616,12 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     const terms = (await call('gestor', 'GET', '/api/contempladas/termos')).data.terms;
     assert.deepEqual(terms.map((t) => [t.kind, t.term, t.replacement_label, t.partner_name, t.mode]).sort(), [
       ['administradora', 'Banco do Brasil', 'BB', 'Parceiro Termos', 'contem'],
-      ['administradora', 'magazine luiza', 'Magalu', null, 'igual'],
+      ['administradora', 'magazine luiza', 'MAGALU', null, 'igual'],
       ['segmento', 'Linha amarela', 'Veículo', 'Parceiro Termos', 'igual'],
     ]);
     // Painel e junção: "Magalu" uma vez só na lista de administradoras
     const list = (await call('c1', 'GET', `/api/contempladas?parceiro=${pt.data.id}&limit=50&comissao=0`)).data;
-    assert.equal(list.administradoras.filter((a) => a === 'Magalu').length, 1);
+    assert.equal(list.administradoras.filter((a) => a === 'MAGALU').length, 1);
     assert.equal((await call('c1', 'GET', `/api/contempladas?parceiro=${pt.data.id}&administradora=Magalu&comissao=0`)).data.rows.length, 2);
 
     // Coleta seguinte: as mesmas cartas (nenhuma nova, nenhuma sumiu) mesmo com os nomes padronizados
@@ -5635,12 +5634,12 @@ test('Tela Contemplada: base de termos padroniza administradora e segmento (gera
     // Carta manual digitada com o nome do parceiro: o termo geral vale também
     const man = await call('gestor', 'POST', '/api/contempladas', { segment: 'veiculo', administrator_name: 'Consórcio Magazine Luiza', credit: 40000, down_payment: 9000, term: 40, installment: 1100 });
     assert.equal(man.status, 200, JSON.stringify(man.data));
-    assert.equal((await call('c1', 'GET', `/api/contempladas/${man.data.id}`)).data.administrator_name, 'Magalu');
+    assert.equal((await call('c1', 'GET', `/api/contempladas/${man.data.id}`)).data.administrator_name, 'MAGALU');
 
     // Sem o termo, volta o nome lido do site (o original fica guardado)
     assert.equal((await call('gestor', 'DELETE', `/api/contempladas/termos/${t1.data.id}`)).data.applied.changed, 1);
     r = await byCredit();
-    assert.equal(r[60000].administrator_name, 'Magazine Luiza');
+    assert.equal(r[60000].administrator_name, 'MAGAZINE LUIZA');
     const ap = await call('gestor', 'POST', '/api/contempladas/termos/aplicar', {});
     assert.deepEqual([ap.status, ap.data.changed], [200, 0], 'já padronizado');
     await call('gestor', 'DELETE', `/api/contempladas/termos/${t2.data.id}`);
@@ -6046,7 +6045,7 @@ test('Tela Contemplada: scraper por listagem (cards achados sozinhos, campos pel
     const tb = await testar({ ...vb, html: site.page(`<div class="grade">${site.B.map(site.cardB).join('')}</div>`) });
     assert.deepEqual([tb.items_found, tb.cards.links, tb.rejected], [3, 0, 0], JSON.stringify(tb).slice(0, 600));
     assert.deepEqual(tb.list.map((x) => [x.codigo, x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [
-      ['EMB-0001', 'Embracon', 400000, 150000, 120, 3100], ['MAG-0002', 'Magalu', 250000, 90000, 180, 1400], ['POR-0003', 'Porto', 320000, 110000, 150, 2050],
+      ['EMB-0001', 'EMBRACON', 400000, 150000, 120, 3100], ['MAG-0002', 'MAGALU', 250000, 90000, 180, 1400], ['POR-0003', 'PORTO', 320000, 110000, 150, 2050],
     ]);
     assert.deepEqual(tb.sample.map((x) => x.letter.page_status), [null, 'reservada', null]);
     const sb = await newSrc(vb);
@@ -6060,7 +6059,7 @@ test('Tela Contemplada: scraper por listagem (cards achados sozinhos, campos pel
     const tab = '<table id="t"><thead><tr><th>Administradora</th><th>Crédito</th><th>Entrada</th><th>Prazo</th><th>Parcela</th></tr></thead><tbody>'
       + [['Itaú', '180.000,00', '50.000,00', 140, '1.200,00'], ['Caixa', '220.000,00', '61.000,00', 150, '1.390,00']].map((r) => `<tr><td>${r[0]}</td><td>R$ ${r[1]}</td><td>R$ ${r[2]}</td><td>${r[3]}</td><td>R$ ${r[4]}</td></tr>`).join('') + '</tbody></table>';
     const tt = await testar({ ...vb, name: 'Tabela', html: site.page(tab) });
-    assert.deepEqual(tt.list.map((x) => [x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [['Itaú', 180000, 50000, 140, 1200], ['Caixa', 220000, 61000, 150, 1390]], JSON.stringify(tt).slice(0, 600));
+    assert.deepEqual(tt.list.map((x) => [x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [['ITAÚ', 180000, 50000, 140, 1200], ['CAIXA', 220000, 61000, 150, 1390]], JSON.stringify(tt).slice(0, 600));
 
     // Leitor sem acesso de gestão não testa nem cadastra
     assert.equal((await call('c1', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, ...vb })).status, 403);
@@ -6145,7 +6144,7 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
     });
     assert.deepEqual(r1.missing, []);
     assert.deepEqual([r1.preview.items, r1.preview.ok], [3, 3]);
-    assert.deepEqual(r1.preview.list.map((x) => [x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [['Porto Seguro', 300000, 90000, 150, 2100], ['Itaú', 80000, 25000, 60, 1250], ['Bradesco', 500000, 160000, 180, 3000]]);
+    assert.deepEqual(r1.preview.list.map((x) => [x.administradora, x.credito, x.entrada, x.prazo, x.parcela]), [['PORTO SEGURO', 300000, 90000, 150, 2100], ['ITAÚ', 80000, 25000, 60, 1250], ['BRADESCO', 500000, 160000, 180, 3000]]);
     // No site (sem o HTML): o mesmo resultado
     const r1s = (await rec({ url: `${S}/rs` })).data;
     assert.deepEqual([r1s.ok, r1s.origin, r1s.table_path], [true, 'site', '//table[@id="cotas"]']);
@@ -6172,7 +6171,7 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
     assert.deepEqual([r2.rows, r2.groups, r2.group.key, r2.fields.segmento.path], [3, 2, 'segmento', 'preceding-sibling::tr[count(*)=1][1]']);
     assert.deepEqual(['administradora', 'credito', 'entrada', 'parcela'].map((k) => r2.columns.find((c) => c.key === k).how), ['formato', 'formato', 'formato', 'formato']);
     const t2 = await testar({ url: `${S}/grupos`, item_path: r2.table_path, fields: r2.fields });
-    assert.deepEqual(t2.list.map((x) => [x.administradora, x.segmento, x.credito]), [['Santander', 'imovel', 250000], ['Caixa', 'imovel', 180000], ['Embracon', 'veiculo', 70000]]);
+    assert.deepEqual(t2.list.map((x) => [x.administradora, x.segmento, x.credito]), [['SANTANDER', 'imovel', 250000], ['CAIXA', 'imovel', 180000], ['EMBRACON', 'veiculo', 70000]]);
     assert.equal(t2.map.fields.find((f) => f.key === 'segmento').where, 'grupo');
 
     // Títulos numa tabela separada acima (DataTables com rolagem)
@@ -6200,7 +6199,7 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
     };
     const t5 = await testar({ url: `${S}/termo`, item_path: '//table[@id="ofertas"]', fields });
     assert.equal(t5.ok, true, JSON.stringify(t5).slice(0, 600));
-    assert.deepEqual(t5.list.map((x) => [x.administradora, x.credito, x.prazo, x.parcela]), [['Rodobens', 120000, 100, 1150], ['Embracon', 90000, 80, 1020]]);
+    assert.deepEqual(t5.list.map((x) => [x.administradora, x.credito, x.prazo, x.parcela]), [['RODOBENS', 120000, 100, 1150], ['EMBRACON', 90000, 80, 1020]]);
     assert.deepEqual(t5.sample.map((x) => [x.raw.grupo, x.raw.cota]), [['4321', '87'], ['1234', '12']]);
     const m5 = Object.fromEntries(t5.map.fields.map((f) => [f.key, f]));
     assert.deepEqual([m5.parcela.term, m5.parcela.term_found, m5.parcela.column], ['R$ {valor}', { campo: 2, carta: 0, nada: 0 }, 4]);
@@ -6228,7 +6227,7 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
     const c = (await call('gestor', 'POST', `/api/contempladas/fontes/${sv.data.id}/coletar`, {})).data;
     assert.equal(c.done, true, JSON.stringify(c));
     const rows = (await call('c1', 'GET', `/api/contempladas?parceiro=${p.data.id}&limit=50`)).data.rows;
-    assert.deepEqual(rows.map((l) => [l.administrator_name, l.term, l.installment, l.group_code, l.quota]).sort((a, b) => a[1] - b[1]), [['Embracon', 80, 1020, '1234', '12'], ['Rodobens', 100, 1150, '4321', '87']]);
+    assert.deepEqual(rows.map((l) => [l.administrator_name, l.term, l.installment, l.group_code, l.quota]).sort((a, b) => a[1] - b[1]), [['EMBRACON', 80, 1020, '1234', '12'], ['RODOBENS', 100, 1150, '4321', '87']]);
     // Leitor sem acesso de gestão não reconhece
     assert.equal((await call('c1', 'POST', '/api/contempladas/fontes/reconhecer', { partner_id: p.data.id, url: `${S}/rs` })).status, 403);
   } finally {
@@ -6281,7 +6280,7 @@ test('Tela Contemplada: reconhecer ao anexar o HTML (tabela ou listagem), teste 
     assert.deepEqual([f1.credito.where, f1.credito.column, f1.credito.header, f1.credito.source, f1.credito.how, f1.credito.filled, f1.credito.total], ['coluna', 4, 'Crédito', 'reconhecido', 'pelo nome da coluna', 100, 100]);
     assert.deepEqual(f1.codigo.examples, ['Z-1000', 'Z-1001', 'Z-1002']);
     assert.deepEqual([r1.preview.items, r1.preview.ok, r1.preview.list.length], [100, 100, 100]);
-    assert.deepEqual(['codigo', 'administradora', 'segmento', 'credito', 'entrada', 'prazo', 'parcela'].map((k) => r1.preview.list[0][k]), ['Z-1000', 'Administradora Alfa', 'imovel', 200000, 60000, 100, 1300]);
+    assert.deepEqual(['codigo', 'administradora', 'segmento', 'credito', 'entrada', 'prazo', 'parcela'].map((k) => r1.preview.list[0][k]), ['Z-1000', 'ADMINISTRADORA ALFA', 'imovel', 200000, 60000, 100, 1300]);
     // No site, o aviso fala da navegação; o teste também avisa
     const r1s = await rec({ url: `${S}/dt450` });
     assert.deepEqual([r1s.origin, r1s.paging.total, r1s.paging.advice.tips.some((t) => /etapa 5/.test(t))], ['site', 450, true]);
@@ -6297,7 +6296,7 @@ test('Tela Contemplada: reconhecer ao anexar o HTML (tabela ou listagem), teste 
     const f2 = Object.fromEntries(r2.field_rows.map((f) => [f.key, f]));
     assert.deepEqual([f2.credito.source, f2.credito.how, f2.credito.filled, f2.credito.examples[0]], ['automático', 'pelo nome no card', 3, 'R$ 400.000,00']);
     assert.equal(f2.codigo.how, 'pelo formato do valor');
-    assert.deepEqual(r2.preview.list.map((x) => [x.codigo, x.administradora, x.credito, x.prazo, x.parcela]), [['EMB-0001', 'Embracon', 400000, 120, 3100], ['MAG-0002', 'Magalu', 250000, 180, 1400], ['POR-0003', 'Porto', 320000, 150, 2050]]);
+    assert.deepEqual(r2.preview.list.map((x) => [x.codigo, x.administradora, x.credito, x.prazo, x.parcela]), [['EMB-0001', 'EMBRACON', 400000, 120, 3100], ['MAG-0002', 'MAGALU', 250000, 180, 1400], ['POR-0003', 'PORTO', 320000, 150, 2050]]);
     // Campo preenchido no formulário vale por cima na listagem e aparece como "do formulário"
     const r2b = await rec({ url: `${cs.url}/vitrine-b`, html: cs.page(`<div class="grade">${cs.B.map(cs.cardB).join('')}</div>`), page_kind: 'listagem', fields: { status: { value: 'disponível' } } });
     assert.deepEqual([r2b.kind, r2b.kind_changed, r2b.config], ['listagem', false, { status: { value: 'disponível' } }]);
@@ -6404,6 +6403,209 @@ test('Tela Contemplada: simulador etapa 2 (crédito com margem, entrada e parcel
   assert.deepEqual([r.mode, r.options.map(ids)], ['acima', [[S1.id]]]);
   assert.deepEqual([r.options[0].fit.entry_over, r.options[0].fit.installment_over, Math.round(r.options[0].fit.credit_pct)], [5000, 0, -17]);
   assert.deepEqual([r.target.credito, r.target.margem, r.target.entrada, r.target.parcela], [120000, 2, 25000, 900]);
+});
+
+/** Tira do estoque as cartas criadas por um teste (com o histórico delas). */
+function dropLetters(ids) {
+  for (const id of ids) {
+    appDb.prepare('DELETE FROM cont_letter_events WHERE letter_id = ?').run(id);
+    appDb.prepare('DELETE FROM cont_letters WHERE id = ?').run(id);
+  }
+}
+
+test('Tela Contemplada: junção só da mesma administradora e do mesmo segmento, prazo mínimo e a de menor CET primeiro', async () => {
+  const mk = async (adm, segment, credit, down, term, inst) => {
+    const r = await call('gestor', 'POST', '/api/contempladas', { segment, administrator_name: adm, credit, down_payment: down, term, installment: inst });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    return r.data;
+  };
+  const cont = require('../server/services/contemplated');
+  // Só fecharia 700 mil misturando administradoras (A + B) ou segmentos (A imóvel + A veículo)
+  const A1 = await mk('Junta Alfa', 'imovel', 350000, 90000, 160, 2400);
+  const B1 = await mk('Junta Beta', 'imovel', 350000, 80000, 170, 2300);
+  const A2 = await mk('Junta Alfa', 'veiculo', 350000, 85000, 90, 3600);
+  const semNome = [await mk('', 'imovel', 350000, 70000, 180, 2100), await mk('', 'imovel', 350000, 71000, 180, 2100)];
+  const sug = async (b) => (await call('c1', 'POST', '/api/contempladas/sugestoes', { comissao: 0, ...b })).data;
+  const mine = new Set([A1, B1, A2, ...semNome].map((l) => l.id));
+  const same = (o) => new Set(o.items.map((i) => `${i.administrator_name}|${i.segment}`)).size === 1;
+  const auto = async (b) => (await call('c1', 'POST', '/api/contempladas/juncao/automatica', { comissao: 0, ...b })).data;
+  for (const b of [{ credito: 700000, margem: 1 }, { credito: 700000, margem: 1, segmento: 'imovel' }, { credito: 1500000, margem: 5, entrada: 400000 }]) {
+    const r = await sug(b);
+    assert.ok(r.options.every(same), 'nunca mistura');
+    assert.ok(!r.options.some((o) => o.items.length > 1 && o.items.some((i) => mine.has(i.id))), 'nenhuma destas junta com outra');
+  }
+  const j = await auto({ alvo: 700000, tolerancia: 1, mesma_administradora: false });
+  assert.ok(!j.options.some((o) => o.items.some((i) => mine.has(i.id))), 'nem pedindo para misturar');
+  // Junção manual: mostra o motivo, e a proposta para o cliente não sai
+  const mix = (await call('c1', 'POST', '/api/contempladas/juncao', { ids: [A1.id, B1.id], comissao: 0 })).data;
+  assert.equal(mix.mixed, true);
+  assert.match(mix.warnings[0], /administradoras diferentes não podem/);
+  assert.match((await call('c1', 'POST', '/api/contempladas/juncao', { ids: [A1.id, A2.id], comissao: 0 })).data.warnings[0], /segmentos diferentes não podem/);
+  const wa = (await call('c1', 'POST', '/api/contempladas/comunidade/texto', { ids: [A1.id, B1.id], modo: 'juncao', comissao: 0 })).data;
+  assert.deepEqual([wa.mode, wa.mixed, wa.text.includes(A1.code), wa.text.includes(B1.code), /700\.000/.test(wa.text)], ['cartas', true, true, true, false], 'a comunidade recebe uma por carta');
+  assert.match(wa.reason, /administradoras diferentes/);
+  const cli = (await call('c1', 'POST', '/api/cadastros', { name: 'Cliente Sem Mistura', phone1: '11 98123-7799', origin: 'site', relationship: 'lead' })).data;
+  const p = await call('c1', 'POST', '/api/contempladas/proposta', { contact_id: cli.id, ids: [A1.id, B1.id] });
+  assert.equal(p.status, 400);
+  assert.match(p.data.error || p.data.message || JSON.stringify(p.data), /administradoras diferentes/);
+
+  // Com outra carta da mesma administradora a junção fecha
+  const A3 = await mk('JUNTA ALFA ', 'imovel', 350000, 88000, 120, 3000);
+  const ok = await sug({ credito: 700000, margem: 1, administradora: 'junta alfa', segmento: 'imovel' });
+  assert.deepEqual([ok.mode, ok.options.map((o) => o.items.map((i) => i.id).sort((a, b) => a - b))], ['exato', [[A1.id, A3.id]]]);
+  // Prazo mínimo: vale para cada carta (a de 120 meses sai, e com ela a junção)
+  const longas = { administradora: 'junta alfa', segmento: 'imovel', margem: 1, prazo_min: 140 };
+  assert.deepEqual((await sug({ ...longas, credito: 700000 })).options, []);
+  const t = await sug({ ...longas, credito: 350000 });
+  assert.equal(t.target.prazo_min, 140);
+  assert.deepEqual([t.mode, t.options.map((o) => o.items.map((i) => i.id))], ['exato', [[A1.id]]]);
+
+  // A busca acha a mesma melhor opção que a conferência de todas as combinações
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const letters = [];
+  for (let i = 0; i < 16; i++) {
+    const credit = 40000 + Math.round(rnd() * 24) * 5000;
+    const term = 60 + Math.round(rnd() * 120);
+    letters.push(await mk(i % 2 ? 'Busca Gama' : 'Busca Delta', 'servico', credit, Math.round(credit * (0.2 + rnd() * 0.2)), term, Math.round(((credit * (0.95 + rnd() * 0.4)) / term) * 100) / 100));
+  }
+  const rows = letters.map((l) => cont.present(appDb.prepare('SELECT * FROM cont_letters WHERE id = ?').get(l.id), { pct: 0 }));
+  let best = null;
+  for (let m = 1; m < 2 ** rows.length; m++) {
+    const pick = rows.filter((_, k) => m & (1 << k));
+    if (pick.length > 4 || new Set(pick.map((l) => l.administrator_name)).size > 1) continue;
+    const credit = pick.reduce((x, l) => x + l.credit, 0);
+    if (credit < 291000 || credit > 309000 || pick.reduce((x, l) => x + l.down_payment, 0) > 85000) continue;
+    const cet = cont.summarize(pick, { pct: 0 }).totals.cet_month;
+    if (!best || cet < best.cet - 1e-6) best = { cet, ids: pick.map((l) => l.id).sort((a, b) => a - b) };
+  }
+  assert.ok(best, 'há combinação no exemplo');
+  const s = await sug({ credito: 300000, margem: 3, entrada: 85000, segmento: 'servico' });
+  assert.equal(s.mode, 'exato');
+  assert.ok(Math.abs(s.options[0].totals.cet_month - best.cet) < 1e-3, `menor CET: ${s.options[0].totals.cet_month} × ${best.cet}`);
+  assert.ok(s.options.every((o, i) => same(o) && (i === 0 || s.options[i - 1].totals.cet_month <= o.totals.cet_month + 1e-9)), 'ordem pelo CET');
+  dropLetters([A1, B1, A2, A3, ...semNome, ...letters].map((l) => l.id));
+});
+
+test('Tela Contemplada: ranking em páginas com o Match Perfeito, filtro de entrada mínima e máxima e administradora em caixa alta', async () => {
+  const ids = [];
+  const mk = async (segment, credit, down, term, inst, adm = 'Match Teste') => {
+    const r = await call('gestor', 'POST', '/api/contempladas', { segment, administrator_name: adm, credit, down_payment: down, term, installment: inst });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    ids.push(r.data.id);
+    return r.data;
+  };
+  const rank = async (q) => (await call('c1', 'GET', `/api/contempladas/ranking?${q}`)).data;
+  // Fecha tudo: entrada 30%, taxa 0,7%, CET ~0,33% e 160 meses
+  const good = await mk('imovel', 200000, 60000, 160, 1100);
+  const fail = [
+    await mk('imovel', 200000, 71000, 160, 1050), // entrada 35,5%
+    await mk('imovel', 200000, 60000, 150, 1100), // prazo 150 não é acima de 150
+    await mk('imovel', 100000, 20000, 200, 1010), // taxa 1,01%
+    await mk('imovel', 200000, 60000, 200, 1950), // CET acima de 1,2%
+  ];
+  const car = await mk('veiculo', 80000, 24000, 71, 780);
+  const carShort = await mk('veiculo', 80000, 24000, 70, 780);
+  let r = await rank('segmento=imovel&comissao=0');
+  assert.deepEqual(r.match.criteria, { entry_pct: 35, installment_rate: 1, cet_month: 1.2, term: 150 });
+  const found = r.match.rows.map((l) => l.id);
+  assert.ok(found.includes(good.id));
+  for (const l of fail) assert.ok(!found.includes(l.id), `${l.code} não fecha os critérios`);
+  assert.ok(r.match.rows.every((l) => l.entry_gross_pct < 35 && l.installment_rate < 1 && l.cet_month < 1.2 && l.term > 150));
+  assert.ok(r.match.rows.every((l, i) => i === 0 || r.match.rows[i - 1].match_score <= l.match_score), 'a melhor composição primeiro');
+  // A entrada do Match é a bruta: com 6% de comissão ela passa de 35% na tela, mas a carta continua
+  const edge = await mk('imovel', 200000, 66000, 170, 1000);
+  r = await rank('segmento=imovel&comissao=6');
+  const e = r.match.rows.find((l) => l.id === edge.id);
+  assert.ok(e && Math.abs(e.entry_gross_pct - 33) < 1e-9 && e.entry_pct > 33, 'entrada bruta');
+  r = await rank('segmento=veiculo&comissao=0');
+  assert.equal(r.match.criteria.term, 70);
+  assert.deepEqual([r.match.rows.some((l) => l.id === car.id), r.match.rows.some((l) => l.id === carShort.id)], [true, false]);
+
+  // Páginas de um bloco: a continuação junta com a primeira sem repetir e na mesma ordem
+  for (let i = 0; i < 12; i++) await mk('servico', 50000 + i * 1000, 15000, 60, 700 + i);
+  const all = (await rank('segmento=servico&comissao=0&limit=50')).lists.find((l) => l.key === 'cet');
+  const p1 = await rank('segmento=servico&comissao=0&limit=5');
+  assert.ok(p1.lists.length === 4 && p1.lists.every((l) => l.rows.length === 5 && l.total >= 12));
+  const p2 = await rank('segmento=servico&comissao=0&limit=5&lista=cet&offset=5');
+  assert.deepEqual([p2.lists.length, p2.lists[0].key, p2.lists[0].offset, p2.match], [1, 'cet', 5, undefined]);
+  assert.deepEqual([...p1.lists.find((l) => l.key === 'cet').rows, ...p2.lists[0].rows].map((l) => l.id), all.rows.slice(0, 10).map((l) => l.id));
+  assert.equal((await call('c1', 'GET', '/api/contempladas/ranking?lista=nada')).status, 400);
+
+  // Painel: entrada mínima e máxima
+  const list = async (q) => (await call('c1', 'GET', `/api/contempladas?limit=200&comissao=0&administradora=match%20teste&${q}`)).data;
+  assert.deepEqual((await list('entrada_min=60000&entrada_max=66000')).rows.map((l) => l.id).sort((a, b) => a - b), [good.id, fail[1].id, fail[3].id, edge.id].sort((a, b) => a - b));
+  assert.deepEqual((await list('entrada_min=70000')).rows.map((l) => l.id), [fail[0].id]);
+
+  // Administradora: caixa alta e sem espaço nas pontas (inclusive os invisíveis), tudo no mesmo nome
+  const names = [];
+  for (const n of ['Yamaha Teste', ' YAMAHA TESTE ', 'yamaha teste\u00a0', 'Yamaha\u200b  Teste Consórcios']) names.push(appDb.prepare('SELECT administrator_name AS n FROM cont_letters WHERE id = ?').get((await mk('veiculo', 41000, 12000, 50, 800, n)).id).n);
+  assert.deepEqual([...new Set(names)], ['YAMAHA TESTE']);
+  // Estoque gravado antes desta regra: refeito uma vez, sem virar alteração no histórico
+  const coll = require('../server/services/contemplated-collect');
+  const { getSetting, setSetting } = require('../server/db');
+  const last = ids[ids.length - 1];
+  const events = () => appDb.prepare('SELECT COUNT(*) AS n FROM cont_letter_events WHERE letter_id = ?').get(last).n;
+  const before = events();
+  appDb.prepare('UPDATE cont_letters SET administrator_name = ? WHERE id = ?').run('Yamaha Teste ', last);
+  assert.equal(coll.ensureStandard(appDb), null, 'já em dia');
+  setSetting(appDb, 'cont_padrao_versao', 1);
+  assert.equal(coll.ensureStandard(appDb).changed, 1);
+  assert.deepEqual([appDb.prepare('SELECT administrator_name AS n FROM cont_letters WHERE id = ?').get(last).n, events(), getSetting(appDb, 'cont_padrao_versao')], ['YAMAHA TESTE', before, 2]);
+  const admins = (await list('')).administradoras;
+  assert.equal(admins.filter((a) => /yamaha/i.test(a)).length, 1);
+  assert.ok(admins.every((a) => a === a.trim() && (a === a.toLocaleUpperCase('pt-BR') || a === 'Administradora não informada')), admins.join(' | '));
+  dropLetters(ids);
+});
+
+test('Tela Contemplada: cadastro do parceiro (dados, contatos, endereço, comprador ou vendedor) e o contato na ficha da carta', async () => {
+  const P = '/api/contempladas/parceiros';
+  const base = {
+    name: 'Cartas Exemplo Intermediação Ltda.', trade_name: 'Cartas Exemplo', doc: '11.222.333/0001-81', email: ' Contato@Exemplo.com ', role: 'ambos', auth_mode: 'none',
+    owner_name: 'Olga', owner_phone: '(51) 99999-0001', contact_name: 'Caio', contact_phone: '+55 51 99999-0002', support_name: 'Ana', support_phone: '51 3333-0003',
+    cep: '90010-000', state: 'rs', city: 'Porto Alegre', street: 'Rua Exemplo', district: 'Centro', number: '10B', notes: 'Atende até as 18h',
+  };
+  assert.equal((await call('c1', 'POST', P, base)).status, 403, 'só o líder e o administrador');
+  for (const [k, v] of [['doc', '11.222.333/0001-80'], ['email', 'sem-arroba'], ['role', 'outro'], ['owner_phone', '123'], ['contact_phone', '51 99999-0002 / 51 99999-0003'], ['cep', '900'], ['state', 'XX']]) {
+    assert.equal((await call('gestor', 'POST', P, { ...base, [k]: v })).status, 400, k);
+  }
+  const p = await call('gestor', 'POST', P, base);
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  const get = async (id) => (await call('gestor', 'GET', P)).data.partners.find((x) => x.id === id);
+  let got = await get(p.data.id);
+  const want = {
+    name: base.name, trade_name: 'Cartas Exemplo', label: 'Cartas Exemplo', doc: '11222333000181', email: 'contato@exemplo.com', role: 'ambos', owner_name: 'Olga', owner_phone: '51999990001',
+    contact_name: 'Caio', contact_phone: '51999990002', support_name: 'Ana', support_phone: '5133330003', cep: '90010000', state: 'RS', city: 'Porto Alegre', street: 'Rua Exemplo', district: 'Centro', number: '10B', notes: 'Atende até as 18h',
+  };
+  assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want);
+  const dup = await call('gestor', 'POST', P, { ...base, name: 'Outro' });
+  assert.equal(dup.status, 400, 'CNPJ repetido');
+  // Alterar um campo não mexe nos outros
+  assert.equal((await call('gestor', 'PATCH', `${P}/${p.data.id}`, { city: 'Canoas' })).status, 200);
+  got = await get(p.data.id);
+  assert.deepEqual([got.city, got.street, got.doc, got.role], ['Canoas', 'Rua Exemplo', '11222333000181', 'ambos']);
+  // Só com o nome (como era antes): vendedor, sem contatos
+  const s = await call('gestor', 'POST', P, { name: 'Parceiro Simples' });
+  const simple = await get(s.data.id);
+  assert.deepEqual([simple.role, simple.label, simple.doc, simple.contact_phone], ['vendedor', 'Parceiro Simples', null, null]);
+
+  // Carta do parceiro: nome fantasia no painel e o contato (o comercial primeiro) só para o líder e o administrador
+  const l = await call('gestor', 'POST', '/api/contempladas', { segment: 'imovel', administrator_name: 'Adm Contato', credit: 100000, down_payment: 30000, term: 160, installment: 600, partner_id: p.data.id });
+  assert.equal(l.status, 200, JSON.stringify(l.data));
+  const see = async (who) => (await call(who, 'GET', `/api/contempladas/${l.data.id}`)).data;
+  assert.equal((await see('c1')).partner_name, 'Cartas Exemplo');
+  assert.equal((await see('c1')).partner_contact, null);
+  assert.deepEqual((await see('gestor')).partner_contact, { role: 'Comercial', name: 'Caio', phone: '51999990002' });
+  await call('gestor', 'PATCH', `${P}/${p.data.id}`, { contact_name: '', contact_phone: '' });
+  assert.deepEqual((await see('gestor')).partner_contact, { role: 'Atendimento', name: 'Ana', phone: '5133330003' });
+  assert.ok((await call('c1', 'GET', '/api/contempladas?q=cartas%20exemplo&comissao=0')).data.rows.some((x) => x.id === l.data.id), 'a busca acha pelo nome fantasia');
+
+  // Quem só compra não entra no filtro de parceiros do painel (não tem cartas)
+  const b = await call('gestor', 'POST', P, { name: 'Só Compra', role: 'comprador' });
+  const opts = (await call('c1', 'GET', '/api/contempladas?comissao=0')).data.parceiros;
+  assert.deepEqual([opts.some((x) => x.id === b.data.id), opts.find((x) => x.id === p.data.id)?.name], [false, 'Cartas Exemplo']);
+  dropLetters([l.data.id]);
+  for (const id of [p.data.id, s.data.id, b.data.id]) assert.equal((await call('gestor', 'DELETE', `${P}/${id}`)).status, 200);
 });
 
 // Site fictício das cartas montadas por JavaScript (fonte de dados da página) e da tabela salva com uma coluna a mais
