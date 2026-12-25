@@ -25,6 +25,7 @@ const MODULES = [
   { key: 'posvenda', label: 'Pós-venda (checklist, NPS e lances)', group: 'Operação' },
   { key: 'comissoes', label: 'Comissões e cancelamentos', group: 'Operação' },
   { key: 'treinamentos', label: 'Treinamentos', group: 'Operação' },
+  { key: 'blog', label: 'Blog (posts, mercado e blogs parceiros)', group: 'Marketing' },
   { key: 'inbox', label: 'Inbox (chat interno)', group: 'Comunicação' },
   { key: 'tickets', label: 'Tickets (chamados internos)', group: 'Comunicação' },
   { key: 'whatsapp', label: 'WhatsApp da empresa (conversas com clientes)', group: 'Comunicação' },
@@ -46,7 +47,7 @@ const COMMERCIAL = ['painel', 'crm', 'agenda', 'calendario', 'inbox', 'tickets',
 const ROLE_MODULES = {
   admin: MODULE_KEYS,
   // Compras de cartas: líder e administrador (o administrador libera para outros usuários, se quiser)
-  gestor: [...COMMERCIAL, 'contemplada_compras', 'distribuicao', 'relatorios', 'time'],
+  gestor: [...COMMERCIAL, 'contemplada_compras', 'distribuicao', 'relatorios', 'time', 'blog'],
   // Especialista: em Relatórios vê só as próprias vendas e comissões, sem dados de leads e sem exportar
   consultor: [...COMMERCIAL, 'relatorios'],
   leitura: ['painel', 'crm', 'calendario', 'inbox', 'tickets', 'clientes', 'propostas', 'contemplada', 'posvenda', 'treinamentos'],

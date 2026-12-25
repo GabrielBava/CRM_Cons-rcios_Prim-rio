@@ -38,6 +38,7 @@ import * as calendarView from './views/calendar.js';
 import * as commsView from './views/comms.js';
 import * as integrationsView from './views/integrations.js';
 import * as contemplatedView from './views/contemplated.js';
+import * as blogView from './views/blog.js';
 import { icon } from './icons.js';
 
 // Rotas do menu lateral: [rota, rótulo, tela, módulo de permissão]
@@ -55,6 +56,7 @@ const NAV = [
   ['vendas', 'Vendas', salesView, 'vendas'],
   ['posvenda', 'Pós-venda', postsaleView, 'posvenda'],
   ['contemplada', 'Contemplada', contemplatedView, 'contemplada'],
+  ['blog', 'Blog', blogView, 'blog'],
   ['metas', 'Metas', goals, 'metas'],
   ['comissoes', 'Comissões e cancelamentos', commissions, 'comissoes'],
   ['relatorios', 'Relatórios', reports, 'relatorios'],
@@ -86,6 +88,8 @@ const NAV_GROUPS = () => [
     ...(['admin', 'gestor'].includes(state.user?.role) ? [['contemplada/parceiros', 'Parceiros', 'link', 'contemplada']] : []),
     ['contemplada/compras', 'Compras', 'entrada', 'contemplada_compras'],
   ]],
+  // Blog: posts e números, notícias de Mercado (comunidade) e Blogs parceiros (coleta), cada um no seu item
+  ['Blog', true, [['blog/posts', 'Posts', 'caneta', 'blog'], ['blog/mercado', 'Mercado', 'investimentos', 'blog'], ['blog/parceiros', 'Blogs parceiros', 'link', 'blog']]],
   ['Consórcios', true, [['administradoras', 'Administradoras', 'administradoras', 'administradoras'], ['planos', 'Planos', 'planos', 'planos']]],
   ['Administração', true, [['integracoes', 'Integrações', 'link', null], ['colaboradores', 'Colaboradores', 'colaboradores', 'colaboradores'], ['documentos', 'Central de documentos', 'documentos', 'documentos'], ['usuarios', 'Usuários', 'usuarios', 'usuarios'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes']]],
 ];
@@ -502,6 +506,7 @@ async function route() {
   if (key === 'time') navKey = `time/${parts[1] || 'organograma'}`;
   if (key === 'comunicacao') navKey = `comunicacao/${parts[1] || 'inbox'}`;
   // O simulador da contemplada abre pelo painel (e por Ferramentas)
+  if (key === 'blog') navKey = `blog/${['mercado', 'parceiros'].includes(parts[1]) ? parts[1] : 'posts'}`;
   if (key === 'contemplada') navKey = `contemplada/${['ranking', 'parceiros', 'compras'].includes(parts[1]) ? parts[1] : 'painel'}`;
   // Kit do especialista e manual da marca abrem pela tela Ferramentas; as etapas da integração, por Treinamentos
   if (key === 'integracao' && ['marca', 'kit'].includes(parts[1])) navKey = 'ferramentas';

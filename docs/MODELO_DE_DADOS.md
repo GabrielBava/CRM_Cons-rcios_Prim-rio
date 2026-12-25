@@ -2,7 +2,7 @@
 
 Gerado por `scripts/ddl.js` (rode `node scripts/ddl.js` depois de mudar o esquema). O DDL completo está em [`DDL.sql`](DDL.sql).
 
-**83 tabelas**, **232 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
+**105 tabelas**, **288 chaves estrangeiras** declaradas e **17 relacionamentos lógicos** (sem FOREIGN KEY no banco, garantidos pela aplicação).
 
 ## Visão geral do fluxo comercial
 
@@ -184,6 +184,7 @@ erDiagram
 | `proposals` | `accepted_by` | `users(id)` | — |
 | `proposals` | `administrator_id` | `administrators(id)` | — |
 | `proposals` | `diagnostic_id` | `diagnostics(id)` | — |
+| `proposals` | `pdf_last_by` | `users(id)` | — |
 | `proposal_views` | `proposal_id` | `proposals(id)` | — |
 
 ### Pré-venda, vendas, cancelamentos e comissões
@@ -334,8 +335,10 @@ erDiagram
 | `ticket_files` | `uploaded_by` | `users(id)` | — |
 | `wa_conversations` | `contact_id` | `contacts(id)` | — |
 | `wa_conversations` | `assigned_to` | `users(id)` | — |
+| `wa_conversations` | `instance_id` | `wa_instances(id)` | — |
 | `wa_messages` | `conversation_id` | `wa_conversations(id)` | — |
 | `wa_messages` | `user_id` | `users(id)` | — |
+| `wa_messages` | `media_store_id` | `wa_media(id)` | — |
 
 ### Financeiro da empresa
 
@@ -366,6 +369,66 @@ erDiagram
 | `fin_files` | `title_id` | `fin_titles(id)` | — |
 | `fin_files` | `installment_id` | `fin_installments(id)` | — |
 | `fin_files` | `uploaded_by` | `users(id)` | — |
+
+### Outras
+
+| Tabela | Coluna | Referência | Regra |
+|---|---|---|---|
+| `administrator_files` | `administrator_id` | `administrators(id)` | — |
+| `administrator_files` | `uploaded_by` | `users(id)` | — |
+| `administrator_files` | `removed_by` | `users(id)` | — |
+| `blog_feed_items` | `source_id` | `blog_sources(id)` | — |
+| `blog_feed_items` | `community_sent_by` | `users(id)` | — |
+| `blog_feed_items` | `post_id` | `blog_posts(id)` | — |
+| `blog_feed_items` | `reviewed_by` | `users(id)` | — |
+| `blog_feed_items` | `created_by` | `users(id)` | — |
+| `blog_media` | `created_by` | `users(id)` | — |
+| `blog_metrics_daily` | — | — | sem chave estrangeira |
+| `blog_posts` | `cover_id` | `blog_media(id)` | — |
+| `blog_posts` | `created_by` | `users(id)` | — |
+| `blog_posts` | `updated_by` | `users(id)` | — |
+| `blog_sources` | `created_by` | `users(id)` | — |
+| `cont_letter_events` | `letter_id` | `cont_letters(id)` | — |
+| `cont_letter_events` | `user_id` | `users(id)` | — |
+| `cont_letters` | `source_id` | `cont_sources(id)` | — |
+| `cont_letters` | `partner_id` | `cont_partners(id)` | — |
+| `cont_letters` | `administrator_id` | `administrators(id)` | — |
+| `cont_letters` | `created_by` | `users(id)` | — |
+| `cont_partners` | `created_by` | `users(id)` | — |
+| `cont_purchase_events` | `purchase_id` | `cont_purchases(id)` | — |
+| `cont_purchase_events` | `user_id` | `users(id)` | — |
+| `cont_purchases` | `administrator_id` | `administrators(id)` | — |
+| `cont_purchases` | `decided_by` | `users(id)` | — |
+| `cont_purchases` | `contact_id` | `contacts(id)` | — |
+| `cont_purchases` | `owner_id` | `users(id)` | — |
+| `cont_purchases` | `created_by` | `users(id)` | — |
+| `cont_runs` | `source_id` | `cont_sources(id)` | — |
+| `cont_runs` | `partner_id` | `cont_partners(id)` | — |
+| `cont_runs` | `user_id` | `users(id)` | — |
+| `cont_source_html` | `source_id` | `cont_sources(id)` | — |
+| `cont_source_html` | `created_by` | `users(id)` | — |
+| `cont_sources` | `partner_id` | `cont_partners(id)` | — |
+| `cont_sources` | `created_by` | `users(id)` | — |
+| `cont_terms` | `partner_id` | `cont_partners(id)` | — |
+| `cont_terms` | `created_by` | `users(id)` | — |
+| `installment_events` | `contract_id` | `contracts(id)` | — |
+| `installment_events` | `contact_id` | `contacts(id)` | — |
+| `installment_events` | `attachment_id` | `attachments(id)` | — |
+| `installment_events` | `user_id` | `users(id)` | — |
+| `installment_records` | `contract_id` | `contracts(id)` | — |
+| `installment_records` | `contact_id` | `contacts(id)` | — |
+| `installment_records` | `attachment_id` | `attachments(id)` | — |
+| `installment_records` | `first_by` | `users(id)` | — |
+| `installment_records` | `validated_by` | `users(id)` | — |
+| `wa_agent_log` | `conversation_id` | `wa_conversations(id)` | — |
+| `wa_agent_log` | `contact_id` | `contacts(id)` | — |
+| `wa_automation_log` | `contact_id` | `contacts(id)` | — |
+| `wa_automation_log` | `task_id` | `tasks(id)` | — |
+| `wa_automation_log` | `user_id` | `users(id)` | — |
+| `wa_instance_access` | `instance_id` | `wa_instances(id)` | ON DELETE CASCADE |
+| `wa_instance_access` | `user_id` | `users(id)` | — |
+| `wa_instances` | `owner_id` | `users(id)` | — |
+| `wa_media` | — | — | sem chave estrangeira |
 
 ## Relacionamentos lógicos (sem FOREIGN KEY declarada)
 
@@ -415,7 +478,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 ### Cadastros (prospects, leads e clientes)
 
-**`contacts`** — `id` (PK), `code`, `uid`, `kind`, `relationship`, `lead_status`, `client_status`, `name`, `trade_name`, `legal_name`, `doc`, `state_registration`, `phone1`, `phone1_norm`, `phone2`, `phone2_norm`, `whatsapp`, `whatsapp_norm`, `email`, `email_norm`, `city`, `state`, `birth_date`, `profession`, `segment`, `company_size`, `website`, `origin`, `campaign`, `first_contact_at`, `initial_notes`, `pref_channel`, `pref_time`, `pref_phone`, `pref_frequency`, `contact_restriction`, `pref_updated_at`, `pref_source`, `optouts`, `custom`, `owner_id` (FK), `created_by` (FK), `updated_by` (FK), `created_at`, `updated_at`, `converted_at`, `merged_into_id` (FK), `anonymized_at`, `rg`, `birthplace`, `nationality`, `sex`, `marital_status`, `property_regime`, `mother_name`, `income_range`, `net_worth_range`, `spouse_name`, `spouse_doc`, `spouse_profession`, `spouse_income_range`, `opening_date`, `main_activity`, `revenue_range`, `temperature`, `referred_by_id` (FK), `nps_score`, `nps_comment`, `nps_at`, `active`, `inactive_reason`, `inactivated_at`, `assigned_at`, `assigned_by` (FK), `postsale_owner_id` (FK), `postsale_started_at`
+**`contacts`** — `id` (PK), `code`, `uid`, `kind`, `relationship`, `lead_status`, `client_status`, `name`, `trade_name`, `legal_name`, `doc`, `state_registration`, `phone1`, `phone1_norm`, `phone2`, `phone2_norm`, `whatsapp`, `whatsapp_norm`, `email`, `email_norm`, `city`, `state`, `birth_date`, `profession`, `segment`, `company_size`, `website`, `origin`, `campaign`, `first_contact_at`, `initial_notes`, `pref_channel`, `pref_time`, `pref_phone`, `pref_frequency`, `contact_restriction`, `pref_updated_at`, `pref_source`, `optouts`, `custom`, `owner_id` (FK), `created_by` (FK), `updated_by` (FK), `created_at`, `updated_at`, `converted_at`, `merged_into_id` (FK), `anonymized_at`, `rg`, `birthplace`, `nationality`, `sex`, `marital_status`, `property_regime`, `mother_name`, `income_range`, `net_worth_range`, `spouse_name`, `spouse_doc`, `spouse_profession`, `spouse_income_range`, `opening_date`, `main_activity`, `revenue_range`, `temperature`, `referred_by_id` (FK), `nps_score`, `nps_comment`, `nps_at`, `active`, `inactive_reason`, `inactivated_at`, `assigned_at`, `assigned_by` (FK), `postsale_owner_id` (FK), `postsale_started_at`, `rg_issuer`, `bank_name`, `bank_agency`, `bank_account`, `pay_first_method`, `pay_method`, `confirm_call_at`, `referral_status`, `referral_status_at`, `referral_token_hash`, `referral_token`, `referral_link_expires_at`, `referral_link_sent_at`
 
 **`addresses`** — `id` (PK), `contact_id` (FK), `type`, `is_primary`, `cep`, `street`, `number`, `complement`, `district`, `city`, `state`, `ibge`, `created_by` (FK), `created_at`, `updated_at`, `notes`
 
@@ -429,7 +492,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`data_requests`** — `id` (PK), `contact_id` (FK), `type`, `status`, `details`, `resolution`, `requested_at`, `resolved_at`, `created_by` (FK), `resolved_by` (FK)
 
-**`client_links`** — `id` (PK), `token_hash`, `contact_id` (FK), `created_by` (FK), `created_at`, `expires_at`, `last_used_at`, `submissions`, `revoked_at`, `token`, `first_used_at`, `access_count`, `revoked_by`, `revoke_reason`, `verify_hash`, `verify_expires_at`, `verify_fails`, `verify_locked_until`, `verified_at`
+**`client_links`** — `id` (PK), `token_hash`, `contact_id` (FK), `created_by` (FK), `created_at`, `expires_at`, `last_used_at`, `submissions`, `revoked_at`, `token`, `first_used_at`, `access_count`, `revoked_by`, `revoke_reason`, `verify_hash`, `verify_expires_at`, `verify_fails`, `verify_locked_until`, `verified_at`, `draft`, `draft_at`, `consent_at`, `consents`, `support_count`, `support_last_at`
 
 **`attachments`** — `id` (PK), `contact_id` (FK), `proposal_id` (FK), `contract_id` (FK), `finance_entry_id`, `doc_type`, `filename`, `mime`, `size`, `content`, `status`, `valid_until`, `notes`, `source`, `uploaded_by` (FK), `reviewed_by` (FK), `reviewed_at`, `created_at`, `description`, `purpose`
 
@@ -437,7 +500,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`imports`** — `id` (PK), `filename`, `origin`, `campaign`, `mapping`, `total_rows`, `created_count`, `duplicate_count`, `error_count`, `errors`, `created_by` (FK), `created_at`
 
-**`referrals`** — `id` (PK), `contact_id` (FK), `name`, `phone`, `whatsapp`, `email`, `recommended_by`, `notes`, `source`, `position`, `lead_contact_id` (FK), `registered_at`, `registered_by` (FK), `removed_at`, `created_by` (FK), `created_at`, `updated_at`
+**`referrals`** — `id` (PK), `contact_id` (FK), `name`, `phone`, `whatsapp`, `email`, `recommended_by`, `notes`, `source`, `position`, `lead_contact_id` (FK), `registered_at`, `registered_by` (FK), `removed_at`, `created_by` (FK), `created_at`, `updated_at`, `via`, `proximity`, `known_from`, `prior_notice`, `best_contact`, `consent_at`
 
 ### Funil, atividades e distribuição
 
@@ -451,7 +514,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`activities`** — `id` (PK), `contact_id` (FK), `company_contact_id` (FK), `opportunity_id` (FK), `type`, `channel`, `direction`, `result`, `duration_seconds`, `notes`, `next_action`, `return_at`, `occurred_at`, `source`, `external_id`, `call_event_id`, `ref_type`, `ref_id`, `user_id` (FK), `created_by` (FK), `created_at`
 
-**`tasks`** — `id` (PK), `contact_id` (FK), `opportunity_id` (FK), `type`, `title`, `notes`, `due_at`, `status`, `outcome`, `assigned_to` (FK), `created_by` (FK), `created_at`, `updated_at`, `completed_at`, `completed_by` (FK), `source_activity_id` (FK), `priority`, `proposal_id` (FK), `cadence_step`, `pre_sale_id`, `sale_id`, `ends_at`, `attendee_email`, `meeting_url`, `google_event_id`, `calendar_status`, `attendance_status`, `attendance_checked_at`, `attendance_detail`, `attended_at`, `calendar_owner_id` (FK), `confirmation_sent_at`, `meeting_kind`, `rescheduled_from` (FK), `confirmed_at`
+**`tasks`** — `id` (PK), `contact_id` (FK), `opportunity_id` (FK), `type`, `title`, `notes`, `due_at`, `status`, `outcome`, `assigned_to` (FK), `created_by` (FK), `created_at`, `updated_at`, `completed_at`, `completed_by` (FK), `source_activity_id` (FK), `priority`, `proposal_id` (FK), `cadence_step`, `pre_sale_id`, `sale_id`, `ends_at`, `attendee_email`, `meeting_url`, `google_event_id`, `calendar_status`, `attendance_status`, `attendance_checked_at`, `attendance_detail`, `attended_at`, `calendar_owner_id` (FK), `confirmation_sent_at`, `meeting_kind`, `rescheduled_from` (FK), `confirmed_at`, `confirm_requested_at`
 
 **`distribution_log`** — `id` (PK), `contact_id` (FK), `from_user` (FK), `to_user` (FK), `method`, `by_user` (FK), `created_at`
 
@@ -459,9 +522,9 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 ### Catálogo: administradoras e planos
 
-**`administrators`** — `id` (PK), `code`, `name`, `cnpj`, `website`, `portal_url`, `portal_login`, `direct_name`, `direct_phone`, `direct_email`, `commercial_name`, `commercial_phone`, `commercial_email`, `manager_name`, `manager_phone`, `manager_email`, `payout_day`, `payout_method`, `payout_policy`, `payout_schedule`, `commission_schedule`, `chargeback_policy`, `notes`, `active`, `created_at`, `updated_at`, `portal_password_enc`, `portal_password_updated_at`, `portal_password_updated_by`
+**`administrators`** — `id` (PK), `code`, `name`, `cnpj`, `website`, `portal_url`, `portal_login`, `direct_name`, `direct_phone`, `direct_email`, `commercial_name`, `commercial_phone`, `commercial_email`, `manager_name`, `manager_phone`, `manager_email`, `payout_day`, `payout_method`, `payout_policy`, `payout_schedule`, `commission_schedule`, `chargeback_policy`, `notes`, `active`, `created_at`, `updated_at`, `portal_password_enc`, `portal_password_updated_at`, `portal_password_updated_by`, `assembly_day`, `deadline_day`
 
-**`products`** — `id` (PK), `name`, `category`, `administrator`, `description`, `active`, `created_at`, `updated_at`, `administrator_id` (FK), `plan_code`, `admin_fee_pct`, `reserve_fund_pct`, `term_months`, `term_options`, `embedded_bid`, `embedded_bid_pct`, `fixed_bid`, `fixed_bid_pct`, `adhesion`, `adhesion_pct`, `adhesion_months`, `insurance_pct`, `readjustment_index`, `readjustment_other`, `credit_min`, `credit_max`, `credit_step`, `commission_schedule`, `notes`
+**`products`** — `id` (PK), `name`, `category`, `administrator`, `description`, `active`, `created_at`, `updated_at`, `administrator_id` (FK), `plan_code`, `admin_fee_pct`, `reserve_fund_pct`, `term_months`, `term_options`, `embedded_bid`, `embedded_bid_pct`, `fixed_bid`, `fixed_bid_pct`, `adhesion`, `adhesion_pct`, `adhesion_months`, `insurance_pct`, `readjustment_index`, `readjustment_other`, `credit_min`, `credit_max`, `credit_step`, `commission_schedule`, `notes`, `group_code`, `person_type`, `committee`, `group_status`, `readjustment_rate`, `installment_modes`, `reducer_other_pct`, `reducer_base`, `bid_base`, `fidelity_bid`, `fidelity_pct`, `fidelity_month`, `assembly_day`, `deadline_day`
 
 ### Simulações e propostas
 
@@ -471,7 +534,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`simulation_links`** — `id` (PK), `token_hash`, `contact_id` (FK), `opportunity_id` (FK), `created_by` (FK), `origin_screen`, `created_at`, `expires_at`, `first_used_at`, `last_used_at`, `revoked_at`
 
-**`proposals`** — `id` (PK), `code`, `contact_id` (FK), `opportunity_id` (FK), `simulation_id` (FK), `version`, `previous_id` (FK), `product_id` (FK), `credit_value`, `term_months`, `initial_installment`, `payment_modality`, `admin_fee_pct`, `reserve_fund_pct`, `insurance_pct`, `other_costs`, `readjustment_index`, `readjustment_assumptions`, `strategy`, `status`, `link_url`, `valid_until`, `notes`, `presented_at`, `owner_id` (FK), `created_by` (FK), `created_at`, `updated_at`, `simulator_token_hash`, `simulator_token_expires_at`, `generated_at`, `pdf_attachment_id` (FK), `accepted_at`, `accepted_channel`, `accepted_by` (FK), `refusal_reason`, `category`, `sent_channel`, `last_response_at`, `last_response`, `refusal_notes`, `refused_at`, `retake_at`, `has_adhesion`, `adhesion_pct`, `adhesion_months`, `reducer_pct`, `readjustment_rate`, `bid_deduction`, `contemplation_month`, `embedded_bid_pct`, `quotas`, `quota_split_strategy`, `quota_values`, `quota_split_notes`, `administrator_id` (FK), `plan_other`, `public_token`, `link_created_at`, `link_first_opened_at`, `link_last_opened_at`, `link_views`, `link_seconds`, `link_max_scroll`, `link_advanced_at`, `link_advanced_note`, `consortium_kind`, `entry_value`, `remaining_installments`, `diagnostic_id` (FK), `pricing`, `plan_model`, `area`, `description`
+**`proposals`** — `id` (PK), `code`, `contact_id` (FK), `opportunity_id` (FK), `simulation_id` (FK), `version`, `previous_id` (FK), `product_id` (FK), `credit_value`, `term_months`, `initial_installment`, `payment_modality`, `admin_fee_pct`, `reserve_fund_pct`, `insurance_pct`, `other_costs`, `readjustment_index`, `readjustment_assumptions`, `strategy`, `status`, `link_url`, `valid_until`, `notes`, `presented_at`, `owner_id` (FK), `created_by` (FK), `created_at`, `updated_at`, `simulator_token_hash`, `simulator_token_expires_at`, `generated_at`, `pdf_attachment_id` (FK), `accepted_at`, `accepted_channel`, `accepted_by` (FK), `refusal_reason`, `category`, `sent_channel`, `last_response_at`, `last_response`, `refusal_notes`, `refused_at`, `retake_at`, `has_adhesion`, `adhesion_pct`, `adhesion_months`, `reducer_pct`, `readjustment_rate`, `bid_deduction`, `contemplation_month`, `embedded_bid_pct`, `quotas`, `quota_split_strategy`, `quota_values`, `quota_split_notes`, `administrator_id` (FK), `plan_other`, `public_token`, `link_created_at`, `link_first_opened_at`, `link_last_opened_at`, `link_views`, `link_seconds`, `link_max_scroll`, `link_advanced_at`, `link_advanced_note`, `consortium_kind`, `entry_value`, `remaining_installments`, `diagnostic_id` (FK), `pricing`, `plan_model`, `area`, `description`, `sim_snapshot`, `link_questions`, `link_last_question_at`, `link_last_question`, `pdf_count`, `pdf_last_at`, `pdf_last_by` (FK)
 
 **`proposal_views`** — `id` (PK), `proposal_id` (FK), `started_at`, `last_seen_at`, `seconds`, `max_scroll`, `sections`, `device`
 
@@ -489,7 +552,7 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 ### Produtos contratados e pós-venda
 
-**`contracts`** — `id` (PK), `code`, `contact_id` (FK), `opportunity_id` (FK), `proposal_id` (FK), `product_id` (FK), `category`, `administrator`, `group_code`, `quota_code`, `credit_value`, `term_months`, `contracted_at`, `quotas`, `status`, `payment_modality`, `strategy`, `notes`, `owner_id` (FK), `created_by` (FK), `created_at`, `updated_at`, `sale_id`, `contract_number`, `installment_value`, `due_day`, `first_due_date`, `contemplated_at`, `contemplation_type`, `bid_value`, `acquired_asset`, `seller_id` (FK), `sale_value`, `installment_initial`, `adhesion_date`, `next_readjustment_date`, `available_credit`, `contemplation_credit`, `net_to_pay`, `client_choice`
+**`contracts`** — `id` (PK), `code`, `contact_id` (FK), `opportunity_id` (FK), `proposal_id` (FK), `product_id` (FK), `category`, `administrator`, `group_code`, `quota_code`, `credit_value`, `term_months`, `contracted_at`, `quotas`, `status`, `payment_modality`, `strategy`, `notes`, `owner_id` (FK), `created_by` (FK), `created_at`, `updated_at`, `sale_id`, `contract_number`, `installment_value`, `due_day`, `first_due_date`, `contemplated_at`, `contemplation_type`, `bid_value`, `acquired_asset`, `seller_id` (FK), `sale_value`, `installment_initial`, `adhesion_date`, `next_readjustment_date`, `available_credit`, `contemplation_credit`, `net_to_pay`, `client_choice`, `payment_method`
 
 **`finance_entries`** — `id` (PK), `code`, `contact_id` (FK), `contract_id` (FK), `type`, `installment_number`, `description`, `due_date`, `amount`, `status`, `paid_at`, `paid_amount`, `payment_method`, `notes`, `alert_task_id` (FK), `created_by` (FK), `created_at`, `updated_at`
 
@@ -497,11 +560,11 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`post_sale_items`** — `id` (PK), `contact_id` (FK), `contract_id` (FK), `item`, `done_at`, `done_by` (FK), `notes`, `skipped`, `alerted_at`
 
-**`nps_surveys`** — `id` (PK), `code`, `contact_id` (FK), `contract_id` (FK), `token_hash`, `token`, `created_by` (FK), `created_at`, `expires_at`, `first_access_at`, `last_access_at`, `answered_at`, `score`, `answers`, `comment`, `cancelled_at`, `cancelled_by` (FK), `cancel_reason`, `dissatisfaction_reason`, `treated_at`, `treated_by` (FK), `treatment_notes`
+**`nps_surveys`** — `id` (PK), `code`, `contact_id` (FK), `contract_id` (FK), `token_hash`, `token`, `created_by` (FK), `created_at`, `expires_at`, `first_access_at`, `last_access_at`, `answered_at`, `score`, `answers`, `comment`, `cancelled_at`, `cancelled_by` (FK), `cancel_reason`, `dissatisfaction_reason`, `treated_at`, `treated_by` (FK), `treatment_notes`, `pillar_score`, `open_answers`, `alert`, `alert_reasons`, `alert_email_at`, `alert_email_status`, `version`, `treatment_feedback`
 
-**`bid_strategies`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `will_bid`, `bid_type`, `bid_pct`, `use_embedded`, `use_fgts`, `notes`, `updated_by` (FK), `updated_at`
+**`bid_strategies`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `will_bid`, `bid_type`, `bid_pct`, `use_embedded`, `use_fgts`, `notes`, `updated_by` (FK), `updated_at`, `embedded_pct`, `attachment_id`
 
-**`bid_strategy_history`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `will_bid`, `bid_type`, `bid_pct`, `use_embedded`, `use_fgts`, `notes`, `created_by` (FK), `created_at`
+**`bid_strategy_history`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `will_bid`, `bid_type`, `bid_pct`, `use_embedded`, `use_fgts`, `notes`, `created_by` (FK), `created_at`, `embedded_pct`, `attachment_id`
 
 ### Treinamentos
 
@@ -561,9 +624,9 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 
 **`ticket_files`** — `id` (PK), `ticket_id` (FK), `event_id` (FK), `filename`, `mime`, `size`, `content`, `uploaded_by` (FK), `created_at`
 
-**`wa_conversations`** — `id` (PK), `wa_id`, `contact_id` (FK), `profile_name`, `assigned_to` (FK), `status`, `unread`, `last_message_at`, `last_inbound_at`, `created_at`
+**`wa_conversations`** — `id` (PK), `wa_id`, `contact_id` (FK), `profile_name`, `assigned_to` (FK), `status`, `unread`, `last_message_at`, `last_inbound_at`, `created_at`, `channel`, `instance_id` (FK), `peer`, `ai_status`, `ai_reason`, `ai_updated_at`, `ai_lock_at`, `ai_seen_id`, `ai_turns`, `ai_resume_at`, `lid`
 
-**`wa_messages`** — `id` (PK), `conversation_id` (FK), `wamid`, `direction`, `kind`, `body`, `media_id`, `media_mime`, `filename`, `status`, `error`, `user_id` (FK), `created_at`, `status_at`
+**`wa_messages`** — `id` (PK), `conversation_id` (FK), `wamid`, `direction`, `kind`, `body`, `media_id`, `media_mime`, `filename`, `status`, `error`, `user_id` (FK), `created_at`, `status_at`, `media_store_id` (FK), `duration`, `ai`
 
 ### Financeiro da empresa
 
@@ -586,3 +649,49 @@ Colunas acrescentadas por migração (o SQLite não permite incluir chave estran
 **`fin_notes`** — `id` (PK), `title_id` (FK), `installment_id` (FK), `kind`, `text`, `user_id` (FK), `created_at`
 
 **`fin_files`** — `id` (PK), `title_id` (FK), `installment_id` (FK), `kind`, `filename`, `mime`, `size`, `content`, `uploaded_by` (FK), `created_at`
+
+### Outras
+
+**`administrator_files`** — `id` (PK), `administrator_id` (FK), `doc_type`, `title`, `filename`, `mime`, `size`, `content`, `notes`, `uploaded_by` (FK), `created_at`, `removed_at`, `removed_by` (FK)
+
+**`blog_feed_items`** — `id` (PK), `source_id` (FK), `kind`, `url`, `url_hash`, `title`, `summary`, `content_html`, `image_url`, `author`, `published_at`, `collected_at`, `area`, `status`, `notes`, `manual`, `community_sent_at`, `community_sent_by` (FK), `post_id` (FK), `reviewed_by` (FK), `reviewed_at`, `created_by` (FK)
+
+**`blog_media`** — `id` (PK), `filename`, `mime`, `size`, `sha`, `content`, `alt`, `created_by` (FK), `created_at`
+
+**`blog_metrics_daily`** — `slug` (PK), `day` (PK), `views`, `likes`, `shares`, `cta`, `leads`, `updated_at`
+
+**`blog_posts`** — `id` (PK), `slug`, `old_slugs`, `title`, `excerpt`, `quick_answer`, `body_md`, `category`, `tags`, `author`, `kind`, `origin`, `status`, `source_name`, `source_url`, `noindex`, `featured`, `seo_title`, `seo_description`, `cover_id` (FK), `cta_lp`, `cta_title`, `cta_text`, `cta_label`, `tools`, `materials`, `scheduled_at`, `published_at`, `first_published_at`, `views_base`, `likes_total`, `feed_item_id`, `created_by` (FK), `updated_by` (FK), `created_at`, `updated_at`
+
+**`blog_sources`** — `id` (PK), `kind`, `name`, `site_url`, `feed_url`, `areas`, `keywords`, `authorized`, `active`, `last_run_at`, `last_status`, `last_error`, `last_new`, `created_by` (FK), `created_at`, `updated_at`
+
+**`cont_letter_events`** — `id` (PK), `letter_id` (FK), `run_id`, `kind`, `changes`, `user_id` (FK), `created_at`
+
+**`cont_letters`** — `id` (PK), `code`, `source_id` (FK), `partner_id` (FK), `external_key`, `administrator_name`, `administrator_id` (FK), `segment`, `credit`, `down_payment`, `term`, `installment`, `balance`, `group_code`, `quota`, `status`, `origin`, `source_url`, `extracted_at`, `first_seen_at`, `last_seen_at`, `missing_since`, `stale`, `confidence`, `hash`, `raw`, `notes`, `created_by` (FK), `created_at`, `updated_at`
+
+**`cont_partners`** — `id` (PK), `name`, `site`, `contact_name`, `contact_phone`, `notes`, `auth_mode`, `login_url`, `username`, `password_enc`, `login_user_field`, `login_pass_field`, `login_extra`, `login_token_path`, `login_token_header`, `login_token_prefix`, `login_steps`, `headers`, `active`, `created_by` (FK), `created_at`, `updated_at`
+
+**`cont_purchase_events`** — `id` (PK), `purchase_id` (FK), `kind`, `note`, `user_id` (FK), `created_at`
+
+**`cont_purchases`** — `id` (PK), `code`, `origin`, `status`, `seller_name`, `seller_phone`, `seller_email`, `administrator_name`, `administrator_id` (FK), `segment`, `group_code`, `quota`, `contemplated`, `credit`, `paid_installments`, `remaining_installments`, `installment`, `balance`, `paid_amount`, `asking_price`, `offered_price`, `offer_valid_until`, `notes`, `extract_data`, `extract_name`, `extract_mime`, `extract_file`, `meta`, `approval_tokens`, `approval_expires_at`, `decided_by` (FK), `decided_at`, `decided_via`, `decline_reason`, `contact_id` (FK), `owner_id` (FK), `public_token`, `link_created_at`, `link_opened_at`, `link_views`, `accepted_at`, `created_by` (FK), `created_at`, `updated_at`
+
+**`cont_runs`** — `id` (PK), `source_id` (FK), `partner_id` (FK), `trigger`, `status`, `pages`, `found`, `inserted`, `updated`, `unchanged`, `missing`, `rejected`, `error`, `log`, `user_id` (FK), `started_at`, `finished_at`
+
+**`cont_source_html`** — `id` (PK), `source_id` (FK), `name`, `html`, `size`, `created_by` (FK), `created_at`
+
+**`cont_sources`** — `id` (PK), `partner_id` (FK), `name`, `segment`, `mode`, `url`, `method`, `body`, `headers`, `page_param`, `page_start`, `max_pages`, `item_path`, `fields`, `active`, `last_run_at`, `last_status`, `last_count`, `last_error`, `created_by` (FK), `created_at`, `updated_at`, `nav_mode`, `nav_xpath`, `nav_url`, `page_kind`, `card_open`
+
+**`cont_terms`** — `id` (PK), `partner_id` (FK), `kind`, `term`, `term_key`, `mode`, `replacement`, `created_by` (FK), `created_at`, `updated_at`
+
+**`installment_events`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `competence`, `kind`, `channel`, `notes`, `attachment_id` (FK), `user_id` (FK), `created_at`
+
+**`installment_records`** — `id` (PK), `contract_id` (FK), `contact_id` (FK), `competence`, `status`, `amount`, `paid_at`, `attachment_id` (FK), `first_by` (FK), `first_at`, `validated_by` (FK), `validated_at`, `notes`, `created_at`, `updated_at`
+
+**`wa_agent_log`** — `id` (PK), `conversation_id` (FK), `contact_id` (FK), `action`, `detail`, `tokens_in`, `tokens_out`, `created_at`
+
+**`wa_automation_log`** — `id` (PK), `kind`, `contact_id` (FK), `task_id` (FK), `user_id` (FK), `phone`, `body`, `status`, `error`, `attempts`, `wamid`, `created_at`, `sent_at`
+
+**`wa_instance_access`** — `instance_id` (PK) (FK), `user_id` (PK) (FK), `level`, `updated_at`
+
+**`wa_instances`** — `id` (PK), `name`, `instance_key`, `provider`, `phone`, `profile_name`, `status`, `owner_id` (FK), `access_all`, `only_known`, `webhook_token`, `qr`, `qr_at`, `connected_at`, `last_event_at`, `created_at`, `updated_at`, `ignored_count`, `ignored_at`, `ignored_reason`, `ignored_peer`, `ignored_seen`, `synced_at`
+
+**`wa_media`** — `id` (PK), `mime`, `filename`, `size`, `data`, `created_at`

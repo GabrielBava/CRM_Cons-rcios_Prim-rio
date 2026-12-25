@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Vero Consórcios (ERP/CRM) — DDL completo do banco (SQLite)
 -- Gerado por scripts/ddl.js a partir de um banco novo, com todas as migrações aplicadas.
--- 83 tabelas · 232 chaves estrangeiras declaradas · 64 índices
+-- 105 tabelas · 288 chaves estrangeiras declaradas · 88 índices
 --
 -- Observações
 --  - O SQLite verifica as chaves estrangeiras na gravação (PRAGMA foreign_keys = ON), não na criação:
@@ -200,7 +200,20 @@ CREATE TABLE IF NOT EXISTS contacts (
   assigned_at TEXT,
   assigned_by INTEGER REFERENCES users(id),
   postsale_owner_id INTEGER REFERENCES users(id),
-  postsale_started_at TEXT
+  postsale_started_at TEXT,
+  rg_issuer TEXT,
+  bank_name TEXT,
+  bank_agency TEXT,
+  bank_account TEXT,
+  pay_first_method TEXT,
+  pay_method TEXT,
+  confirm_call_at TEXT,
+  referral_status TEXT,
+  referral_status_at TEXT,
+  referral_token_hash TEXT,
+  referral_token TEXT,
+  referral_link_expires_at TEXT,
+  referral_link_sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_contacts_doc ON contacts(doc);
 CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(email_norm);
@@ -338,7 +351,13 @@ CREATE TABLE IF NOT EXISTS client_links (
   verify_expires_at TEXT,
   verify_fails INTEGER NOT NULL DEFAULT 0,
   verify_locked_until TEXT,
-  verified_at TEXT
+  verified_at TEXT,
+  draft TEXT,
+  draft_at TEXT,
+  consent_at TEXT,
+  consents TEXT,
+  support_count INTEGER NOT NULL DEFAULT 0,
+  support_last_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS attachments (
@@ -403,7 +422,13 @@ CREATE TABLE IF NOT EXISTS referrals (
   removed_at TEXT,
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  via TEXT,
+  proximity TEXT,
+  known_from TEXT,
+  prior_notice INTEGER,
+  best_contact TEXT,
+  consent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_referrals_contact ON referrals(contact_id);
 
@@ -596,7 +621,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   confirmation_sent_at TEXT,
   meeting_kind TEXT,
   rescheduled_from INTEGER REFERENCES tasks(id),
-  confirmed_at TEXT
+  confirmed_at TEXT,
+  confirm_requested_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(status, due_at);
 
@@ -656,7 +682,9 @@ CREATE TABLE IF NOT EXISTS administrators (
   updated_at TEXT NOT NULL,
   portal_password_enc TEXT,
   portal_password_updated_at TEXT,
-  portal_password_updated_by INTEGER
+  portal_password_updated_by INTEGER,
+  assembly_day INTEGER,
+  deadline_day INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS products (
@@ -688,7 +716,21 @@ CREATE TABLE IF NOT EXISTS products (
   credit_max REAL,
   credit_step REAL,
   commission_schedule TEXT,
-  notes TEXT
+  notes TEXT,
+  group_code TEXT,
+  person_type TEXT,
+  committee INTEGER NOT NULL DEFAULT 0,
+  group_status TEXT,
+  readjustment_rate REAL,
+  installment_modes TEXT,
+  reducer_other_pct REAL,
+  reducer_base TEXT,
+  bid_base TEXT,
+  fidelity_bid INTEGER NOT NULL DEFAULT 0,
+  fidelity_pct REAL,
+  fidelity_month INTEGER,
+  assembly_day INTEGER,
+  deadline_day INTEGER
 );
 
 -- ---------------------------------------------------------------------
@@ -816,7 +858,14 @@ CREATE TABLE IF NOT EXISTS proposals (
   pricing TEXT,
   plan_model TEXT,
   area TEXT NOT NULL DEFAULT 'consorcio',
-  description TEXT
+  description TEXT,
+  sim_snapshot TEXT,
+  link_questions INTEGER NOT NULL DEFAULT 0,
+  link_last_question_at TEXT,
+  link_last_question TEXT,
+  pdf_count INTEGER NOT NULL DEFAULT 0,
+  pdf_last_at TEXT,
+  pdf_last_by INTEGER REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_prop_opp ON proposals(opportunity_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_proposals_public_token ON proposals(public_token) WHERE public_token IS NOT NULL;
@@ -1024,7 +1073,8 @@ CREATE TABLE IF NOT EXISTS contracts (
   available_credit REAL,
   contemplation_credit REAL,
   net_to_pay REAL,
-  client_choice TEXT
+  client_choice TEXT,
+  payment_method TEXT
 );
 
 CREATE TABLE IF NOT EXISTS finance_entries (
@@ -1100,7 +1150,15 @@ CREATE TABLE IF NOT EXISTS nps_surveys (
   dissatisfaction_reason TEXT,
   treated_at TEXT,
   treated_by INTEGER REFERENCES users(id),
-  treatment_notes TEXT
+  treatment_notes TEXT,
+  pillar_score REAL,
+  open_answers TEXT,
+  alert INTEGER NOT NULL DEFAULT 0,
+  alert_reasons TEXT,
+  alert_email_at TEXT,
+  alert_email_status TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  treatment_feedback TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_nps_contact ON nps_surveys(contact_id);
 
@@ -1115,7 +1173,9 @@ CREATE TABLE IF NOT EXISTS bid_strategies (
   use_fgts INTEGER NOT NULL DEFAULT 0,
   notes TEXT,
   updated_by INTEGER REFERENCES users(id),
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  embedded_pct REAL,
+  attachment_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS bid_strategy_history (
@@ -1129,7 +1189,9 @@ CREATE TABLE IF NOT EXISTS bid_strategy_history (
   use_fgts INTEGER NOT NULL DEFAULT 0,
   notes TEXT,
   created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  embedded_pct REAL,
+  attachment_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_bid_hist_contract ON bid_strategy_history(contract_id, created_at);
 
@@ -1593,10 +1655,24 @@ CREATE TABLE IF NOT EXISTS wa_conversations (
   unread INTEGER NOT NULL DEFAULT 0,
   last_message_at TEXT,
   last_inbound_at TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'oficial',
+  instance_id INTEGER REFERENCES wa_instances(id),
+  peer TEXT,
+  ai_status TEXT,
+  ai_reason TEXT,
+  ai_updated_at TEXT,
+  ai_lock_at TEXT,
+  ai_seen_id INTEGER,
+  ai_turns INTEGER NOT NULL DEFAULT 0,
+  ai_resume_at TEXT,
+  lid TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_wa_conv_assigned ON wa_conversations(assigned_to, last_message_at);
 CREATE INDEX IF NOT EXISTS idx_wa_conv_contact ON wa_conversations(contact_id);
+CREATE INDEX IF NOT EXISTS idx_wa_conv_instance ON wa_conversations(instance_id, last_message_at);
+CREATE INDEX IF NOT EXISTS idx_wa_conv_lid ON wa_conversations(lid);
+CREATE INDEX IF NOT EXISTS idx_wa_conv_peer ON wa_conversations(peer);
 
 CREATE TABLE IF NOT EXISTS wa_messages (
   id INTEGER PRIMARY KEY,
@@ -1612,7 +1688,10 @@ CREATE TABLE IF NOT EXISTS wa_messages (
   error TEXT,
   user_id INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL,
-  status_at TEXT
+  status_at TEXT,
+  media_store_id INTEGER REFERENCES wa_media(id),
+  duration INTEGER,
+  ai INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_wa_messages ON wa_messages(conversation_id, id);
 
@@ -1759,6 +1838,453 @@ CREATE TABLE IF NOT EXISTS fin_files (
   size INTEGER NOT NULL,
   content BLOB NOT NULL,
   uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------------
+-- Outras
+-- ---------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS administrator_files (
+  id INTEGER PRIMARY KEY,
+  administrator_id INTEGER NOT NULL REFERENCES administrators(id),
+  doc_type TEXT NOT NULL DEFAULT 'outro',
+  title TEXT,
+  filename TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER NOT NULL,
+  content BLOB NOT NULL,
+  notes TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  removed_at TEXT,
+  removed_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_administrator_files ON administrator_files(administrator_id);
+
+CREATE TABLE IF NOT EXISTS blog_feed_items (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES blog_sources(id),
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  url TEXT NOT NULL,
+  url_hash TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  summary TEXT,
+  content_html TEXT,
+  image_url TEXT,
+  author TEXT,
+  published_at TEXT,
+  collected_at TEXT NOT NULL,
+  area TEXT,
+  status TEXT NOT NULL DEFAULT 'nova' CHECK (status IN ('nova','validada','aproveitada','descartada')),
+  notes TEXT,
+  manual INTEGER NOT NULL DEFAULT 0,
+  community_sent_at TEXT,
+  community_sent_by INTEGER REFERENCES users(id),
+  post_id INTEGER REFERENCES blog_posts(id),
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TEXT,
+  created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_items_list ON blog_feed_items(kind, status, collected_at);
+CREATE INDEX IF NOT EXISTS idx_blog_items_source ON blog_feed_items(source_id);
+
+CREATE TABLE IF NOT EXISTS blog_media (
+  id INTEGER PRIMARY KEY,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  content BLOB NOT NULL,
+  alt TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blog_metrics_daily (
+  slug TEXT NOT NULL,
+  day TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  cta INTEGER NOT NULL DEFAULT 0,
+  leads INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (slug, day)
+);
+CREATE INDEX IF NOT EXISTS idx_blog_metrics_day ON blog_metrics_daily(day);
+
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  old_slugs TEXT NOT NULL DEFAULT '[]',
+  title TEXT NOT NULL,
+  excerpt TEXT,
+  quick_answer TEXT,
+  body_md TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'guia',
+  tags TEXT NOT NULL DEFAULT '[]',
+  author TEXT NOT NULL DEFAULT 'redacao',
+  kind TEXT NOT NULL DEFAULT 'artigo' CHECK (kind IN ('artigo','noticia')),
+  origin TEXT NOT NULL DEFAULT 'proprio' CHECK (origin IN ('proprio','mercado','parceiro','importado')),
+  status TEXT NOT NULL DEFAULT 'rascunho' CHECK (status IN ('rascunho','revisao','agendado','publicado','arquivado')),
+  source_name TEXT,
+  source_url TEXT,
+  noindex INTEGER NOT NULL DEFAULT 0,
+  featured INTEGER NOT NULL DEFAULT 0,
+  seo_title TEXT,
+  seo_description TEXT,
+  cover_id INTEGER REFERENCES blog_media(id),
+  cta_lp TEXT,
+  cta_title TEXT,
+  cta_text TEXT,
+  cta_label TEXT,
+  tools TEXT NOT NULL DEFAULT '[]',
+  materials TEXT NOT NULL DEFAULT '[]',
+  scheduled_at TEXT,
+  published_at TEXT,
+  first_published_at TEXT,
+  views_base INTEGER NOT NULL DEFAULT 0,
+  likes_total INTEGER NOT NULL DEFAULT 0,
+  feed_item_id INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_status ON blog_posts(status, published_at);
+
+CREATE TABLE IF NOT EXISTS blog_sources (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('mercado','parceiro')),
+  name TEXT NOT NULL,
+  site_url TEXT,
+  feed_url TEXT,
+  areas TEXT NOT NULL DEFAULT '[]',
+  keywords TEXT,
+  authorized INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  last_new INTEGER,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cont_letter_events (
+  id INTEGER PRIMARY KEY,
+  letter_id INTEGER NOT NULL REFERENCES cont_letters(id),
+  run_id INTEGER,
+  kind TEXT NOT NULL,
+  changes TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_letter_events ON cont_letter_events(letter_id, id);
+
+CREATE TABLE IF NOT EXISTS cont_letters (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  external_key TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT NOT NULL DEFAULT 'imovel',
+  credit REAL NOT NULL,
+  down_payment REAL NOT NULL DEFAULT 0,
+  term INTEGER,
+  installment REAL,
+  balance REAL,
+  group_code TEXT,
+  quota TEXT,
+  status TEXT NOT NULL DEFAULT 'disponivel' CHECK (status IN ('disponivel','reservada','vendida','indisponivel')),
+  origin TEXT NOT NULL DEFAULT 'coleta' CHECK (origin IN ('coleta','manual')),
+  source_url TEXT,
+  extracted_at TEXT,
+  first_seen_at TEXT,
+  last_seen_at TEXT,
+  missing_since TEXT,
+  stale INTEGER NOT NULL DEFAULT 0,
+  confidence INTEGER,
+  hash TEXT,
+  raw TEXT,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_letters_key ON cont_letters(source_id, external_key);
+CREATE INDEX IF NOT EXISTS idx_cont_letters_status ON cont_letters(status, segment);
+
+CREATE TABLE IF NOT EXISTS cont_partners (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  site TEXT,
+  contact_name TEXT,
+  contact_phone TEXT,
+  notes TEXT,
+  auth_mode TEXT NOT NULL DEFAULT 'none' CHECK (auth_mode IN ('none','form','json')),
+  login_url TEXT,
+  username TEXT,
+  password_enc TEXT,
+  login_user_field TEXT,
+  login_pass_field TEXT,
+  login_extra TEXT,
+  login_token_path TEXT,
+  login_token_header TEXT,
+  login_token_prefix TEXT,
+  login_steps TEXT,
+  headers TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cont_purchase_events (
+  id INTEGER PRIMARY KEY,
+  purchase_id INTEGER NOT NULL REFERENCES cont_purchases(id),
+  kind TEXT NOT NULL,
+  note TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchase_events ON cont_purchase_events(purchase_id, id);
+
+CREATE TABLE IF NOT EXISTS cont_purchases (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  origin TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','lp')),
+  status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','recusada','em_analise','proposta','negociacao','comprada','perdida')),
+  seller_name TEXT NOT NULL,
+  seller_phone TEXT,
+  seller_email TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT,
+  group_code TEXT,
+  quota TEXT,
+  contemplated INTEGER NOT NULL DEFAULT 1,
+  credit REAL,
+  paid_installments INTEGER,
+  remaining_installments INTEGER,
+  installment REAL,
+  balance REAL,
+  paid_amount REAL,
+  asking_price REAL,
+  offered_price REAL,
+  offer_valid_until TEXT,
+  notes TEXT,
+  extract_data TEXT,
+  extract_name TEXT,
+  extract_mime TEXT,
+  extract_file TEXT,
+  meta TEXT,
+  approval_tokens TEXT,
+  approval_expires_at TEXT,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decided_via TEXT,
+  decline_reason TEXT,
+  contact_id INTEGER REFERENCES contacts(id),
+  owner_id INTEGER REFERENCES users(id),
+  public_token TEXT,
+  link_created_at TEXT,
+  link_opened_at TEXT,
+  link_views INTEGER NOT NULL DEFAULT 0,
+  accepted_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchases_status ON cont_purchases(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_purchases_token ON cont_purchases(public_token);
+
+CREATE TABLE IF NOT EXISTS cont_runs (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  trigger TEXT NOT NULL DEFAULT 'manual',
+  status TEXT NOT NULL DEFAULT 'rodando' CHECK (status IN ('rodando','ok','alerta','erro')),
+  pages INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0,
+  inserted INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL DEFAULT 0,
+  unchanged INTEGER NOT NULL DEFAULT 0,
+  missing INTEGER NOT NULL DEFAULT 0,
+  rejected INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  log TEXT,
+  user_id INTEGER REFERENCES users(id),
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cont_runs_source ON cont_runs(source_id, id);
+
+CREATE TABLE IF NOT EXISTS cont_source_html (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL UNIQUE REFERENCES cont_sources(id),
+  name TEXT,
+  html TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cont_sources (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER NOT NULL REFERENCES cont_partners(id),
+  name TEXT NOT NULL,
+  segment TEXT,
+  mode TEXT NOT NULL DEFAULT 'html' CHECK (mode IN ('html','json')),
+  url TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'GET',
+  body TEXT,
+  headers TEXT,
+  page_param TEXT,
+  page_start INTEGER NOT NULL DEFAULT 1,
+  max_pages INTEGER NOT NULL DEFAULT 1,
+  item_path TEXT NOT NULL,
+  fields TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_count INTEGER,
+  last_error TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  nav_mode TEXT,
+  nav_xpath TEXT,
+  nav_url TEXT,
+  page_kind TEXT,
+  card_open INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_cont_sources_partner ON cont_sources(partner_id);
+
+CREATE TABLE IF NOT EXISTS cont_terms (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER REFERENCES cont_partners(id),
+  kind TEXT NOT NULL CHECK (kind IN ('administradora','segmento')),
+  term TEXT NOT NULL,
+  term_key TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'igual' CHECK (mode IN ('igual','contem')),
+  replacement TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
+
+CREATE TABLE IF NOT EXISTS installment_events (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT,
+  kind TEXT NOT NULL,
+  channel TEXT,
+  notes TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inst_events_contract ON installment_events(contract_id, created_at);
+
+CREATE TABLE IF NOT EXISTS installment_records (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'aguardando_validacao',
+  amount REAL,
+  paid_at TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  first_by INTEGER REFERENCES users(id),
+  first_at TEXT,
+  validated_by INTEGER REFERENCES users(id),
+  validated_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (contract_id, competence)
+);
+
+CREATE TABLE IF NOT EXISTS wa_agent_log (
+  id INTEGER PRIMARY KEY,
+  conversation_id INTEGER NOT NULL REFERENCES wa_conversations(id),
+  contact_id INTEGER REFERENCES contacts(id),
+  action TEXT NOT NULL,
+  detail TEXT,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agent_log ON wa_agent_log(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_wa_agent_log_action ON wa_agent_log(action, created_at);
+
+CREATE TABLE IF NOT EXISTS wa_automation_log (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  contact_id INTEGER REFERENCES contacts(id),
+  task_id INTEGER REFERENCES tasks(id),
+  user_id INTEGER REFERENCES users(id),
+  phone TEXT,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  wamid TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_wa_automation_ref ON wa_automation_log(kind, contact_id, task_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_wa_automation_status ON wa_automation_log(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_wa_automation_wamid ON wa_automation_log(wamid);
+
+CREATE TABLE IF NOT EXISTS wa_instance_access (
+  instance_id INTEGER NOT NULL REFERENCES wa_instances(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  level TEXT NOT NULL CHECK (level IN ('nenhum','ver','enviar')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (instance_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS wa_instances (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  instance_key TEXT NOT NULL UNIQUE,
+  provider TEXT NOT NULL DEFAULT 'evolution',
+  phone TEXT,
+  profile_name TEXT,
+  status TEXT NOT NULL DEFAULT 'aguardando' CHECK (status IN ('aguardando','conectado','desconectado')),
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  access_all TEXT NOT NULL DEFAULT 'nenhum' CHECK (access_all IN ('nenhum','ver','enviar')),
+  only_known INTEGER NOT NULL DEFAULT 1,
+  webhook_token TEXT NOT NULL,
+  qr TEXT,
+  qr_at TEXT,
+  connected_at TEXT,
+  last_event_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ignored_count INTEGER NOT NULL DEFAULT 0,
+  ignored_at TEXT,
+  ignored_reason TEXT,
+  ignored_peer TEXT,
+  ignored_seen TEXT,
+  synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_wa_instances_owner ON wa_instances(owner_id);
+
+CREATE TABLE IF NOT EXISTS wa_media (
+  id INTEGER PRIMARY KEY,
+  mime TEXT NOT NULL,
+  filename TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  data BLOB NOT NULL,
   created_at TEXT NOT NULL
 );
 
