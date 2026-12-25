@@ -2794,3 +2794,57 @@ td.center, th.center { text-align: center; }
 .ct-inline input { flex: 1 1 auto; min-width: 0; }
 .ct-invite-msg { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; font-size: var(--fs-sm); }
 @media (max-width: 760px) { .ct-span2 { grid-column: auto; } }
+
+/* ==========================================================
+   Engenharia de Vendas: indicadores, funil em V, campanhas e agentes (usa as peças do BI do time)
+   ========================================================== */
+.ev-page .bi-groups.ev-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.ev-page .ev-kpis .bi-group { grid-column: auto; }
+.ev-page .ev-kpis .bi-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ev-page .ev-kpis .bi-group .bi-tile:last-child { grid-column: auto; }
+.ev-page [data-range] { margin-left: 4px; }
+.ev-faltas { border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.ev-faltas h3 { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
+.ev-faltas ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.ev-faltas a { font-weight: 600; white-space: nowrap; }
+.ev-funil { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ev-funil li { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 4rem 11rem; gap: 14px; align-items: center; }
+.ev-funil svg { width: 100%; height: 34px; display: block; }
+.ev-funil polygon { fill: var(--primary); }
+.ev-funil strong { text-align: right; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.ev-funil small { text-align: right; }
+.ev-page .ev-custos .bi-bar { grid-template-columns: minmax(0, 13rem) minmax(4rem, 1fr) 5.5rem; }
+.ev-custos .bb-label { white-space: normal; }
+.ev-custos .bi-bar strong { text-align: right; }
+.ev-custos .bi-bar small { display: block; text-align: left; }
+.ev-page .section-head strong { font-size: 1.05rem; }
+.ev-page td .inline-actions { margin: 0; justify-content: flex-end; }
+.ev-page .ev-camp + p, .ev-tab + p { margin: 14px 0 0; }
+.ev-page .ev-cats { margin-top: 10px; }
+.ev-custos .bb-track span { background: var(--primary); }
+.ev-resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ev-resumo .bi-tile { cursor: default; }
+.ev-agentes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 12px; }
+.ev-agente { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.ev-agente header { display: flex; gap: 10px; align-items: center; }
+.ev-agente h3 { margin: 0; flex: 1; }
+.ev-agente p { margin: 0; }
+.ev-cod { font-weight: 700; color: var(--text-muted); }
+.ev-agente dl { margin: 4px 0 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.ev-agente dl > div { display: flex; justify-content: space-between; gap: 10px; }
+.ev-agente dt { color: var(--text-muted); }
+.ev-agente dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ev-onde { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
+.ev-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 12px; }
+.ev-cats fieldset { border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.ev-cats legend { padding: 0 6px; font-weight: 600; font-size: var(--fs-sm); }
+.ev-cats .check[hidden] { display: none; }
+@media (max-width: 760px) {
+  .ev-funil li { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; }
+  .ev-funil svg { grid-column: 1 / -1; grid-row: 2; height: 22px; }
+  .ev-page .ev-custos .bi-bar { grid-template-columns: 1fr auto; }
+  /* Cada linha vira um cartão em três colunas, com o nome ocupando a largura toda */
+  .table-wrap.ev-tab tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
+  .table-wrap.ev-tab td:first-child, .table-wrap.ev-tab td[data-label=""] { grid-column: 1 / -1; }
+  .table-wrap.ev-tab td:first-child::before { display: none !important; }
+}

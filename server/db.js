@@ -2842,6 +2842,24 @@ CREATE TABLE IF NOT EXISTS cont_terms (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
+
+-- Engenharia de Vendas: gasto de mídia por campanha (campaign_key = nome sem acento e em minúsculas, para casar com a UTM do lead)
+CREATE TABLE IF NOT EXISTS ev_spend (
+  id INTEGER PRIMARY KEY,
+  campaign TEXT NOT NULL,
+  campaign_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  day_from TEXT NOT NULL,
+  day_to TEXT NOT NULL,
+  amount REAL NOT NULL,
+  impressions INTEGER,
+  clicks INTEGER,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_spend_days ON ev_spend(day_to, day_from);
 `;
 
 /**

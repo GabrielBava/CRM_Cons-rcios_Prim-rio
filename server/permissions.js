@@ -35,6 +35,7 @@ const MODULES = [
   { key: 'administradoras', label: 'Administradoras', group: 'Administração' },
   { key: 'planos', label: 'Planos', group: 'Administração' },
   { key: 'relatorios', label: 'Relatórios', group: 'Administração' },
+  { key: 'engenharia', label: 'Engenharia de Vendas (painel, campanhas, agentes e custos)', group: 'Administração' },
   { key: 'usuarios', label: 'Usuários e permissões', group: 'Administração' },
   { key: 'configuracoes', label: 'Configurações', group: 'Administração' },
 ];
@@ -53,7 +54,7 @@ const ROLE_MODULES = {
 };
 
 /** Módulos que só o administrador acessa, mesmo que sejam incluídos manualmente para outro perfil. */
-const ADMIN_ONLY = ['usuarios', 'configuracoes', 'documentos'];
+const ADMIN_ONLY = ['usuarios', 'configuracoes', 'documentos', 'engenharia'];
 
 /** Descrição do escopo de dados de cada perfil (exibida na matriz de permissões). */
 const ROLE_SCOPE = {

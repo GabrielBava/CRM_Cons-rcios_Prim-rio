@@ -40,6 +40,7 @@ const meetings = require('./services/meetings');
 const contemp = require('./services/contemplated');
 const contColl = require('./services/contemplated-collect');
 const contBuy = require('./services/contemplated-buy');
+const engenharia = require('./services/engenharia');
 const academy = require('./services/academy');
 
 function createRouter(db) {
@@ -756,6 +757,16 @@ function createRouter(db) {
   add('POST', '/api/whatsapp/webhook', ({ req, body }) => wa.receiveWebhook(db, req, body), { integration: true, bodyLimit: 4e6 });
 
   add('GET', '/api/time/squad', ({ user, query }) => require('./services/team').squadDashboard(db, user, query));
+  /* ---------- Engenharia de Vendas (só o administrador): painel, campanhas e gastos, agentes e custos ---------- */
+  add('GET', '/api/engenharia/painel', ({ user, query }) => engenharia.dashboard(db, user, query));
+  add('GET', '/api/engenharia/campanhas', ({ user, query }) => engenharia.campaigns(db, user, query));
+  add('GET', '/api/engenharia/campanhas/leads', ({ user, query }) => engenharia.campaignLeads(db, user, query));
+  add('POST', '/api/engenharia/gastos', ({ user, body }) => engenharia.saveSpend(db, user, null, body));
+  add('PATCH', '/api/engenharia/gastos/:id', ({ user, params, body }) => engenharia.saveSpend(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/gastos/:id', ({ user, params }) => engenharia.removeSpend(db, user, params.id));
+  add('GET', '/api/engenharia/agentes', ({ user, query }) => engenharia.agents(db, user, query));
+  add('GET', '/api/engenharia/config', ({ user }) => engenharia.configView(db, user));
+  add('PUT', '/api/engenharia/config', ({ user, body }) => engenharia.saveConfig(db, user, body));
   add('GET', '/api/time/bi', ({ user, query }) => require('./services/bi').teamDashboard(db, user, query));
 
   /* ---------- Colaboradores (RH) ---------- */

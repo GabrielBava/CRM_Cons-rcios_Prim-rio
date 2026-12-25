@@ -443,6 +443,7 @@ function seedDemo(db, password) {
   sales.commissionSweep(db);
   seedProposalLinksDemo(db, { admin });
   seedContempladaDemo(db, { admin, gestor, PDF });
+  seedEngineeringDemo(db, { admin });
   // Ingresso no CRM antes do primeiro contato (as atividades do demo são retroativas)
   for (const c of db.prepare('SELECT id, created_at, first_contact_at FROM contacts WHERE first_contact_at IS NOT NULL AND first_contact_at < created_at').all()) {
     db.prepare('UPDATE contacts SET created_at = ? WHERE id = ?').run(new Date(Date.parse(c.first_contact_at) - (12 + ((c.id * 17) % 90)) * 60000).toISOString(), c.id);
@@ -981,6 +982,23 @@ function seedContempladaDemo(db, { admin, gestor, PDF }) {
     remaining_installments: 175, installment: 1100, asking_price: 30000, meta: lpMeta, approval_tokens: '[]', decided_by: admin.id, decided_at: at(140), decided_via: 'crm', decline_reason: 'Cota com parcelas em atraso.',
     created_at: at(150), updated_at: at(140),
   }, [['entrada_lp', 'Recebida pela LP de compra.', 150], ['recusada', 'Recusada (no CRM). Motivo: Cota com parcelas em atraso.', 140, admin]]);
+}
+
+/** Engenharia de Vendas: gasto das campanhas do mês e tarifas de exemplo (valores fictícios). */
+function seedEngineeringDemo(db, { admin }) {
+  const eng = require('./services/engenharia');
+  const day = (n) => new Date(Date.now() - 3 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  const month = `${day(0).slice(0, 8)}01`;
+  // Campanhas das LPs (pela UTM dos leads), a do anúncio de imóvel e uma que não trouxe ninguém (alerta de UTM)
+  const utms = db.prepare('SELECT DISTINCT utm_campaign AS c FROM contact_origins WHERE utm_campaign IS NOT NULL ORDER BY utm_campaign LIMIT 3').all().map((r, i) => [r.c, i % 2 ? 'google' : 'meta', 210 + i * 85, 96 + i * 31, 5200 + i * 1400]);
+  for (const [campaign, platform, amount, clicks, impressions] of [['Imóvel sem juros', 'meta', 1480, 612, 41200], ...utms, ['Carta contemplada stories', 'meta', 260, 97, 11900]]) {
+    eng.saveSpend(db, admin, null, { campaign, platform, amount, clicks, impressions, day_from: month, day_to: day(0) });
+  }
+  eng.saveConfig(db, admin, { tarifas: { ligacao_minuto: 0.2, msg_modelo: 0.4, msg_conversa: 0 } });
+  // Alguns leads com a triagem feita e ainda sem qualificação (MQL que não virou SQL)
+  const opps = require('./services/opportunities');
+  const open = db.prepare("SELECT o.id FROM opportunities o JOIN contacts c ON c.id = o.contact_id WHERE o.status = 'aberta' AND o.triaged_at IS NULL AND c.first_contact_at IS NOT NULL ORDER BY o.id LIMIT 4").all();
+  for (const o of open) opps.saveTriage(db, admin, o.id, { interesse: 'sim', dor: 'sim', impacto: 'curto', decisor: 'sim', faixa_investimento: '1000_2000', faixa_renda: '6k_10k' });
 }
 
 const nowIsoDemo = () => new Date().toISOString();

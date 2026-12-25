@@ -26,6 +26,7 @@ O menu lateral segue a estrutura de ERP do consórcio, com 17 itens. Os itens 14
 | **12. Comissões e cancelamentos** | Comissões do mês (o especialista vê só as suas), cancelamentos com motivo e responsável, e o índice de cancelamento por especialista. |
 | **13. Treinamentos** | Materiais em PDF, vídeo, link ou texto por tema, com questionário e acompanhamento da equipe. |
 | **Contemplada** | Estoque de cartas contempladas dos parceiros (coleta diária às 05h): painel com filtros, destaques, junção manual e automática, ranking com o Match Perfeito, simulador do módulo contemplado (proposta por link), disparo para a comunidade no WhatsApp, Parceiros (líder e administrador) e Compras de cartas. Seção 27. |
+| **Engenharia de Vendas** | Somente administrador: quanto custa cada lead até virar cliente (MQL, SQL, custo por etapa, CAC), campanhas com o custo de cada lead, agentes e tarifas. Seção 28. |
 | **14. Administradoras** | Somente administrador: identificação, contatos, portal, política de repasse e tabela de comissão. |
 | **15. Planos** | Condições de cada plano por administradora e faixa de crédito com incremento. |
 | **16. Relatórios** | Relatórios com "Como é calculado" e exportação CSV. |
@@ -240,6 +241,8 @@ As permissões são verificadas **no servidor** em todas as consultas e alteraç
 | Somente leitura | Consulta os registros da equipe, sem editar nem exportar dados pessoais | Painel, CRM, Clientes, Propostas, Pós-venda, Treinamentos |
 
 A **Contemplada** (seção 27) tem dois módulos: **Cartas contempladas** (painel, ranking, junção e simulador), liberado para todos os perfis (o somente leitura consulta, sem gerar proposta nem disparar para a comunidade), e **Compras de cartas contempladas**, liberado para o líder e o administrador (ou para quem o administrador liberar em Usuários). Parceiros e coleta: só líder e administrador; a configuração do módulo e a comunidade: só o administrador; aprovar as compras da LP: administrador ou os aprovadores configurados.
+
+A **Engenharia de Vendas** (seção 28) é exclusiva do administrador: não pode ser liberada para outro perfil em Usuários, e o servidor recusa o acesso.
 
 O módulo **Financeiro** (caixa da empresa, seção 17) vem liberado só para o administrador; a Visão geral é sempre exclusiva dele. Quem não tem o módulo, mas é responsável por algum lançamento, vê no menu apenas Contas a pagar e Contas a receber, com os próprios lançamentos.
 
@@ -963,3 +966,30 @@ Regras da coleta: uma execução por vez (trava) e espera aleatória curta antes
 - **Detalhe:** vendedor, cota (administradora, segmento, grupo e cota, contemplada, crédito, parcelas pagas e restantes, parcela, saldo devedor, valor já pago), valor pedido, oferta e validade, responsável, extrato (para baixar) e histórico.
 - **Leitor de extrato:** o PDF ou a foto do extrato é lido pela IA do CRM (Claude ou Gemini, o escolhido em Integrações › IA); o texto colado é lido pela IA ou, sem ela, por padrões. Preenche só os campos da cota (nada de dado pessoal).
 - **Proposta de compra por link** (sem PDF): exige o valor da oferta; a página `/compra/<código>` mostra a cota, a oferta, a validade e os 4 passos (análise do extrato e da cota, proposta e aceite, transferência da cota, pagamento). O vendedor **aceita on-line**: a compra vai para negociação e o responsável e o líder são avisados. As aberturas do vendedor ficam registradas (o "Ver a página" da equipe não conta); renovar o link invalida o anterior; oferta vencida não pode ser aceita.
+
+## 28. Engenharia de Vendas: painel, campanhas, agentes e custos
+
+Menu próprio, no topo, **só para o administrador** (módulo `engenharia`, em `ADMIN_ONLY`). Lê os dados que o CRM já tem; só o gasto por campanha (tabela `ev_spend`) e as tarifas (`settings.engenharia_vendas`) são informados aqui. Regras em `server/services/engenharia.js`, tela em `public/js/views/engenharia.js`, contas testadas em `test/engenharia.test.js`.
+
+**Painel.** Período (dia, semana, quinzena, mês vigente ou datas) comparado com o anterior de mesmo tamanho:
+
+| Indicador | Conta |
+|---|---|
+| Lead | Cadastro novo no período (mesclados não contam) |
+| MQL | Triagem concluída com interesse, na data em que foi concluída |
+| SQL | Qualificação concluída ou R1 agendada, na primeira das duas datas |
+| Cliente novo | Primeira venda não cancelada do cadastro; as seguintes são **expansão** e não dividem o CAC |
+| Custo por lead | Gasto lançado por campanha ÷ leads que chegaram por essas campanhas |
+| Custo por MQL, por SQL e CAC | Custo total do período ÷ MQL, SQL ou clientes novos do período |
+| Custo por ligação | Ligações pelas tarifas (por chamada, por minuto ou as duas) ÷ ligações feitas |
+| Custo por mensagem | Mensagens da API oficial pelas tarifas ÷ mensagens enviadas por ela. O WhatsApp Lite não cobra por mensagem |
+
+- Quem pula uma etapa conta nas anteriores, com a data da etapa seguinte.
+- Os indicadores contam pela data de cada evento; o **funil** e a tabela por frente seguem quem **entrou** no período.
+- **Custo total** = anúncios + ligações + mensagens + IA + categorias do Financeiro escolhidas em Custos e tarifas (pela data de vencimento; por padrão, o grupo Marketing e vendas).
+- **Anúncios não contam duas vezes:** vale o maior valor entre o lançado por campanha e a categoria de tráfego pago do Financeiro. O que passa do lançado aparece como "Anúncios sem campanha".
+- **Sem tarifa, sem custo inventado:** o valor fica de fora, e o painel mostra o que falta e onde informar.
+
+**Campanhas.** Gasto por campanha e período (lançamento manual; um gasto de vários dias entra na proporção dos dias do período), com leads, MQL, SQL, R1, vendas, crédito, custo por etapa e CAC. O gasto se liga aos leads pelo **nome da campanha**: a `utm_campaign` ou o nome na plataforma do primeiro contato, sem diferenciar maiúsculas, acentos e espaços. Abrindo a campanha, cada lead aparece com o seu custo: a parte dele no anúncio mais ligações, mensagens e IA.
+
+**Agentes.** O que cada agente (P1 a P6) faz, a situação real e o que gerou no período. P1 e P2 são a IA do WhatsApp (ligada e configurada em Integrações); P6 são as regras de duplicados e a roleta; P3, P4 e P5 ainda não têm motor ligado ao CRM. Ligar, desligar e ajustar cada agente nesta tela é a próxima etapa.
