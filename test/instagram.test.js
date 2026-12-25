@@ -10,8 +10,8 @@ const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const API = '/api/engenharia';
-const TOKEN = `IGAA${'x'.repeat(60)}`;
-const ME = { user_id: '17841400000000001', username: 'vero.teste', name: 'Vero Teste', account_type: 'BUSINESS', followers_count: 120, media_count: 2 };
+const TOKEN = `EAAB${'x'.repeat(180)}`;
+const ME = { user_id: '17841400000000001', username: 'vero.teste', name: 'Vero Teste', followers_count: 120 };
 const meta = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, '+0000');
 
 let server;
@@ -20,7 +20,7 @@ let base;
 const sessions = {};
 const realFetch = globalThis.fetch;
 /** Meta de mentira: posts, comentários, conversas e o que foi enviado. `fail` devolve o erro pedido na próxima chamada do caminho. */
-const ig = { token: TOKEN, posts: [], comments: {}, chats: [], calls: [], sent: [], fail: null, flat: false };
+const ig = { token: TOKEN, posts: [], comments: {}, chats: [], calls: [], sent: [], fail: null, flat: false, accounts: [{ id: ME.user_id, username: ME.username }], debug: { expires_at: 0, scopes: ['instagram_basic', 'instagram_manage_messages', 'instagram_manage_comments'] } };
 let seq = 0;
 const person = (n) => ({ id: `99000000000${n}`, username: `pessoa${n}.t` });
 const [ana1, bia2, caio3, davi4, eva5, fabi6, gil7] = [1, 2, 3, 4, 5, 6, 7].map(person);
@@ -37,7 +37,7 @@ const dm = (who, text, { ago = 5 * MIN, ours = false, id = mid() } = {}) => {
 
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
-  if (u.host !== 'graph.instagram.com') return realFetch(url, opts);
+  if (u.host !== 'graph.facebook.com') return realFetch(url, opts);
   const path = u.pathname.replace('/v27.0', '');
   const q = Object.fromEntries(u.searchParams);
   const body = opts.body ? JSON.parse(opts.body) : null;
@@ -51,12 +51,13 @@ globalThis.fetch = async (url, opts = {}) => {
     return reply(status, { error });
   }
   if (token !== ig.token) return reply(400, { error: { message: 'Invalid OAuth access token - Cannot parse access token', type: 'OAuthException', code: 190 } });
-  if (path === '/refresh_access_token') return reply(200, { access_token: (ig.token = `${TOKEN}novo`), token_type: 'bearer', expires_in: 50 * 86400 });
-  if (path === '/me') return reply(200, { data: [ME] });
+  if (path === '/debug_token') return ig.debug ? reply(200, { data: ig.debug }) : reply(400, { error: { message: '(#100) You must provide an app access token', code: 100 } });
+  if (path === '/me/assigned_instagram_accounts') return reply(200, { data: ig.accounts });
+  if (path === `/${ME.user_id}`) return reply(200, { id: ME.user_id, name: ME.name, followers_count: ME.followers_count });
   if (path === `/${ME.user_id}/media`) return reply(200, { data: ig.posts.map((p) => ({ ...p, comments_count: ig.comments[p.id].reduce((a, c) => a + 1 + (c.replies?.data.length || 0), 0) })) });
   if (path.endsWith('/comments')) return reply(200, { data: ig.hide ? [] : ig.comments[path.split('/')[1]], paging: {} });
-  if (path === '/me/conversations') return reply(200, { data: ig.chats.map((c) => ({ id: c.id, updated_time: c.updated })) });
-  if (path === '/me/messages') return (ig.sent.push(body), reply(200, { recipient_id: body.recipient.id || ig.who.id, message_id: `mid-${ig.sent.length}` }));
+  if (path === `/${ME.user_id}/conversations`) return reply(200, { data: ig.chats.map((c) => ({ id: c.id, updated_time: c.updated })) });
+  if (path === `/${ME.user_id}/messages`) return (ig.sent.push(body), reply(200, { recipient_id: body.recipient.id || ig.who.id, message_id: `mid-${ig.sent.length}` }));
   if (path.endsWith('/replies')) return (ig.sent.push({ path, ...body }), reply(200, { id: `1791${ig.sent.length}` }));
   const c = ig.chats.find((x) => path === `/${x.id}`);
   if (c) return reply(200, { id: c.id, messages: { data: c.messages.map((m) => (ig.flat ? { id: m.id, created_time: m.created_time } : m)) } });
@@ -121,13 +122,24 @@ test('conectar: só o administrador, com o código conferido na Meta, guardado c
   await fails(400, /Cole o código/, 'POST', '/instagram/conectar', {});
   await fails(400, /não parece ser o código/, 'POST', '/instagram/conectar', { token: 'curto' });
   await fails(400, /não aceitou este código/, 'POST', '/instagram/conectar', { token: 'z'.repeat(60) });
+  await fails(400, /login antigo do Instagram/, 'POST', '/instagram/conectar', { token: `IGAA${'x'.repeat(60)}` });
+  ig.fail = { path: /assigned_instagram_accounts$/, error: { message: '(#100) Tried accessing nonexisting field (assigned_instagram_accounts) on node type (User)', code: 100 } };
+  await fails(400, /outro tipo de acesso.*login unificado/, 'POST', '/instagram/conectar', { token: TOKEN });
+  const own = ig.accounts;
+  ig.accounts = [];
+  await fails(400, /nenhuma conta do Instagram/, 'POST', '/instagram/conectar', { token: TOKEN });
+  // Mais de uma conta no mesmo código: pergunta antes, e nada fica conectado
+  ig.accounts = [{ id: '17841400000000009', username: 'outra.teste' }, ...own];
+  const ask = await ok('POST', '/instagram/conectar', { token: TOKEN });
+  assert.deepEqual([ask.conectado, ask.escolher], [false, [{ id: '17841400000000009', usuario: 'outra.teste' }, { id: ME.user_id, usuario: 'vero.teste' }]]);
   assert.equal((await ok('GET', '/instagram')).conectado, false);
   const card = async () => (await call('admin', 'GET', '/api/integracoes/painel')).data.groups.flatMap((g) => g.cards).find((c) => c.key === 'instagram');
   assert.equal((await card()).status, 'disponivel');
 
   // A captura liga junto; as outras etapas ficam como estavam
-  const st = await ok('POST', '/instagram/conectar', { token: ` ${TOKEN}\n` });
-  assert.deepEqual([st.conectado, st.captura, st.conta.usuario, st.conta.seguidores, st.comentarios, st.dms, st.avisos], [true, true, 'vero.teste', 120, true, true, []]);
+  const st = await ok('POST', '/instagram/conectar', { token: ` ${TOKEN}\n`, conta: ME.user_id });
+  ig.accounts = own;
+  assert.deepEqual([st.conectado, st.captura, st.conta.usuario, st.conta.seguidores, st.comentarios, st.dms, st.vence, st.avisos], [true, true, 'vero.teste', 120, true, true, null, []]);
   const i = await ok('GET', '/interacao');
   assert.deepEqual(i.etapas.map((e) => e.ligada), [true, true, true, false]);
   assert.equal(i.instagram.conectado, true);
@@ -337,12 +349,19 @@ test('avisos: permissão que falta, comentários que a Meta não entrega, limite
   assert.deepEqual([(await fetchIg()).buscou, (await fetchIg()).motivo], [false, 'esperar']);
   setSetting(db, 'instagram', { ...getSetting(db, 'instagram'), pause_until: null });
 
-  // Renova sozinho depois de um dia, e guarda o código novo
-  setSetting(db, 'instagram', { ...getSetting(db, 'instagram'), token_at: new Date(Date.now() - 26 * HOUR).toISOString() });
+  // Código com data para vencer: avisa uma semana antes, uma vez só
+  ig.debug = { expires_at: Math.round((Date.now() + 60 * DAY) / 1000), scopes: ['instagram_basic', 'instagram_manage_messages'] };
+  const st = await ok('POST', '/instagram/conectar', { token: TOKEN });
+  assert.ok(Math.abs(Date.parse(st.vence) - (Date.now() + 60 * DAY)) < HOUR);
+  assert.match(st.avisos.join(), /^Comentários: .*sem a permissão instagram_manage_comments/);
+  assert.equal(num("SELECT COUNT(*) FROM notifications WHERE kind = 'instagram_prazo'"), 0);
+  setSetting(db, 'instagram', { ...getSetting(db, 'instagram'), expires_at: new Date(Date.now() + 5 * DAY).toISOString() });
+  assert.match((await fetchIg()).instagram.avisos.join(), /vence em \d\d\/\d\d\/\d{4}/);
   await fetchIg();
-  assert.equal(ig.token, `${TOKEN}novo`);
-  assert.equal((await fetchIg()).instagram.reconectar, false);
-  assert.ok(Math.abs(Date.parse((await ok('GET', '/instagram')).vence) - (Date.now() + 50 * DAY)) < HOUR);
+  assert.equal(num("SELECT COUNT(*) FROM notifications WHERE kind = 'instagram_prazo'"), 1);
+  // A Meta pode não informar a validade: conecta do mesmo jeito
+  ig.debug = null;
+  assert.equal('vence' in (await ok('POST', '/instagram/conectar', { token: TOKEN })), false);
 
   ig.token = 'revogado';
   assert.equal((await fetchIg()).instagram.reconectar, true);
@@ -364,7 +383,7 @@ test('rotina, opções e desconectar', async () => {
   const quiet = await ok('POST', '/instagram/buscar', { quieta: true });
   assert.equal(quiet.buscou, true);
   assert.equal((await ok('POST', '/instagram/buscar', { quieta: true })).motivo, 'recente');
-  assert.ok(!ig.calls.some((c) => c.path === '/me/conversations'));
+  assert.ok(!ig.calls.some((c) => c.path.endsWith('/conversations')));
   // Um erro qualquer não derruba a rotina de 5 minutos, e a trava é solta
   ig.fail = { path: /media$/, network: true };
   assert.equal((await instagram.tick(db)).buscou, true);
