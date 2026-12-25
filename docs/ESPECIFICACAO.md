@@ -967,9 +967,9 @@ Regras da coleta: uma execução por vez (trava) e espera aleatória curta antes
 - **Leitor de extrato:** o PDF ou a foto do extrato é lido pela IA do CRM (Claude ou Gemini, o escolhido em Integrações › IA); o texto colado é lido pela IA ou, sem ela, por padrões. Preenche só os campos da cota (nada de dado pessoal).
 - **Proposta de compra por link** (sem PDF): exige o valor da oferta; a página `/compra/<código>` mostra a cota, a oferta, a validade e os 4 passos (análise do extrato e da cota, proposta e aceite, transferência da cota, pagamento). O vendedor **aceita on-line**: a compra vai para negociação e o responsável e o líder são avisados. As aberturas do vendedor ficam registradas (o "Ver a página" da equipe não conta); renovar o link invalida o anterior; oferta vencida não pode ser aceita.
 
-## 28. Engenharia de Vendas: painel, campanhas, agentes e custos
+## 28. Engenharia de Vendas: painel, radar, captação social, campanhas, agentes e custos
 
-Menu próprio, no topo, **só para o administrador** (módulo `engenharia`, em `ADMIN_ONLY`). Lê os dados que o CRM já tem; só o gasto por campanha (tabela `ev_spend`) e as tarifas (`settings.engenharia_vendas`) são informados aqui. Regras em `server/services/engenharia.js`, tela em `public/js/views/engenharia.js`, contas testadas em `test/engenharia.test.js`.
+Menu próprio, no topo, **só para o administrador** (módulo `engenharia`, em `ADMIN_ONLY`). No painel, só o gasto por campanha (tabela `ev_spend`) e as tarifas (`settings.engenharia_vendas`) são informados aqui; o resto é lido do CRM. Regras em `server/services/engenharia.js`, tela em `public/js/views/engenharia.js`, contas testadas em `test/engenharia.test.js`.
 
 **Painel.** Período (dia, semana, quinzena, mês vigente ou datas) comparado com o anterior de mesmo tamanho:
 
@@ -992,4 +992,32 @@ Menu próprio, no topo, **só para o administrador** (módulo `engenharia`, em `
 
 **Campanhas.** Gasto por campanha e período (lançamento manual; um gasto de vários dias entra na proporção dos dias do período), com leads, MQL, SQL, R1, vendas, crédito, custo por etapa e CAC. O gasto se liga aos leads pelo **nome da campanha**: a `utm_campaign` ou o nome na plataforma do primeiro contato, sem diferenciar maiúsculas, acentos e espaços. Abrindo a campanha, cada lead aparece com o seu custo: a parte dele no anúncio mais ligações, mensagens e IA.
 
-**Agentes.** O que cada agente (P1 a P6) faz, a situação real e o que gerou no período. P1 e P2 são a IA do WhatsApp (ligada e configurada em Integrações); P6 são as regras de duplicados e a roleta; P3, P4 e P5 ainda não têm motor ligado ao CRM. Ligar, desligar e ajustar cada agente nesta tela é a próxima etapa.
+**Agentes.** O que cada agente (P1 a P6) faz, a situação real, o que gerou no período e o **acerto**. P1 e P2 são a IA do WhatsApp (ligada e configurada em Integrações); P3 e P4 preparam e uma pessoa aprova ("Com a sua aprovação"); P6 são as regras de duplicados e a roleta; P5 ainda não tem motor ligado ao CRM. Acerto = decisões certas ÷ decisões que uma pessoa conferiu (`ev_reviews`, uma por decisão). Sem conferência, aparece "nada conferido".
+
+### 28.1 Radar de Leads
+
+Toda a base (cadastros do CRM e pessoas da captação que ainda não viraram lead) em uma tabela só, atualizada a cada minuto. Regras em `server/services/engenharia-radar.js`, tela em `public/js/views/engenharia-radar.js`.
+
+- Colunas: nome, telefone, e-mail, origem e agente (Inbound/P1, Outbound/P3…), pontos de contato, ligação, WhatsApp, persona, retorno, data do último envio de WhatsApp e DM. Ponto de contato = o que **nós** fizemos: ligação, mensagem enviada ou DM enviada.
+- Cores, por canal e geral: **verde** = respondeu ou atendeu; **amarelo** = contato feito, dentro do prazo de espera; **vermelho** = a pessoa espera a nossa resposta há mais de 15 minutos, ninguém chamou, sem retorno depois do prazo (48 h) ou do limite de tentativas, ou pediu para sair; **vazio** = sem contato no canal. Prazo e tentativas são ajustáveis (`settings.engenharia_radar`).
+- Filtros por canal, persona, cor, resposta e origem, com ordenação. Abrindo a pessoa: histórico com o texto de cada mensagem, o número usado, a conferência "O agente acertou?" e a trilha.
+
+### 28.2 Garimpo Social (P3)
+
+Cinco etapas, com origem e trilha de cada pessoa. Regras em `engenharia-regras.js` (funções puras) e `engenharia-social.js`; tela em `public/js/views/engenharia-social.js`.
+
+1. **Hashtags:** importa posts (CSV, Excel ou JSON), ordena por volume de comentários e lista onde coletar. Sorteio e post fora do tema não entram na conta.
+2. **Comentário padrão:** exemplos do que interessa, com palavras obrigatórias e proibidas, semelhança mínima e campo de teste.
+3. **Perfis:** importa comentários, sugere quem combina e deixa o resto em dúvida. Ruído **não é guardado**. Separar conta como acerto do agente; descartar uma sugestão, como erro.
+4. **Enriquecer:** nome, bio, telefone, e-mail e cidade, só do que é público ou informado pela pessoa. Quem já é contato do CRM é reconhecido e não recebe mensagem fria.
+5. **Envio:** situação de cada pessoa, da fila do Caçador ao CRM.
+
+### 28.3 Interação do Perfil (P3)
+
+Comentários nos nossos posts e DMs. Quatro etapas ligadas e desligadas **separadamente** (começam desligadas): captura pela integração, resposta automática, triagem e encaminhamento ao CRM. Gatilhos por palavra e por post preparam a resposta pública (com variações) e a DM; a mensagem fica para aprovar. Entrada à mão, por planilha ou por `POST /api/integracoes/n8n/instagram` (token do n8n), que só registra com a captura ligada. O mesmo evento não entra duas vezes.
+
+### 28.4 Caçador Outbound (P4)
+
+Fila própria do contato frio, separada da Interação. Cada mensagem é escrita para a pessoa, cita o gatilho real e não repete as últimas 90. Aprovar exige passar nas travas: até 3 linhas, uma pergunta, no máximo um emoji, sem promessa de contemplação, sem "aporte" nem "CET", Ana identificada como assistente virtual. Ritmo por canal: 20 por dia, 2 a 6 minutos entre envios, segunda a sexta das 8h às 20h e sábado das 9h às 13h no fuso do lead. Resposta com interesse cria o lead com a origem e a conversa.
+
+**Vale para os três:** nada é enviado sozinho (aprovar, enviar e marcar são de uma pessoa); quem pede para sair sai de todas as filas e não volta por outra planilha; mesclar cadastros leva a captação junto e anonimizar apaga os dados. Tabelas `ev_posts`, `ev_patterns`, `ev_profiles`, `ev_comments`, `ev_triggers`, `ev_events`, `ev_messages`, `ev_reviews` e `ev_log`. Testes em `test/engenharia-social.test.js`.

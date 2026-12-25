@@ -232,3 +232,28 @@ export async function fileToText(file) {
   if (name.endsWith('.xls') || name.endsWith('.doc')) throw new Error('Formato antigo do Office (.xls/.doc): salve como .xlsx, .docx ou CSV.');
   return file.text();
 }
+
+/** Texto CSV (vírgula, ponto e vírgula ou tabulação) em objetos, com o cabeçalho da primeira linha. Aceita quebra de linha entre aspas. */
+export function csvObjects(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  const head = s.slice(0, s.search(/\r?\n|$/)).replace(/"[^"]*"/g, '');
+  const sep = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) {
+      if (c === '"' && s[i + 1] === '"') (cell += '"', i++);
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) (row.push(cell), cell = '');
+    else if (c === '\n') (row.push(cell.replace(/\r$/, '')), rows.push(row), row = [], cell = '');
+    else cell += c;
+  }
+  if (cell || row.length) (row.push(cell), rows.push(row));
+  const [cols = [], ...body] = rows;
+  return body.filter((r) => r.some((x) => x.trim())).map((r) => Object.fromEntries(cols.map((c, i) => [c.trim(), r[i] ?? ''])));
+}

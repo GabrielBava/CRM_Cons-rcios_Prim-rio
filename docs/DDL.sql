@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Vero Consórcios (ERP/CRM) — DDL completo do banco (SQLite)
 -- Gerado por scripts/ddl.js a partir de um banco novo, com todas as migrações aplicadas.
--- 101 tabelas · 279 chaves estrangeiras declaradas · 85 índices
+-- 111 tabelas · 299 chaves estrangeiras declaradas · 99 índices
 --
 -- Observações
 --  - O SQLite verifica as chaves estrangeiras na gravação (PRAGMA foreign_keys = ON), não na criação:
@@ -2082,6 +2082,165 @@ CREATE TABLE IF NOT EXISTS cont_terms (
 );
 CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
 
+CREATE TABLE IF NOT EXISTS ev_comments (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  profile_id INTEGER NOT NULL REFERENCES ev_profiles(id) ON DELETE CASCADE,
+  post_id INTEGER REFERENCES ev_posts(id),
+  pattern_id INTEGER REFERENCES ev_patterns(id) ON DELETE SET NULL,
+  body TEXT,
+  signal TEXT,
+  reason TEXT,
+  score INTEGER NOT NULL DEFAULT 0,
+  fit INTEGER NOT NULL DEFAULT 0,
+  commented_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_comments_post ON ev_comments(post_id);
+CREATE INDEX IF NOT EXISTS idx_ev_comments_profile ON ev_comments(profile_id);
+
+CREATE TABLE IF NOT EXISTS ev_events (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  username TEXT NOT NULL,
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE SET NULL,
+  contact_id INTEGER REFERENCES contacts(id),
+  trigger_id INTEGER REFERENCES ev_triggers(id) ON DELETE SET NULL,
+  post_code TEXT,
+  body TEXT,
+  signal TEXT,
+  reason TEXT,
+  front TEXT,
+  stage TEXT NOT NULL DEFAULT 'novo',
+  source TEXT NOT NULL DEFAULT 'manual',
+  occurred_at TEXT NOT NULL,
+  closed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_events_contact ON ev_events(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_events_profile ON ev_events(profile_id);
+CREATE INDEX IF NOT EXISTS idx_ev_events_stage ON ev_events(stage, occurred_at);
+
+CREATE TABLE IF NOT EXISTS ev_log (
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE CASCADE,
+  event_id INTEGER REFERENCES ev_events(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  detail TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_log_event ON ev_log(event_id);
+CREATE INDEX IF NOT EXISTS idx_ev_log_profile ON ev_log(profile_id);
+
+CREATE TABLE IF NOT EXISTS ev_messages (
+  id INTEGER PRIMARY KEY,
+  flow TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  persona TEXT NOT NULL DEFAULT 'ana',
+  profile_id INTEGER REFERENCES ev_profiles(id) ON DELETE SET NULL,
+  contact_id INTEGER REFERENCES contacts(id),
+  event_id INTEGER REFERENCES ev_events(id) ON DELETE SET NULL,
+  body TEXT NOT NULL,
+  body_original TEXT,
+  skeleton TEXT,
+  status TEXT NOT NULL DEFAULT 'rascunho',
+  refuse_reason TEXT,
+  approved_by INTEGER REFERENCES users(id),
+  approved_at TEXT,
+  sent_by INTEGER REFERENCES users(id),
+  sent_at TEXT,
+  reply_body TEXT,
+  reply_at TEXT,
+  outcome TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_contact ON ev_messages(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_profile ON ev_messages(profile_id);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_status ON ev_messages(flow, status);
+
+CREATE TABLE IF NOT EXISTS ev_patterns (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  example TEXT NOT NULL,
+  required TEXT,
+  excluded TEXT,
+  min_score INTEGER NOT NULL DEFAULT 60,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ev_post_tags (
+  post_id INTEGER NOT NULL REFERENCES ev_posts(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (post_id, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_ev_tags ON ev_post_tags(tag);
+
+CREATE TABLE IF NOT EXISTS ev_posts (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  url TEXT,
+  owner TEXT,
+  caption TEXT,
+  kind TEXT NOT NULL DEFAULT 'valido',
+  comments INTEGER,
+  likes INTEGER,
+  asked_word TEXT,
+  posted_at TEXT,
+  collected_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ev_profiles (
+  id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL DEFAULT 'garimpo',
+  status TEXT NOT NULL DEFAULT 'novo',
+  suggested INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  temperature TEXT,
+  front TEXT,
+  name TEXT,
+  bio TEXT,
+  link TEXT,
+  phone TEXT,
+  phone_norm TEXT,
+  email TEXT,
+  email_norm TEXT,
+  city TEXT,
+  notes TEXT,
+  discard_reason TEXT,
+  opted_out_at TEXT,
+  contact_id INTEGER REFERENCES contacts(id),
+  enriched_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_profiles_contact ON ev_profiles(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_profiles_status ON ev_profiles(source, status);
+
+CREATE TABLE IF NOT EXISTS ev_reviews (
+  id INTEGER PRIMARY KEY,
+  agent TEXT NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  UNIQUE (agent, ref_type, ref_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ev_reviews_at ON ev_reviews(created_at);
+
 CREATE TABLE IF NOT EXISTS ev_spend (
   id INTEGER PRIMARY KEY,
   campaign TEXT NOT NULL,
@@ -2098,6 +2257,21 @@ CREATE TABLE IF NOT EXISTS ev_spend (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ev_spend_days ON ev_spend(day_to, day_from);
+
+CREATE TABLE IF NOT EXISTS ev_triggers (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'comentario',
+  post_code TEXT,
+  keywords TEXT,
+  public_reply TEXT,
+  dm_body TEXT,
+  front TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS installment_events (
   id INTEGER PRIMARY KEY,

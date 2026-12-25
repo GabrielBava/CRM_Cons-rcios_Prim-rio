@@ -404,15 +404,24 @@ function campaignLeads(db, user, q = {}) {
 
 /* ------------------------- Agentes ------------------------- */
 
-/** Onde cada agente trabalha hoje no CRM. "ligado" só aparece para o que existe e está ligado de verdade. */
+/**
+ * Onde cada agente trabalha hoje no CRM. "ligado" só aparece para o que existe e está ligado de verdade; "assistido" = o agente prepara
+ * e uma pessoa aprova e envia. O acerto vem do que uma pessoa conferiu no período (engenharia-radar.js).
+ */
 function agents(db, user, q = {}) {
   guard(user);
   const period = periodOf(q);
+  // O período termina no instante da consulta, incluído: o que foi conferido neste mesmo milissegundo também conta
+  const until = new Date(Date.parse(period.to) + 1).toISOString();
   const ai = require('./waagent').ready(db);
-  const log = Object.fromEntries(db.prepare(`SELECT action, COUNT(*) AS n, COUNT(DISTINCT conversation_id) AS conversas FROM wa_agent_log WHERE created_at >= ? AND created_at < ? GROUP BY action`).all(period.from, period.to).map((r) => [r.action, r]));
-  const count = (sql) => n(db.prepare(sql).get(period.from, period.to)?.n);
+  const log = Object.fromEntries(db.prepare(`SELECT action, COUNT(*) AS n, COUNT(DISTINCT conversation_id) AS conversas FROM wa_agent_log WHERE created_at >= ? AND created_at < ? GROUP BY action`).all(period.from, until).map((r) => [r.action, r]));
+  const count = (sql) => n(db.prepare(sql).get(period.from, until)?.n);
   const aiState = ai.ok ? 'ligado' : ai.reason === 'desligado' ? 'desligado' : 'incompleto';
   const aiLink = { href: '#/integracoes', texto: 'Ligar, desligar e configurar' };
+  const hits = require('./engenharia-radar').accuracy(db, { from: period.from, to: until });
+  const stages = require('./engenharia-social').settings(db).etapas;
+  const on = Object.values(stages).filter(Boolean).length;
+  const ev = (table, col, where = '') => count(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} >= ? AND ${col} < ? ${where}`);
   return {
     period,
     agentes: [
@@ -420,15 +429,19 @@ function agents(db, user, q = {}) {
         gera: [['Leads novos abertos', n(log.novo_lead?.n)], ['Triagens concluídas', n(log.qualificou?.n)], ['Sem fit', n(log.sem_fit?.n)]], onde: [aiLink, { href: '#/funil', texto: 'Ver no Pipeline' }] },
       { codigo: 'P2', nome: 'Atendimento WhatsApp', faz: 'Conduz a conversa, tira dúvidas, agenda a R1 e passa para o especialista.', situacao: aiState, motor: 'IA Vero, no número central do WhatsApp',
         gera: [['Conversas atendidas', n(log.respondeu?.conversas)], ['R1 agendadas', n(log.agendou_r1?.n)], ['Passadas ao especialista', n(log.transferiu?.n)]], onde: [aiLink, { href: '#/comunicacao/whatsapp', texto: 'Ver conversas' }] },
-      { codigo: 'P3', nome: 'Radar Social', faz: 'Lê comentários e menções no Instagram e separa quem mostra interesse.', situacao: 'sem_motor', motor: 'Ainda não ligado ao CRM', gera: [], onde: [] },
-      { codigo: 'P4', nome: 'Caçador Outbound', faz: 'Prospecta listas com mensagens diferentes para cada pessoa.', situacao: 'sem_motor', motor: 'Ainda não ligado ao CRM. As listas entram à mão.',
-        gera: [['Cadastros importados', count("SELECT COUNT(*) AS n FROM contacts WHERE origin = 'importacao' AND merged_into_id IS NULL AND created_at >= ? AND created_at < ?")]], onde: [{ href: '#/importar', texto: 'Importar leads' }] },
+      { codigo: 'P3', nome: 'Radar Social', faz: 'Garimpa comentários de posts de terceiros e cuida de quem comenta ou manda DM no nosso perfil.', situacao: 'assistido',
+        motor: `Regras do CRM, sem IA. Instagram ainda não conectado: a coleta entra por planilha e o envio é feito por você. Etapas da Interação ligadas: ${on} de 4.`,
+        gera: [['Pessoas separadas no Garimpo', ev('ev_log', 'created_at', "AND action = 'separado'")], ['Interações registradas', ev('ev_events', 'occurred_at', "AND stage <> 'ignorado'")], ['Levadas ao CRM', ev('ev_log', 'created_at', "AND action = 'no_crm'")]],
+        onde: [{ href: '#/engenharia/garimpo', texto: 'Garimpo Social' }, { href: '#/engenharia/interacao', texto: 'Interação do Perfil' }] },
+      { codigo: 'P4', nome: 'Caçador Outbound', faz: 'Escreve a primeira mensagem do contato frio, diferente para cada pessoa.', situacao: 'assistido', motor: 'Regras do CRM, sem IA. Ele escreve, você aprova e envia.',
+        gera: [['Mensagens escritas', ev('ev_messages', 'created_at', "AND flow = 'outbound'")], ['Enviadas', ev('ev_messages', 'sent_at', "AND flow = 'outbound'")], ['Responderam', ev('ev_messages', 'reply_at', "AND flow = 'outbound'")]],
+        onde: [{ href: '#/engenharia/outbound', texto: 'Abrir a fila' }, { href: '#/importar', texto: 'Importar leads' }] },
       { codigo: 'P5', nome: 'Reativação e Indicações', faz: 'Retoma leads parados e pede indicação aos clientes.', situacao: 'sem_motor', motor: 'Ainda não ligado ao CRM. As indicações vêm do Pós-venda.',
         gera: [['Indicações recebidas', count("SELECT COUNT(*) AS n FROM contacts WHERE origin = 'indicacao' AND merged_into_id IS NULL AND created_at >= ? AND created_at < ?")]], onde: [{ href: '#/posvenda', texto: 'Pós-venda' }] },
       { codigo: 'P6', nome: 'Orquestrador Validador', faz: 'Evita cadastro repetido, define o responsável e vigia o prazo de resposta.', situacao: 'regra', motor: 'Regras do próprio CRM: duplicados e roleta',
         gera: [['Leads distribuídos', count('SELECT COUNT(*) AS n FROM distribution_log WHERE created_at >= ? AND created_at < ?')]], onde: [{ href: '#/entrada', texto: 'Distribuição de leads' }] },
-    ],
+    ].map((a) => ({ ...a, acerto: hits[a.codigo] || null })),
   };
 }
 
-module.exports = { dashboard, campaigns, campaignLeads, saveSpend, removeSpend, configView, saveConfig, agents, spendIn, priceContact, keyOf, FRONT_OF };
+module.exports = { guard, dashboard, campaigns, campaignLeads, saveSpend, removeSpend, configView, saveConfig, agents, spendIn, priceContact, keyOf, FRONT_OF };

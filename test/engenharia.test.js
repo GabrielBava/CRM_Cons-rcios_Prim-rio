@@ -208,6 +208,6 @@ test('Financeiro: o tráfego pago não conta duas vezes e as outras categorias e
 test('agentes: a situação é a real e a produção vem do registro da IA', async () => {
   const { agentes } = await ok('admin', 'GET', `/api/engenharia/agentes${Q}`);
   const sit = Object.fromEntries(agentes.map((a) => [a.codigo, a.situacao]));
-  assert.deepEqual(sit, { P1: 'desligado', P2: 'desligado', P3: 'sem_motor', P4: 'sem_motor', P5: 'sem_motor', P6: 'regra' });
+  assert.deepEqual(sit, { P1: 'desligado', P2: 'desligado', P3: 'assistido', P4: 'assistido', P5: 'sem_motor', P6: 'regra' });
   assert.deepEqual(agentes[1].gera[0], ['Conversas atendidas', 1]);
 });

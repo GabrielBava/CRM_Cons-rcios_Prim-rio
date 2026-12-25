@@ -41,6 +41,8 @@ const contemp = require('./services/contemplated');
 const contColl = require('./services/contemplated-collect');
 const contBuy = require('./services/contemplated-buy');
 const engenharia = require('./services/engenharia');
+const engRadar = require('./services/engenharia-radar');
+const engSocial = require('./services/engenharia-social');
 const academy = require('./services/academy');
 
 function createRouter(db) {
@@ -767,6 +769,43 @@ function createRouter(db) {
   add('GET', '/api/engenharia/agentes', ({ user, query }) => engenharia.agents(db, user, query));
   add('GET', '/api/engenharia/config', ({ user }) => engenharia.configView(db, user));
   add('PUT', '/api/engenharia/config', ({ user, body }) => engenharia.saveConfig(db, user, body));
+  // Radar de Leads
+  add('GET', '/api/engenharia/radar', ({ user, query }) => engRadar.list(db, user, query));
+  add('GET', '/api/engenharia/radar/:tipo/:id', ({ user, params }) => engRadar.detail(db, user, params.tipo, params.id));
+  add('PUT', '/api/engenharia/radar/regras', ({ user, body }) => engRadar.saveRules(db, user, body));
+  add('POST', '/api/engenharia/conferir', ({ user, body }) => engRadar.verify(db, user, body));
+  // Garimpo Social (P3)
+  add('POST', '/api/engenharia/garimpo/importar', ({ user, body }) => engSocial.importRows(db, user, body), { bodyLimit: 4e6 });
+  add('GET', '/api/engenharia/garimpo/hashtags', ({ user }) => engSocial.hashtags(db, user));
+  add('GET', '/api/engenharia/garimpo/padroes', ({ user }) => engSocial.patterns(db, user));
+  add('POST', '/api/engenharia/garimpo/padroes', ({ user, body }) => engSocial.savePattern(db, user, null, body));
+  add('POST', '/api/engenharia/garimpo/padroes/prontos', ({ user }) => engSocial.readyPatterns(db, user));
+  add('POST', '/api/engenharia/garimpo/padroes/testar', ({ user, body }) => engSocial.testComment(db, user, body));
+  add('PATCH', '/api/engenharia/garimpo/padroes/:id', ({ user, params, body }) => engSocial.savePattern(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/garimpo/padroes/:id', ({ user, params }) => engSocial.removePattern(db, user, params.id));
+  add('GET', '/api/engenharia/garimpo/pessoas', ({ user, query }) => engSocial.people(db, user, query));
+  add('POST', '/api/engenharia/garimpo/pessoas/decidir', ({ user, body }) => engSocial.decide(db, user, body));
+  add('POST', '/api/engenharia/garimpo/pessoas/fila', ({ user, body }) => engSocial.enqueue(db, user, body));
+  add('GET', '/api/engenharia/garimpo/pessoas/:id', ({ user, params }) => engSocial.person(db, user, params.id));
+  add('PATCH', '/api/engenharia/garimpo/pessoas/:id', ({ user, params, body }) => engSocial.savePerson(db, user, params.id, body));
+  add('POST', '/api/engenharia/garimpo/pessoas/:id/crm', ({ user, params }) => engSocial.createLead(db, user, params.id));
+  add('DELETE', '/api/engenharia/garimpo/pessoas/:id', ({ user, params }) => engSocial.erasePerson(db, user, params.id));
+  // Interação do Perfil (P3): cada etapa liga e desliga sozinha. O aviso do n8n usa o mesmo token do agente do WhatsApp
+  add('GET', '/api/engenharia/interacao', ({ user, query }) => engSocial.interaction(db, user, query));
+  add('PUT', '/api/engenharia/interacao/etapas', ({ user, body }) => engSocial.saveStages(db, user, body));
+  add('POST', '/api/engenharia/interacao/gatilhos', ({ user, body }) => engSocial.saveTrigger(db, user, null, body));
+  add('PATCH', '/api/engenharia/interacao/gatilhos/:id', ({ user, params, body }) => engSocial.saveTrigger(db, user, params.id, body));
+  add('DELETE', '/api/engenharia/interacao/gatilhos/:id', ({ user, params }) => engSocial.removeTrigger(db, user, params.id));
+  add('POST', '/api/engenharia/interacao/eventos', ({ user, body }) => engSocial.addEvent(db, user, body));
+  add('POST', '/api/engenharia/interacao/importar', ({ user, body }) => engSocial.importEvents(db, user, body), { bodyLimit: 4e6 });
+  add('GET', '/api/engenharia/interacao/eventos/:id', ({ user, params }) => engSocial.event(db, user, params.id));
+  add('POST', '/api/engenharia/interacao/eventos/:id/:acao', ({ user, params, body }) => engSocial.eventAction(db, user, params.id, params.acao, body));
+  add('POST', '/api/integracoes/n8n/instagram', ({ req, body }) => engSocial.receive(db, req, body), { integration: true });
+  // Caçador Outbound (P4) e as mensagens das duas filas
+  add('GET', '/api/engenharia/outbound', ({ user, query }) => engSocial.outbound(db, user, query));
+  add('POST', '/api/engenharia/outbound/leads', ({ user, body }) => engSocial.pullLeads(db, user, body));
+  add('PUT', '/api/engenharia/outbound/regras', ({ user, body }) => engSocial.saveOutboundRules(db, user, body));
+  add('POST', '/api/engenharia/mensagens/:id/:acao', ({ user, params, body }) => engSocial.messageAction(db, user, params.id, params.acao, body));
   add('GET', '/api/time/bi', ({ user, query }) => require('./services/bi').teamDashboard(db, user, query));
 
   /* ---------- Colaboradores (RH) ---------- */

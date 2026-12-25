@@ -35,7 +35,7 @@ const MODULES = [
   { key: 'administradoras', label: 'Administradoras', group: 'Administração' },
   { key: 'planos', label: 'Planos', group: 'Administração' },
   { key: 'relatorios', label: 'Relatórios', group: 'Administração' },
-  { key: 'engenharia', label: 'Engenharia de Vendas (painel, campanhas, agentes e custos)', group: 'Administração' },
+  { key: 'engenharia', label: 'Engenharia de Vendas (painel, radar de leads, captação social, campanhas, agentes e custos)', group: 'Administração' },
   { key: 'usuarios', label: 'Usuários e permissões', group: 'Administração' },
   { key: 'configuracoes', label: 'Configurações', group: 'Administração' },
 ];

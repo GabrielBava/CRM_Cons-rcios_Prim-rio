@@ -1,23 +1,24 @@
 // Engenharia de Vendas (só o administrador): painel do motor de vendas, campanhas com o custo de cada lead, agentes e
 // custos. As contas são do servidor (server/services/engenharia.js); aqui só a apresentação.
 import { get, post, patch, put, del } from '../api.js';
-import { html, render, $, $$, on, modal, field, confirmDialog, toast, toastError, fmtDate, fmtDateTime, fmtMoney, fmtNum, fmtPct, selectOptions, empty, badge, subnav, state, todayLocal } from '../ui.js';
+import { html, render, $, $$, on, modal, field, confirmDialog, toast, toastError, fmtDate, fmtDateTime, fmtMoney, fmtNum, fmtPct, selectOptions, empty, badge, state, todayLocal } from '../ui.js';
 import { icon } from '../icons.js';
+import { tabs, accuracyText } from './engenharia-tabs.js';
+import * as radar from './engenharia-radar.js';
+import * as social from './engenharia-social.js';
 
 const PERIODS = [['dia', 'Dia'], ['semana', 'Semana'], ['quinzena', 'Quinzena'], ['mes', 'Mês vigente'], ['data', 'Data específica']];
 let saved = { periodo: 'mes', de: '', ate: '' };
 
 const money0 = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0 }));
-const tabs = (active) => subnav([
-  ['#/engenharia/painel', 'Painel', 'painel'], ['#/engenharia/campanhas', 'Campanhas', 'campanhas'],
-  ['#/engenharia/agentes', 'Agentes', 'agentes'], ['#/engenharia/custos', 'Custos e tarifas', 'custos'],
-], active);
 
 export async function show(view, { id, params = {} } = {}) {
   if (state.user.role !== 'admin') {
     render(view, html`<div class="page"><h1>Acesso não liberado</h1><p class="muted">A Engenharia de Vendas é só do administrador.</p></div>`);
     return undefined;
   }
+  if (id === 'radar') return radar.show(view);
+  if (['garimpo', 'interacao', 'outbound'].includes(id)) return social[id](view, params);
   if (id === 'campanhas') return params.campanha !== undefined ? campaignPage(view, params.campanha) : campaignsPage(view);
   if (id === 'agentes') return agentsPage(view);
   if (id === 'custos') return costsPage(view);
@@ -243,12 +244,13 @@ function campaignPage(view, key) {
 
 /* ------------------------- Agentes ------------------------- */
 
-const SIT = { ligado: ['Ligado', 'ok'], desligado: ['Desligado', 'muted'], incompleto: ['Falta configurar', 'warn'], regra: ['Funcionando no CRM', 'ok'], sem_motor: ['Ainda não ligado', 'muted'] };
+const SIT = { ligado: ['Ligado', 'ok'], desligado: ['Desligado', 'muted'], incompleto: ['Falta configurar', 'warn'], regra: ['Funcionando no CRM', 'ok'], assistido: ['Com a sua aprovação', 'ok'], sem_motor: ['Ainda não ligado', 'muted'] };
 
 function agentsPage(view) {
-  layout(view, { active: 'agentes', title: 'Agentes', text: 'O que cada agente faz, o que já gerou no período e onde você controla.' });
+  layout(view, { active: 'agentes', title: 'Agentes', text: 'O que cada agente faz, o que já gerou no período, quanto acerta e onde você controla.' });
   bindPeriod(view, '/api/engenharia/agentes', (box, d) => render(box, html`<div class="ev-agentes">${d.agentes.map((a) => html`<section class="card ev-agente"><header><span class="ev-cod">${a.codigo}</span><h3>${a.nome}</h3>${badge(...SIT[a.situacao])}</header>
     <p>${a.faz}</p><p class="small muted">${a.motor}</p>
+    <p class="ev-acerto" title="Das decisões que você conferiu no período, quantas estavam certas. Confira pelo Radar, pelo Garimpo ou pela fila do Caçador.">Acerto: <strong>${accuracyText(a.acerto)}</strong>${a.acerto?.ajustados ? html` <small class="muted">(${fmtNum(a.acerto.ajustados)} com texto ajustado)</small>` : ''}</p>
     ${a.gera.length ? html`<dl>${a.gera.map(([l, v]) => html`<div><dt>${l}</dt><dd>${fmtNum(v)}</dd></div>`)}</dl>` : ''}
     ${a.onde.length ? html`<div class="ev-onde">${a.onde.map((o) => html`<a class="btn small" href="${o.href}">${o.texto}</a>`)}</div>` : ''}</section>`)}</div>`));
 }
