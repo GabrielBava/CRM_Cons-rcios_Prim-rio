@@ -415,6 +415,8 @@ function meta(db, user) {
       finance_user_id: getSetting(db, 'finance_user_id'),
       doc_checklist: getSetting(db, 'doc_checklist'),
       company_name: getSetting(db, 'company_name') || '',
+      // Vero Academy configurado: o item Treinamentos abre o Academy em nova guia (login único)
+      academy: require('./academy').enabled(),
       nps_link_days: getSetting(db, 'nps_link_days'),
       proposal_simulator_url: getSetting(db, 'proposal_simulator_url') || '',
       proposal_public_url: getSetting(db, 'proposal_public_url') || '',
