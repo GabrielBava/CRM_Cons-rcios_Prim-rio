@@ -4,13 +4,18 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 
+const http = require('node:http');
+
 const SECRET = 'segredo-compartilhado-crm-academy-com-mais-de-32';
-process.env.ACADEMY_URL = 'https://academy.exemplo.com.br/';
 process.env.CRM_ACADEMY_SECRET = SECRET;
 const { createApp } = require('../server/app');
 
 let server;
 let base;
+// Academy falso: recebe os avisos de alteração de usuários que o CRM envia na hora
+let academy;
+let academyUrl;
+const pushed = [];
 const sessions = {};
 const key = (purpose) => crypto.createHmac('sha256', SECRET).update(`vero-academy:${purpose}`).digest();
 
@@ -28,6 +33,18 @@ async function call(who, method, url, body, headers = {}) {
 }
 
 before(async () => {
+  academy = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/api/integracoes/crm/usuarios') pushed.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise((r) => academy.listen(0, '127.0.0.1', r));
+  academyUrl = `http://127.0.0.1:${academy.address().port}`;
+  process.env.ACADEMY_URL = `${academyUrl}/`;
   ({ server } = createApp({ dbFile: ':memory:' }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -45,7 +62,10 @@ before(async () => {
     sessions[who] = l.cookie.split(';')[0];
   }
 });
-after(() => server.close());
+after(() => {
+  server.close();
+  academy.close();
+});
 
 function decode(location) {
   const u = new URL(location);
@@ -63,7 +83,7 @@ test('Treinamentos com sessão abre o Academy já logado, com token assinado de 
   const r = await call('gestora', 'GET', '/api/academy/abrir?destino=%2Flider%2Fduvidas');
   assert.equal(r.status, 302);
   const { url, body, sig, claims } = decode(r.location);
-  assert.equal(`${url.origin}${url.pathname}`, 'https://academy.exemplo.com.br/api/auth/crm-sso');
+  assert.equal(`${url.origin}${url.pathname}`, `${academyUrl}/api/auth/crm-sso`);
   assert.equal(url.searchParams.get('next'), '/lider/duvidas');
   assert.equal(sig, crypto.createHmac('sha256', key('sso')).update(body).digest('base64url'));
   assert.equal(claims.iss, 'vero-crm');
@@ -118,4 +138,48 @@ test('avisos do Academy chegam ao sino, contam no item Treinamentos e abrem o Ac
 test('o menu sabe que o Academy está ligado', async () => {
   const meta = await call('gestora', 'GET', '/api/meta');
   assert.equal(meta.data.settings.academy, true);
+});
+
+test('o acesso leva a equipe e a liderança do CRM; a Academy é avisada na hora de cada alteração', async () => {
+  const t = await call('admin', 'POST', '/api/equipes', { name: 'Equipe Sul', leader_id: null });
+  assert.equal(t.status, 200, JSON.stringify(t.data));
+  const users = (await call('admin', 'GET', '/api/usuarios')).data;
+  const list = Array.isArray(users) ? users : users.rows;
+  const gestora = list.find((u) => u.email === 'gestora@t.com');
+  pushed.length = 0;
+  // Equipe com líder: a Academy recebe a gestora já como líder da equipe
+  await call('admin', 'POST', '/api/equipes', { id: t.data.id, name: 'Equipe Sul', leader_id: gestora.id });
+  const p = pushed.at(-1);
+  assert.equal(p.auth, `Bearer ${key('sync').toString('base64url')}`);
+  const g = p.body.users.find((u) => u.email === 'gestora@t.com');
+  assert.deepEqual(g.team, { id: String(t.data.id), name: 'Equipe Sul' });
+  assert.deepEqual(g.leads, [{ id: String(t.data.id), name: 'Equipe Sul' }]);
+  assert.equal(g.active, true);
+
+  // O token do menu Treinamentos leva a mesma equipe e liderança
+  const { claims } = decode((await call('gestora', 'GET', '/api/academy/abrir')).location);
+  assert.deepEqual(claims.team, { id: String(t.data.id), name: 'Equipe Sul' });
+  assert.deepEqual(claims.leads, [{ id: String(t.data.id), name: 'Equipe Sul' }]);
+  assert.equal(claims.sub, String(gestora.id));
+
+  // Desativar no CRM avisa a Academy (que tranca o acesso lá)
+  pushed.length = 0;
+  const off = await call('admin', 'POST', '/api/usuarios', { id: gestora.id, name: 'Gestora Ana', email: 'gestora@t.com', role: 'gestor', team_id: t.data.id, active: false });
+  assert.equal(off.status, 200, JSON.stringify(off.data));
+  assert.equal(pushed.length, 1);
+  assert.deepEqual(pushed[0].body.users.map((u) => [u.email, u.active]), [['gestora@t.com', false]]);
+});
+
+test('a Academy confere a lista completa de pessoas com a chave própria', async () => {
+  assert.equal((await call(null, 'GET', '/api/integracoes/academy/usuarios', undefined, { Authorization: 'Bearer errado' })).status, 401);
+  // A chave dos avisos não vale para o cadastro
+  const notify = { Authorization: `Bearer ${key('notify').toString('base64url')}` };
+  assert.equal((await call(null, 'GET', '/api/integracoes/academy/usuarios', undefined, notify)).status, 401);
+  const r = await call(null, 'GET', '/api/integracoes/academy/usuarios', undefined, { Authorization: `Bearer ${key('sync').toString('base64url')}` });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const byEmail = Object.fromEntries(r.data.users.map((u) => [u.email, u]));
+  assert.equal(byEmail['admin@t.com'].role, 'admin');
+  assert.equal(byEmail['admin@t.com'].active, true);
+  assert.equal(byEmail['gestora@t.com'].active, false);
+  for (const u of r.data.users) assert.ok(u.crm_user_id && 'team' in u && Array.isArray(u.leads));
 });

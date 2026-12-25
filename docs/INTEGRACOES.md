@@ -438,11 +438,21 @@ Provedor **Fluxo do n8n na VPS** na tela do agente (seção 19). A IA roda num f
 
 O item **Treinamentos** do menu abre o Vero Academy numa nova guia, já logado com a conta do CRM. O Academy é a plataforma de treinamentos da Vero: trilhas, apostilas, avaliações e dúvidas.
 
-**Quem está logado no CRM.** O CRM assina um token com quem é a pessoa: e-mail, nome e perfil.
+**Quem está logado no CRM.** O CRM assina um token com quem é a pessoa: e-mail, nome, perfil, equipe, equipes que lidera e cargo.
 - O token vale 60 segundos e uma única vez.
 - O Academy confere a assinatura com o segredo compartilhado e abre a sessão.
-- No primeiro acesso, o Academy cria a conta com o perfil equivalente: administrador vira administrador, gestor vira líder, e especialista e leitura viram colaborador.
+- Só abre para quem está ativo e tem o módulo **Treinamentos** (Usuários › módulos).
+- O perfil segue o CRM a cada entrada: administrador vira administrador, gestor vira líder, e especialista e leitura viram colaborador.
 - Administradores e líderes confirmam a verificação em duas etapas do Academy.
+
+**Cadastro espelhado.** O Academy é só para colaboradores internos e usa o cadastro daqui:
+- **Equipes:** cada equipe do CRM existe no Academy com o mesmo nome. Renomear aqui renomeia lá.
+- **Liderança:** o líder da equipe aqui é líder da mesma equipe lá. Ele acompanha o progresso, as validações e as dúvidas do time.
+- **Cargo:** o cargo daqui filtra as trilhas recomendadas lá.
+- **Na hora:** ao salvar um usuário ou uma equipe, o CRM avisa o Academy (`POST {ACADEMY_URL}/api/integracoes/crm/usuarios`).
+- **Desativar:** desativar alguém aqui, ou tirar o módulo Treinamentos dessa pessoa, tranca o acesso no Academy na hora. O histórico de aprendizagem fica guardado. Reativar aqui libera de novo.
+- **Conferência:** o Academy busca a lista completa (`GET /api/integracoes/academy/usuarios`) a cada 6 horas e quando o administrador de lá clica em **Atualizar do CRM**. Pessoas novas aparecem lá antes do primeiro acesso, para já receberem trilhas.
+- Se o Academy estiver fora do ar, o CRM salva normalmente; a conferência acerta depois.
 
 **Quem não está logado no CRM.** Vai para a tela inicial do site, a LP de consórcios (`/lp/`, ou o endereço de `ACADEMY_SEM_LOGIN_URL`).
 
@@ -473,7 +483,7 @@ No Academy, e-mail e senha valem só como acesso de emergência de administrador
 Sem essas variáveis, o item Treinamentos continua abrindo os materiais internos do CRM, como antes.
 
 **Segurança.**
-- O segredo nunca trafega. Dele saem duas chaves, uma para assinar o login e outra para os avisos (enviada só por HTTPS).
+- O segredo nunca trafega. Dele saem chaves separadas: uma para assinar o login, uma para os avisos e uma para o cadastro (as duas últimas enviadas só por HTTPS).
 - O destino depois do login é sempre um caminho dentro do Academy, sem redirecionamento para outros sites.
 - Contas desligadas no Academy continuam bloqueadas.
 - Cada entrada fica registrada na auditoria do Academy.
