@@ -800,6 +800,7 @@ function createRouter(db) {
   add('POST', '/api/engenharia/interacao/eventos', ({ user, body }) => engSocial.addEvent(db, user, body));
   add('POST', '/api/engenharia/interacao/importar', ({ user, body }) => engSocial.importEvents(db, user, body), { bodyLimit: 4e6 });
   add('GET', '/api/engenharia/interacao/eventos/:id', ({ user, params }) => engSocial.event(db, user, params.id));
+  add('POST', '/api/engenharia/interacao/eventos/:id/enviar', ({ user, params, body }) => instagram.reply(db, user, params.id, body));
   add('POST', '/api/engenharia/interacao/eventos/:id/:acao', ({ user, params, body }) => engSocial.eventAction(db, user, params.id, params.acao, body));
   // Instagram conectado (API oficial da Meta): o código de acesso entra por aqui e nunca volta para a tela
   add('GET', '/api/engenharia/instagram', ({ user }) => instagram.view(db, user));

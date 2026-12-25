@@ -310,6 +310,59 @@ test('envio sem confirmação: não manda duas vezes, e a busca resolve quando a
   assert.equal((await ok('POST', `/mensagens/${pub.id}/enviar`, {})).status, 'enviada');
 });
 
+test('enviar agora: o que a pessoa escreve e assina sai na hora; o da Ana espera aprovação', async () => {
+  const [hugo, iris, joao] = [11, 12, 13].map(person);
+  ig.comments.POSTB.push(comment(hugo, 'casa', 3 * MIN));
+  dm(iris, 'Oi, vocês atendem em Canoas?', { ago: 2 * MIN });
+  dm(joao, 'Oi', { ago: 2 * MIN });
+  await fetchIg();
+  const id = (await eventOf(hugo)).id;
+  const url = `/interacao/eventos/${id}/enviar`;
+  const can = (await ok('GET', `/interacao/eventos/${id}`)).envio;
+  assert.deepEqual([can.direct.pode, can.comentario.pode], [true, true]);
+  const state = () => [ig.sent.length, num('SELECT COUNT(*) FROM ev_messages')];
+  const start = state();
+  // Nada fica guardado quando não pode sair
+  await fails(400, /passa pela aprovação/, 'POST', url, { canal: 'direct', persona: 'ana', texto: 'Oi! Tudo bem?' });
+  await fails(400, /no máximo uma pergunta/, 'POST', url, { canal: 'direct', texto: 'Oi! Tudo bem? Quer ajuda?' });
+  await fails(400, /Não prometa contemplação/, 'POST', url, { canal: 'direct', texto: 'Contemplação garantida!' });
+  await fails(400, /Escreva a mensagem/, 'POST', url, { canal: 'direct', texto: ' ' });
+  assert.equal((await call('consultor', 'POST', API + url, { canal: 'direct', texto: 'Oi!' })).status, 403);
+  assert.deepEqual(state(), start);
+  // Resposta pública: sai, tira da fila só o rascunho da Ana no mesmo canal, e o clique repetido não manda de novo
+  assert.deepEqual(await ok('POST', url, { canal: 'comentario', texto: 'Oi, Hugo! Te respondo por aqui.' }), { enviada: true });
+  assert.deepEqual(ig.sent.at(-1), { path: `/${ig.comments.POSTB.at(-1).id}/replies`, message: 'Oi, Hugo! Te respondo por aqui.' });
+  await fails(409, /acabou de escrever esta mesma resposta/, 'POST', url, { canal: 'comentario', texto: 'Oi, Hugo! Te respondo por aqui.' });
+  assert.deepEqual(state(), [start[0] + 1, start[1] + 1]);
+  const list = async (who) => (await eventOf(who)).mensagens.map((m) => [m.channel, m.persona, m.status]).sort();
+  assert.deepEqual(await list(hugo), [['comentario', 'ana', 'recusada'], ['comentario', 'pessoa', 'enviada'], ['direct', 'ana', 'rascunho']]);
+  // DM a quem comentou: uma só. Quem assina é uma pessoa, então pode dizer que é
+  ig.who = hugo;
+  assert.deepEqual(await ok('POST', url, { canal: 'direct', texto: 'Aqui é o Gabriel, não sou robô. Posso te ajudar?' }), { enviada: true });
+  await fails(400, /só permite uma DM por comentário/, 'POST', url, { canal: 'direct', texto: 'Viu a minha mensagem?' });
+  assert.deepEqual((await list(hugo)).filter(([c]) => c === 'direct'), [['direct', 'ana', 'recusada'], ['direct', 'pessoa', 'enviada']]);
+  assert.match((await ok('GET', `/interacao/eventos/${id}`)).envio.direct.motivo, /uma DM por comentário/);
+  // O Instagram recusou: a resposta fica no cartão com o motivo, pronta para tentar de novo
+  const i = (await eventOf(iris)).id;
+  ig.fail = { path: /messages$/, error: { message: '(#200) The account owner has disabled access to Instagram Direct Messaging Outside of Instagram App.', code: 200 } };
+  const no = await ok('POST', `/interacao/eventos/${i}/enviar`, { canal: 'direct', texto: 'Oi! Atendemos sim.' });
+  assert.deepEqual([no.enviada, /Permitir acesso às mensagens/.test(no.erro)], [false, true]);
+  const kept = await message(iris, 'direct');
+  assert.deepEqual([kept.status, kept.envio.pode], ['aprovada', true]);
+  assert.equal((await ok('POST', `/mensagens/${kept.id}/enviar`, {})).status, 'enviada');
+  // Sem confirmação: não repete, espera alguém conferir
+  const j = (await eventOf(joao)).id;
+  ig.fail = { path: /messages$/, network: true };
+  assert.equal((await ok('POST', `/interacao/eventos/${j}/enviar`, { canal: 'direct', texto: 'Oi, João! Como posso ajudar?' })).enviada, false);
+  assert.equal((await message(joao, 'direct')).envio.duvida, true);
+  await fails(409, /mesma resposta/, 'POST', `/interacao/eventos/${j}/enviar`, { canal: 'direct', texto: 'Oi, João! Como posso ajudar?' });
+  // Depois de 24 horas, só pelo aplicativo
+  const old = new Date(Date.now() - 25 * HOUR).toISOString();
+  db.prepare('UPDATE ev_events SET occurred_at = ? WHERE id = ?').run(old, i);
+  db.prepare('UPDATE ev_dms SET occurred_at = ? WHERE event_id = ?').run(old, i);
+  await fails(400, /mais de 24 horas/, 'POST', `/interacao/eventos/${i}/enviar`, { canal: 'direct', texto: 'Conseguiu ver?' });
+});
+
 test('pediu para sair e dados apagados: não volta, nem com outro @', async () => {
   const e = await eventOf(fabi6);
   await ok('POST', `/interacao/eventos/${e.id}/sair`, {});
@@ -394,4 +447,7 @@ test('rotina, opções e desconectar', async () => {
   assert.equal(getSetting(db, 'instagram').token, undefined);
   assert.equal((await instagram.tick(db)).motivo, 'desconectado');
   await fails(400, /Conecte o Instagram/, 'POST', `/mensagens/${(await message(davi4, 'direct'))?.id || 1}/enviar`, {});
+  const last = one('SELECT MAX(id) AS id FROM ev_events').id;
+  assert.equal((await ok('GET', `/interacao/eventos/${last}`)).envio.direct, null, 'sem conexão, a tela não oferece o envio');
+  await fails(400, /Conecte o Instagram/, 'POST', `/interacao/eventos/${last}/enviar`, { canal: 'direct', texto: 'Oi!' });
 });

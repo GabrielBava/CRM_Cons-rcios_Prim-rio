@@ -290,7 +290,8 @@ export const toastError = (e) => toast(e?.message || String(e), 'error');
  * Abre um modal com formulário. onSubmit(data, form) pode lançar erro (exibido no próprio modal).
  * Retorna uma Promise resolvida com o resultado de onSubmit ou null se cancelado.
  */
-export function modal({ title, body, submitLabel = 'Salvar', onSubmit, wide = false, cancelLabel = 'Cancelar', danger = false, onMount }) {
+/** `altLabel`: segundo botão de envio; o `onSubmit` recebe 'alt' no quarto argumento quando é ele. */
+export function modal({ title, body, submitLabel = 'Salvar', altLabel, onSubmit, wide = false, cancelLabel = 'Cancelar', danger = false, onMount }) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop';
@@ -301,7 +302,8 @@ export function modal({ title, body, submitLabel = 'Salvar', onSubmit, wide = fa
         <div class="modal-error" hidden></div>
         <footer>
           <button type="button" class="btn ghost" data-close>${onSubmit ? cancelLabel : 'Fechar'}</button>
-          ${onSubmit ? html`<button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${submitLabel}</button>` : ''}
+          ${onSubmit && altLabel ? html`<button type="submit" class="btn" value="alt">${altLabel}</button>` : ''}
+          ${onSubmit ? html`<button type="submit" class="btn ${danger ? 'danger' : 'primary'}" data-main>${submitLabel}</button>` : ''}
         </footer>
       </form></div>`));
     document.body.appendChild(wrap);
@@ -327,17 +329,17 @@ export function modal({ title, body, submitLabel = 'Salvar', onSubmit, wide = fa
         invalid.focus();
         return;
       }
-      const btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
+      const btns = form.querySelectorAll('footer button[type=submit]');
+      btns.forEach((x) => { x.disabled = true; });
       errBox.hidden = true;
       try {
-        const r = await onSubmit(formData(form), form, errBox);
+        const r = await onSubmit(formData(form), form, errBox, e.submitter?.value || '');
         if (r !== false) close(r ?? true);
       } catch (err) {
         errBox.hidden = false;
         errBox.textContent = err.message || String(err);
       } finally {
-        btn.disabled = false;
+        btns.forEach((x) => { x.disabled = false; });
       }
     });
     if (onMount) onMount(form, close);

@@ -436,12 +436,32 @@ export function interacao(view, params) {
       const d = await act(b, () => get(url));
       if (d) await modal({ title: `@${ev.username}`, wide: true, body: trailList(d.trilha) });
     } else if (a === 'responder') {
+      const d = await act(b, () => get(url));
+      if (!d) return;
       r = await modal({
-        title: `Responder @${ev.username}`, submitLabel: 'Guardar para aprovar',
+        title: `Responder @${ev.username}`, submitLabel: 'Enviar agora', altLabel: 'Guardar para aprovar',
         body: html`<div class="grid">${field({ name: 'canal', label: 'Onde', type: 'select', options: [{ value: 'direct', label: 'DM' }, ...(ev.kind === 'comentario' ? [{ value: 'comentario', label: 'Resposta pública no comentário' }] : [])], value: 'direct', allowEmpty: false, required: true })}
-          ${field({ name: 'persona', label: 'Quem assina', type: 'select', options: [{ value: 'ana', label: 'Ana (assistente virtual)' }, { value: 'pessoa', label: 'Eu' }], value: 'ana', allowEmpty: false, required: true })}${field({ name: 'texto', label: 'Mensagem', type: 'textarea', rows: 4, required: true, full: true })}</div>`,
-        onSubmit: (d) => post(`${url}/responder`, d),
+          ${field({ name: 'persona', label: 'Quem assina', type: 'select', options: [{ value: 'pessoa', label: 'Eu' }, { value: 'ana', label: 'Ana (assistente virtual)' }], value: 'pessoa', allowEmpty: false, required: true })}${field({ name: 'texto', label: 'Mensagem', type: 'textarea', rows: 4, required: true, full: true })}</div>
+          <p class="small muted">Até 3 linhas, 1 pergunta e no máximo 1 emoji.</p><p class="small" data-saida aria-live="polite"></p>`,
+        // "Enviar agora" só aparece para o que a própria pessoa assina e o Instagram aceita neste momento
+        onMount: (form) => {
+          const draw = () => {
+            const v = d.envio[form.canal.value];
+            const mine = form.persona.value === 'pessoa';
+            const main = form.querySelector('[data-main]');
+            main.hidden = !(mine && v?.pode);
+            form.querySelector('[value=alt]').classList.toggle('primary', main.hidden);
+            form.querySelector('[data-saida]').textContent = !mine ? 'A resposta da Ana sempre passa pela sua aprovação.' : !v ? 'Para enviar daqui, conecte o Instagram.' : v.pode ? `Ao enviar, ela vai direto para o Instagram${v.ate ? `. Prazo do Instagram: ${fmtDateTime(v.ate)}` : ''}.` : v.motivo || 'Esta resposta sai pelo aplicativo do Instagram.';
+          };
+          form.addEventListener('change', draw);
+          draw();
+          for (const el of [form.canal, form.persona]) el.dataset.nofocus = ''; // o cursor já começa na mensagem
+        },
+        onSubmit: (x, form, box, how) => post(`${url}/${how === 'alt' ? 'responder' : 'enviar'}`, x),
       });
+      if (r?.enviada) toast('Enviada pelo Instagram.');
+      else if (r?.enviada === false) toast(r.erro, 'error');
+      else if (r) toast('Guardada para aprovar.');
     } else if (a === 'qualificar') {
       r = await modal({ title: `Qualificar @${ev.username}`, submitLabel: 'Qualificar', body: html`<div class="grid">${field({ name: 'front', label: 'Interesse', type: 'select', options: items(data.frentes), value: ev.front, required: true, full: true })}</div>`, onSubmit: (d) => post(`${url}/qualificar`, d) });
     } else if (a === 'sair') r = (await confirmDialog('Pediu para sair', `@${ev.username} não recebe mais nenhuma mensagem, em nenhum canal. Confirmar?`, { danger: true })) && (await act(b, () => post(`${url}/sair`), 'Registrado. Todas as filas pararam para esta pessoa.'));

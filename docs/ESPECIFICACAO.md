@@ -1016,7 +1016,7 @@ Cinco etapas, com origem e trilha de cada pessoa. Regras em `engenharia-regras.j
 
 Comentários nos nossos posts e DMs. Quatro etapas ligadas e desligadas **separadamente** (começam desligadas): captura pela integração, resposta automática, triagem e encaminhamento ao CRM. Gatilhos por palavra e por post preparam a resposta pública (com variações) e a DM; a mensagem fica para aprovar. Entrada à mão, por planilha ou por `POST /api/integracoes/n8n/instagram` (token do n8n), que só registra com a captura ligada. O mesmo evento não entra duas vezes.
 
-**Instagram conectado** (`docs/INTEGRACOES.md` §24): os comentários e as DMs entram sozinhos e a mensagem aprovada sai pelo botão **Enviar pelo Instagram**, dentro dos limites da Meta (uma DM por comentário em até 7 dias; conversa aberta por 24 horas). A resposta da pessoa continua a mesma conversa.
+**Instagram conectado** (`docs/INTEGRACOES.md` §24): os comentários e as DMs entram sozinhos e a mensagem aprovada sai pelo botão **Enviar pelo Instagram**; a resposta que a própria pessoa escreve e assina sai por **Enviar agora**, sem a etapa de aprovação. Tudo dentro dos limites da Meta (uma DM por comentário em até 7 dias; conversa aberta por 24 horas). A resposta da pessoa continua a mesma conversa.
 
 ### 28.4 Caçador Outbound (P4)
 

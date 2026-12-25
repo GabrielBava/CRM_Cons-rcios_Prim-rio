@@ -625,7 +625,12 @@ O modelo anterior ("API com login do Instagram", códigos que começam com `IG`)
 
 ### 24.3 O que sai
 
-Só a mensagem **aprovada**, quando alguém clica em **Enviar pelo Instagram**. Regras da Meta, conferidas antes do envio:
+Nada sai sem uma pessoa mandar. São dois caminhos:
+
+- **Mensagem da Ana** (gatilho ou escrita em nome dela): aprovar e depois **Enviar pelo Instagram**.
+- **Resposta escrita e assinada por quem está no CRM:** **Escrever resposta › Enviar agora**. Escrever, assinar e enviar já é a aprovação, e as travas de texto são as mesmas. Se não puder sair, nada fica guardado e a tela diz o motivo; se o Instagram recusar, a resposta fica no cartão para tentar de novo. O rascunho que a Ana tinha no mesmo canal sai da fila. O mesmo texto não é aceito duas vezes em 5 minutos.
+
+Regras da Meta, conferidas antes do envio:
 
 | Envio | Limite |
 |---|---|
@@ -638,6 +643,6 @@ Se a Meta não confirma o envio, a mensagem fica parada e a tela pergunta se ela
 
 ### 24.4 Rotas, dados e testes
 
-`GET/PATCH /api/engenharia/instagram`, `POST /api/engenharia/instagram/{conectar,desconectar,buscar}` e `POST /api/engenharia/mensagens/:id/enviar`. Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
+`GET/PATCH /api/engenharia/instagram`, `POST /api/engenharia/instagram/{conectar,desconectar,buscar}`, `POST /api/engenharia/mensagens/:id/enviar` e `POST /api/engenharia/interacao/eventos/:id/enviar` (Enviar agora). Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
 
 **Se os posts têm comentários e a tela avisa que a Meta não entregou nenhum:** o aplicativo pode estar em modo de desenvolvimento. Publique-o no painel da Meta e busque de novo.

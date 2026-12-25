@@ -163,6 +163,22 @@ function saveOptions(db, user, body = {}) {
 const soon = (c) => !!c.expires_at && Date.parse(c.expires_at) - Date.now() < EXPIRES_SOON;
 const day = (v) => new Date(v).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 /** Situação para as telas. Nunca inclui o código de acesso. */
+/** "Enviar agora" da Interação. Se o Instagram recusa, a resposta fica no cartão com o motivo, pronta para tentar de novo. */
+async function reply(db, user, eventId, body) {
+  guard(user);
+  const c = load(db);
+  if (!connected(c) || c.broken) throw badRequest('Conecte o Instagram antes de enviar por aqui.');
+  const social = require('./engenharia-social');
+  const id = social.readyReply(db, user, eventId, body);
+  try {
+    await send(db, user, id);
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    return { enviada: false, erro: e.message };
+  }
+  social.dropDrafts(db, id);
+  return { enviada: true };
+}
 function status(db) {
   const c = load(db);
   if (!connected(c)) return { conectado: false };
@@ -439,4 +455,4 @@ async function send(db, user, id) {
   return social.confirmSent(db, user, m.id, { ext: sent.message_id || sent.id, igId: sent.recipient_id });
 }
 
-module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, sendInfo, send };
+module.exports = { connect, disconnect, saveOptions, status, view, sync, syncNow, tick, sendInfo, send, reply };
