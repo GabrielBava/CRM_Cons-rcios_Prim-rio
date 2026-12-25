@@ -12,6 +12,8 @@
 # Opcional: CRM_URL=https://crm.seudominio.com.br confere se a VPS alcança o CRM (aviso das mensagens) e, se o caminho
 # normal até a Vercel não responder, fixa outro endereço da Vercel no conector.
 # Com o n8n instalado (deploy/n8n/instalar-n8n.sh), mantém o n8n, o aviso do conector para ele e o endereço do n8n.
+# Com a Vero Academy instalada na mesma VPS (deploy/vps/instalar.sh do repositório da Academy), mantém a Academy e o
+# endereço dela no Caddy.
 set -euo pipefail
 
 PASTA="${VERO_PASTA:-/opt/vero-whatsapp}"
@@ -178,6 +180,11 @@ N8N_DOMINIO=""
 if [ -f n8n.env ] && [ -f docker-compose.n8n.yml ]; then
   N8N_DOMINIO="$(ler N8N_DOMINIO n8n.env)"
 fi
+# Vero Academy na mesma VPS (instalador da Academy): entra no Docker Compose e no Caddy do conector
+ACADEMY_DOMINIO=""
+if [ -f academy.env ] && [ -f docker-compose.academy.yml ]; then
+  ACADEMY_DOMINIO="$(ler ACADEMY_DOMINIO academy.env)"
+fi
 if [ -n "$N8N_DOMINIO" ]; then
   AVISO_GLOBAL="# n8n nesta VPS (instalar-n8n.sh): o conector avisa o n8n de cada mensagem pela rede interna da VPS.
 # O aviso de cada número para o CRM continua (status de entrega, conexão e QR Code).
@@ -219,6 +226,7 @@ if [ -n "$CRM_URL" ]; then
 fi
 COMPOSE_ARQS="docker-compose.yml"
 [ -z "$N8N_DOMINIO" ] || COMPOSE_ARQS="$COMPOSE_ARQS:docker-compose.n8n.yml"
+[ -z "$ACADEMY_DOMINIO" ] || COMPOSE_ARQS="$COMPOSE_ARQS:docker-compose.academy.yml"
 [ -z "$CRM_IP_FIXO" ] || COMPOSE_ARQS="$COMPOSE_ARQS:docker-compose.crm.yml"
 
 umask 077
@@ -228,7 +236,7 @@ cat > .env <<EOF
 # Para mudar algo, rode o instalador de novo (a chave e a senha são mantidas).
 DOMINIO=$DOMINIO
 TZ=America/Sao_Paulo
-# Arquivos do Docker Compose (o n8n e o caminho fixo até o CRM entram quando instalados)
+# Arquivos do Docker Compose (o n8n, a Vero Academy e o caminho fixo até o CRM entram quando instalados)
 COMPOSE_FILE=$COMPOSE_ARQS
 
 SERVER_NAME=evolution
@@ -354,6 +362,11 @@ if [ -n "$CRM_IP_FIXO" ]; then
       echo "    extra_hosts:"
       echo "      - \"$CRM_HOST:$CRM_IP_FIXO\""
     fi
+    if [ -n "$ACADEMY_DOMINIO" ]; then
+      echo "  academy:"
+      echo "    extra_hosts:"
+      echo "      - \"$CRM_HOST:$CRM_IP_FIXO\""
+    fi
   } > docker-compose.crm.yml
 else
   rm -f docker-compose.crm.yml
@@ -378,6 +391,19 @@ $N8N_DOMINIO {
 }
 EOF
 fi
+if [ -n "$ACADEMY_DOMINIO" ]; then
+  cat >> Caddyfile <<EOF
+
+# Vero Academy (treinamentos, aberta pelo menu Treinamentos do CRM)
+$ACADEMY_DOMINIO {
+	encode gzip
+	request_body {
+		max_size 120MB
+	}
+	reverse_proxy academy:3001
+}
+EOF
+fi
 
 cat > /usr/local/bin/vero-whatsapp <<EOF
 #!/usr/bin/env bash
@@ -387,12 +413,13 @@ case "\${1:-situacao}" in
   situacao|status) docker compose ps; echo; free -m ;;
   registros|logs) docker compose logs --tail=200 -f evolution-api ;;
   registros-n8n|logs-n8n) docker compose logs --tail=200 -f n8n ;;
+  registros-academy|logs-academy) docker compose logs --tail=200 -f academy ;;
   reiniciar) docker compose restart ;;
   dados) cat DADOS-DO-CONECTOR.txt; if [ -f DADOS-DO-N8N.txt ]; then echo; cat DADOS-DO-N8N.txt; fi ;;
   diagnostico)
     curl -fsSL https://raw.githubusercontent.com/gabrielbava/crm_cons-rcios_prim-rio/HEAD/deploy/whatsapp-lite/diagnostico.sh -o /tmp/vero-diagnostico.sh \
       && bash /tmp/vero-diagnostico.sh ;;
-  *) echo "Uso: vero-whatsapp situacao | registros | registros-n8n | reiniciar | dados | diagnostico" ;;
+  *) echo "Uso: vero-whatsapp situacao | registros | registros-n8n | registros-academy | reiniciar | dados | diagnostico" ;;
 esac
 EOF
 chmod 755 /usr/local/bin/vero-whatsapp

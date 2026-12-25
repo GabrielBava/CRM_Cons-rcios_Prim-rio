@@ -24,6 +24,7 @@ const cont = require('./contemplated');
 const terms = require('./contemplated-terms');
 const cardsLib = require('./contemplated-cards');
 const tablesLib = require('./contemplated-tables');
+const pagedata = require('./contemplated-pagedata');
 
 const UA = 'VeroCRM-Coletor/1.0 (+https://veroconsorciosbr.com.br; coleta de ofertas de cartas contempladas)';
 const FIELDS = {
@@ -246,15 +247,18 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
       const regex = clean(typeof v === 'object' ? v.regex : null);
       const value = clean(typeof v === 'object' ? v.value : null);
       const term = clean(typeof v === 'object' ? v.term : null);
-      if (!path && !value && !term) continue;
+      // Nome da coluna (tabela): a dupla validação do caminho; sozinho, a coleta acha a coluna por ele
+      const col = clean(typeof v === 'object' ? v.col : null);
+      if (!path && !value && !term && !col) continue;
+      if (col && col.length > 80) throw badRequest(`Campo ${FIELDS[k]}: nome da coluna longo demais.`);
       if (term) {
-        if (term.length > 120) throw badRequest(`Campo ${FIELDS[k]}: termo fixo longo demais.`);
-        if ((term.match(/\{valor\}/gi) || []).length > 1) throw badRequest(`Campo ${FIELDS[k]}: use {valor} uma vez só no termo fixo.`);
-        if (!hx.squash(term.replace(/\{valor\}/gi, ''))) throw badRequest(`Campo ${FIELDS[k]}: escreva o texto fixo junto do {valor} (ex.: R$ {valor}).`);
+        if (term.length > 120) throw badRequest(`Campo ${FIELDS[k]}: termo de procura longo demais.`);
+        if ((term.match(/\{valor\}/gi) || []).length > 1) throw badRequest(`Campo ${FIELDS[k]}: use {valor} uma vez só no termo de procura.`);
+        if (!hx.squash(term.replace(/\{valor\}/gi, ''))) throw badRequest(`Campo ${FIELDS[k]}: escreva o termo junto do {valor} (ex.: R$ ou {valor}x).`);
         try {
           scrape.compileTerm(term, k);
         } catch {
-          throw badRequest(`Campo ${FIELDS[k]}: termo fixo inválido.`);
+          throw badRequest(`Campo ${FIELDS[k]}: termo de procura inválido.`);
         }
       }
       if (regex) {
@@ -265,7 +269,7 @@ function sourceInput(db, data, before = null, { lenient = false } = {}) {
           throw badRequest(`Campo ${FIELDS[k]}: expressão regular inválida.`);
         }
       }
-      out[k] = { ...(path ? { path } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
+      out[k] = { ...(path ? { path } : {}), ...(col ? { col } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
     }
     o.fields = JSON.stringify(out);
   }
@@ -589,12 +593,36 @@ function extractItems(src, text, { prevPlan = null, contentType = '', pageUrl: u
   } catch (e) {
     throw new CollectError(`XPath da carta: ${e.message}`);
   }
+  // Dupla validação: cada campo confere a coluna pelo nome; quando o XPath cai em outra coluna (ou não acha nada), o campo
+  // passa para a coluna do nome certo e a página é lida de novo
+  let used = fields;
+  let checks = null;
+  let cc = null;
+  try {
+    cc = r.nodes.length ? tablesLib.checkColumns(doc, r.nodes, r.plan, fields, { labels: FIELDS }) : null;
+  } catch {
+    cc = null;
+  }
+  if (cc) {
+    checks = cc.checks;
+    if (cc.changed) {
+      used = cc.fields;
+      const before = r.notes || [];
+      try {
+        r = scrape.readHtml(doc, src.item_path, used, { prevPlan, labels: FIELDS });
+      } catch (e) {
+        throw new CollectError(`XPath da carta: ${e.message}`);
+      }
+      r.notes = [...before, ...(r.notes || []).filter((x) => !before.includes(x))];
+    }
+    r.notes = [...(r.notes || []), ...cc.notes];
+  }
   // Link relativo da linha (ex.: "/carta/101") vira o endereço completo da página
   if (url) {
     const base = scrape._h.baseOf(doc, url);
     for (const it of r.items) if (it.link) it.link = scrape._h.resolveUrl(it.link, base) || it.link;
   }
-  return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted, effective: scrape.effective(r.plan, fields), term_found: r.term_found || {} };
+  return { items: r.items, doc, nodes: r.nodes, plan: r.plan, notes: r.notes, adjusted: r.adjusted || !!cc?.changed, effective: scrape.effective(r.plan, used), fields: used, checks, term_found: r.term_found || {} };
 }
 
 /** "R$ 250.000,00", "250000", "250 mil", "1,2 mi" → número. */
@@ -627,6 +655,42 @@ const parseIntLoose = (s) => {
   const m = String(s ?? '').match(/\d{1,4}/);
   return m ? Number(m[0]) : null;
 };
+// Trava do prazo: número inteiro de até 300 parcelas (só administradora de clube passa disso, até 600)
+const TERM_MAX = 300;
+const TERM_MAX_CLUBE = 600;
+// Trava da parcela: acima de R$ 300 (só veículo pode ter parcela menor)
+const INST_MIN = 300;
+const isMoneyToken = (t, rs) => !!rs || /[.,]\d{1,2}$/.test(t) || /\d[.,]\d{3}(?:\D|$)/.test(t);
+/** Prazo: o número inteiro de parcelas ("120", "120x", "120 meses"); valor em reais (R$, centavos ou milhar) não é prazo. */
+function parseTerm(s) {
+  for (const m of String(s ?? '').matchAll(/(r\$\s*)?(\d[\d.,]*\d|\d)/gi)) {
+    const t = m[2].replace(/[.,]+$/, '');
+    if (isMoneyToken(t, m[1])) continue;
+    const n = Number(t);
+    if (Number.isInteger(n) && n >= 1 && n <= 999) return n;
+  }
+  return null;
+}
+/**
+ * Parcelas juntas sem o "x" ("só 1500", "1.500,37", "120 1500", "R$ 1.500,00 em 120 meses"): pelo formato. O prazo é o
+ * número inteiro de até 300 parcelas (com "x", "meses" ou ao lado de outro número); a parcela, o valor em reais (com R$,
+ * centavos ou milhar) ou, sem eles, o outro número. → { term, installment } (cada um pode faltar) ou null.
+ */
+function looseParcelas(s) {
+  const nums = [];
+  for (const m of String(s ?? '').matchAll(/(r\$\s*)?(\d[\d.,]*\d|\d)(\s*(?:x|×|vezes|meses|parcelas?)\b)?/gi)) {
+    const t = m[2].replace(/[.,]+$/, '');
+    const money = isMoneyToken(t, m[1]);
+    const n = money ? parseMoney(`${m[1] || ''}${t}`) : Number(t);
+    if (n != null && Number.isFinite(n)) nums.push({ n, money, unit: !!m[3] });
+  }
+  if (!nums.length) return null;
+  const term = nums.find((x) => !x.money && Number.isInteger(x.n) && x.n >= 1 && x.n <= TERM_MAX && (x.unit || nums.length > 1));
+  const rest = nums.filter((x) => x !== term);
+  const inst = rest.find((x) => x.money) || [...rest].sort((a, b) => b.n - a.n)[0];
+  const out = { term: term ? term.n : null, installment: inst && inst.n > 0 ? inst.n : null };
+  return out.term == null && out.installment == null ? null : out;
+}
 /**
  * Parcelas juntas: "120 x R$ 1.500,00" → { term: 120, installment: 1500 }. Composição ("3 x R$ 2.897,00 + 76 x
  * R$ 2.059,30"): a parcela é a média ponderada pelo número de parcelas de cada faixa e o prazo é o maior número de
@@ -677,7 +741,8 @@ function normalizeItem(db, raw, src, adminCache) {
   const entry = parseMoney(raw.entrada);
   // Parcelas juntas ("120 x R$ 1.500,00") no campo da parcela, das parcelas ou do prazo
   const combos = ['parcela', 'parcelas', 'prazo'].map((k) => (raw[k] ? parseParcelas(raw[k]) : null));
-  let term = raw.prazo ? parseIntLoose(raw.prazo) : null;
+  // Prazo é número inteiro ("120", "120x"); o valor em reais no campo do prazo não conta como prazo
+  let term = raw.prazo ? parseTerm(raw.prazo) : null;
   let inst = raw.parcela && !combos[0] ? parseMoney(raw.parcela) : null;
   // Composição ("3 x R$ 2.897,00 + 76 x R$ 2.059,30"): parcela pela média ponderada e o maior prazo
   const composite = combos.find((c) => c && c.parts);
@@ -689,6 +754,22 @@ function normalizeItem(db, raw, src, adminCache) {
     if (!c) continue;
     if (term == null) term = c.term;
     if (inst == null) inst = c.installment;
+  }
+  // Parcelas juntas sem o "x" ("só 1500", "120 1500"): o prazo inteiro e a parcela em reais, pelo formato
+  if (raw.parcelas && !combos[1] && (term == null || inst == null)) {
+    const l = looseParcelas(raw.parcelas);
+    if (l) {
+      if (term == null) term = l.term;
+      if (inst == null) inst = l.installment;
+    }
+  }
+  // Parcela no campo próprio diferente da parcela das parcelas juntas: valem as parcelas juntas (prazo e parcela da mesma
+  // célula); o outro valor costuma ser outra coluna em reais (taxa, avaliação)
+  const joined = combos[1] && !combos[1].parts ? combos[1] : null;
+  let instNote = null;
+  if (joined?.installment > 0 && inst > 0 && !composite && Math.abs(inst - joined.installment) > joined.installment * 0.02) {
+    instNote = `parcela das parcelas juntas (o campo da parcela trazia ${inst})`;
+    inst = joined.installment;
   }
   const balance = raw.saldo ? parseMoney(raw.saldo) : null;
   if (!(credit > 0)) return { ok: false, reason: 'sem crédito' };
@@ -719,6 +800,18 @@ function normalizeItem(db, raw, src, adminCache) {
     confidence -= 15;
     notes.push('sem administradora');
   }
+  if (instNote) notes.push(instNote);
+  // Trava da parcela: acima de R$ 300 (veículo pode ser menor). Abaixo disso, um número inteiro de até 300 sem prazo é o
+  // prazo lido no lugar da parcela; senão a parcela fica de fora. Abaixo de R$ 50 vale a conferência (erro do site: a
+  // carta não entra) e a parcela composta fica pela média ponderada
+  if (inst != null && inst >= 50 && inst < INST_MIN && segment !== 'veiculo' && !composite) {
+    if (term == null && Number.isInteger(inst) && inst <= TERM_MAX) {
+      term = inst;
+      notes.push(`o número ${inst} no lugar da parcela é o prazo`);
+    } else notes.push(`parcela de R$ ${inst} abaixo da trava (R$ ${INST_MIN}; só veículo pode ser menor)`);
+    inst = null;
+    confidence -= 20;
+  }
   let t = term;
   if (t == null && inst > 0 && balance != null) {
     t = Math.round(balance / inst);
@@ -732,7 +825,10 @@ function normalizeItem(db, raw, src, adminCache) {
     confidence -= 20;
     notes.push('parcela alta para o crédito');
   }
-  if (t != null && (t < 1 || t > 600)) {
+  // Trava do prazo: número inteiro de até 300 parcelas (administradora de clube: até 600)
+  const termMax = /\bclube\b/i.test(`${adminRaw} ${adminStd || ''}`) ? TERM_MAX_CLUBE : TERM_MAX;
+  if (t != null && (t < 1 || t > termMax || !Number.isInteger(t))) {
+    notes.push(t > termMax ? `prazo de ${t} parcelas acima da trava (até ${termMax})` : 'prazo inválido');
     t = null;
     confidence -= 20;
   }
@@ -985,6 +1081,196 @@ function nextOf(src, nav, ex, res, last, n) {
   return nx || { end: 'fim da listagem' };
 }
 
+/* ------------------------- Fonte de dados da página (cartas montadas por JavaScript) ------------------------- */
+
+const pairOf = (raw) => `${parseMoney(raw.credito)}|${parseMoney(raw.entrada)}`;
+const letterLike = (raw) => parseMoney(raw.credito) > 0 && parseMoney(raw.entrada) != null;
+/** A lista b traz as cartas da página a (crédito e entrada iguais em pelo menos 80% delas). */
+function covers(a, b) {
+  if (!a.length) return false;
+  const pairs = new Set(b.map(pairOf));
+  return a.filter((x) => pairs.has(pairOf(x))).length >= a.length * 0.8;
+}
+const isJsonText = (res) => /json/i.test(res?.type || '') || /^\s*[[{]/.test(String(res?.text || '').slice(0, 200));
+const DATA_ROWS = '//table[@data-fonte-dados]/tbody/tr';
+
+/**
+ * Resposta de dados (JSON) lida como tabela pelos campos da configuração (ver contemplated-pagedata.js). bound: os campos
+ * já ligados às colunas (as páginas seguintes da mesma fonte); sem eles, liga agora pelo campo reconhecido em cada coluna
+ * e pelo nome da coluna. Devolve { ex, bound, map, table } ou lança CollectError.
+ */
+function dataItems(src, text, { bound = null, url = '', admins = [] } = {}) {
+  const t = pagedata.toTable(text);
+  if (!t) {
+    // JSON válido sem lista de itens (ex.: [] depois da última página): página sem cartas
+    if (bound && parseJson(text, undefined) !== undefined) return { ex: { items: [], doc: null, nodes: [], notes: [], adjusted: false, effective: null, term_found: {} }, bound, map: null, table: { count: 0, columns: [], path: '', letters: false } };
+    throw new CollectError('a fonte de dados não respondeu com uma lista de itens (JSON)');
+  }
+  const names = t.columns.map((c) => c.name);
+  let map = null;
+  let fields = bound;
+  if (!fields) {
+    const rec = tablesLib.recognize(hx.parseHtml(t.html), { itemPath: '//table[@data-fonte-dados]', admins, labels: FIELDS });
+    ({ fields, map } = pagedata.bindFields(parseJson(src.fields, {}), rec, names, tablesLib.columnByName));
+  }
+  const ex = extractItems({ ...src, mode: 'html', page_kind: 'tabela', item_path: DATA_ROWS, fields: JSON.stringify(fields) }, t.html, { pageUrl: url });
+  return { ex: { ...ex, effective: null }, bound: fields, map, table: { count: t.count, columns: names, path: t.path, letters: t.letters } };
+}
+
+/**
+ * Fonte de dados da página: a tabela (ou a lista) que a página monta por JavaScript. Procura o endereço de dados quando a
+ * página declara um (data-source="api:…" e afins), quando a tabela vem vazia no HTML do site ou, na navegação (force),
+ * quando o botão ou a rolagem só funcionam com JavaScript: declarado, JSON embutido ou escrito nos scripts da página.
+ * Fica com a fonte que traz mais cartas do que o HTML da página (a lista completa: substitui a página) ou, na navegação,
+ * com a que traz outras cartas além das da página (o trecho seguinte: continuation, entra como a página seguinte).
+ * Devolve { ex, res, url, how, count, bound, map, columns, continuation, tried, html_items } · { none: true, tried,
+ * html_items } (procurou e não achou) · null (nada a procurar).
+ */
+async function pageData(db, session, src, res, ex, { force = false, admins = null, skip = null } = {}) {
+  if (src.mode === 'json' || !ex?.doc || !res?.text) return null;
+  const decl = pagedata.declared(ex.doc, res.url);
+  // Só as cartas de verdade da página (com crédito e entrada) contam na comparação
+  const mine = ex.items.filter(letterLike);
+  if (!decl.length && mine.length && !force) return null;
+  const tried = [];
+  const headers = { ...(parseJson(src.headers, {}) || {}), Accept: 'application/json, text/plain, */*' };
+  const adm = admins || knownAdmins(db);
+  const seen = new Set();
+  let budget = 5;
+  // Página seguinte do mesmo endereço de dados: o parâmetro de página do endereço (vazio vale o começo) ou o que o script
+  // usa junto dele (page, offset…)
+  const nextUrl = (u, count, js) => {
+    const b = scrape.bumpPage({ url: u, method: 'GET' }, count);
+    if (b?.url && b.url !== u) return b.url;
+    const p = pagedata.pagingParam(js, u, { page: scrape.PAGE_PARAM, offset: scrape.OFFSET_PARAM });
+    if (!p || (p.kind === 'offset' && !count)) return null;
+    const x = new URL(u);
+    x.searchParams.set(p.name, p.kind === 'page' ? '2' : String(count));
+    return x.toString();
+  };
+  const attempt = async (c) => {
+    const key = c.url || `inline:${String(c.inline).length}`;
+    if (seen.has(key) || budget <= 0 || (c.url && skip?.has(c.url))) return null;
+    seen.add(key);
+    budget--;
+    let text = c.inline;
+    let r = null;
+    if (text == null) {
+      try {
+        await sleep(jitter(300, 800));
+        r = await request(session, c.url, { headers, timeout: 20000 });
+      } catch (e) {
+        tried.push({ url: c.url, how: c.how, error: e.message });
+        return null;
+      }
+      if (r.status >= 400) {
+        tried.push({ url: c.url, how: c.how, error: `o site respondeu HTTP ${r.status}` });
+        return null;
+      }
+      text = r.text;
+    }
+    let d;
+    try {
+      d = dataItems(src, text, { url: c.url || res.url, admins: adm });
+    } catch (e) {
+      tried.push({ url: c.url || null, how: c.how, error: e.message });
+      return null;
+    }
+    // Itens com crédito e entrada (cartas de verdade); a lista completa cobre as cartas da página, o trecho seguinte não
+    const valid = d.ex.items.filter(letterLike).length;
+    const continuation = force && !!c.url && !covers(mine, d.ex.items);
+    tried.push({ url: c.url || null, how: c.how, items: valid, count: d.table.count });
+    // Na navegação, o endereço que traz as mesmas cartas da página é a primeira página da fonte: a seguinte é o trecho novo
+    if (force && c.url && !c.next && d.table.letters && valid && !continuation && valid <= mine.length) {
+      const nu = nextUrl(c.url, d.table.count, c.js);
+      if (nu) return attempt({ url: nu, how: `${c.how}, página seguinte`, js: c.js, next: true });
+    }
+    if (!d.table.letters || !valid || (!continuation && valid <= mine.length)) return null;
+    const dres = r || { status: 200, text, url: res.url, type: 'application/json' };
+    return { ex: d.ex, res: dres, url: c.url || null, how: c.how, count: d.table.count, bound: d.bound, map: d.map, columns: d.table.columns, path: d.table.path, continuation };
+  };
+  const done = (got) => ({ ...got, tried, html_items: mine.length });
+  for (const c of decl.slice(0, 3)) {
+    const got = await attempt(c);
+    if (got) return done(got);
+  }
+  if (mine.length && !force) return { none: true, tried, html_items: mine.length };
+  const s = pagedata.scriptsOf(res.text, res.url);
+  for (const j of s.json.slice(0, 3)) {
+    const got = await attempt({ inline: j, how: 'dados embutidos na página (script JSON)' });
+    if (got) return done(got);
+  }
+  for (const js of s.inline) {
+    for (const u of pagedata.urlsIn(js, res.url).slice(0, 2)) {
+      const got = await attempt({ url: u, how: 'endereço de dados no script da página', js });
+      if (got) return done(got);
+    }
+  }
+  for (const f of s.files) {
+    if (budget <= 0) break;
+    let js = '';
+    try {
+      await sleep(jitter(200, 600));
+      const r = await request(session, f, { headers: { Accept: '*/*' }, timeout: 15000 });
+      if (r.status >= 400) continue;
+      js = r.text;
+    } catch {
+      continue;
+    }
+    for (const u of pagedata.urlsIn(js, res.url).slice(0, 2)) {
+      const got = await attempt({ url: u, how: `endereço de dados no script ${pagedata.shortName(f)}`, js });
+      if (got) return done(got);
+    }
+  }
+  return { none: true, tried, html_items: mine.length, scripts: s.files.length };
+}
+
+/**
+ * Lê uma página da coleta (ou do teste): as cartas do HTML (ou da resposta da fonte de dados, nas páginas seguintes dela)
+ * e o pedido da página seguinte. Na primeira página do site, a fonte de dados da página entra quando a página declara uma,
+ * quando a tabela vem vazia ou quando a navegação só funcionaria com JavaScript. A lista completa substitui a página e a
+ * página seguinte é a próxima da fonte (o endereço informado na resposta ou a página seguinte do mesmo endereço; sem
+ * isso, a coleta já tem tudo); o trecho seguinte (o "carregar mais" por JavaScript) entra como a página seguinte.
+ * Devolve { ex, res, nx, data, carry, pd } (data: { bound, url } da fonte de dados lida nesta página; carry: a fonte
+ * das páginas seguintes; pd: o que a busca da fonte achou).
+ */
+async function readPage(db, session, src, res, { n = 1, nav, prevPlan = null, data = null, last = null, admins = [], offline = false } = {}) {
+  let ex;
+  let pd = null;
+  let cur = data;
+  let nextData = null;
+  if (cur && isJsonText(res)) ex = dataItems(src, res.text, { bound: cur.bound, url: res.url }).ex;
+  else {
+    cur = null;
+    ex = extractItems(src, res.text, { prevPlan, contentType: res.type, pageUrl: res.url, admins });
+    if (n === 1 && !offline && src.mode !== 'json' && session) {
+      pd = await pageData(db, session, src, res, ex, { admins: admins.length ? admins : null });
+      // O botão ou a rolagem só funcionam com JavaScript: a varredura completa vai pela fonte de dados da página
+      if (!pd?.ex && nav?.follow && ex.items.some(letterLike)) {
+        const nx0 = nextOf(src, nav, ex, res, last, n);
+        if (nx0?.js) {
+          const first = pd;
+          pd = await pageData(db, session, src, res, ex, { force: true, admins: admins.length ? admins : null, skip: new Set((first?.tried || []).map((t) => t.url).filter(Boolean)) });
+          if (pd && first?.tried?.length) pd.tried = [...first.tried, ...pd.tried];
+        }
+      }
+      if (pd?.ex && pd.continuation) nextData = { bound: pd.bound, url: pd.url };
+      else if (pd?.ex) {
+        ex = pd.ex;
+        res = pd.res;
+        cur = { bound: pd.bound, url: pd.url || null };
+      }
+    }
+  }
+  let nx = null;
+  if (nav?.follow && ex.items.length) {
+    if (nextData) nx = { url: nextData.url, method: 'GET', how: `fonte de dados da página (${pd.how}), no lugar do ${nav.nav === 'rolar' ? 'rolar para baixo' : 'botão'} que só funciona com JavaScript` };
+    else if (cur) nx = (cur.url && scrape.continueFrom(res.text, res.type, last && n > 1 ? last : { url: cur.url, method: 'GET' }, ex.items.length)) || { end: 'a fonte de dados da página trouxe todas as cartas' };
+    else nx = nextOf(src, nav, ex, res, last, n);
+  }
+  return { ex, res, nx, data: cur, carry: cur || nextData, pd };
+}
+
 /** Chave curta de uma carta lida (para não contar duas vezes a carta que reaparece na página seguinte). */
 const seenKey = (n, raw) => sha256(n.ok ? `k:${n.key}` : `r:${JSON.stringify(raw)}`).slice(0, 12);
 
@@ -1105,23 +1391,28 @@ async function stepSource(db, cur, deadline, sessions) {
         return { finished: true, error: `Página ${n}: ${e.message}` };
       }
       if (res.status >= 400) return { finished: true, error: `Página ${n}: o site respondeu HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (login expirado ou sem permissão)' : ''}` };
-      let ex;
+      // A página lida (HTML ou fonte de dados da página) e a navegação a partir dela (antes de abrir os cards, que pode
+      // passar para a execução seguinte)
+      let rp;
       try {
-        ex = extractItems(src, res.text, { prevPlan: n > 1 ? cur.plan || null : null, contentType: res.type, pageUrl: res.url, admins });
+        rp = await readPage(db, session, src, res, { n, nav, prevPlan: n > 1 ? cur.plan || null : null, data: cur.data || null, last: cur.next || null, admins });
       } catch (e) {
         return { finished: true, error: `Página ${n}: ${e.message}` };
       }
-      if (ex.plan) cur.plan = ex.plan;
+      const { ex } = rp;
+      res = rp.res;
+      cur.data = rp.carry || null;
+      if (ex.plan && !rp.data) cur.plan = ex.plan;
+      if (n === 1 && rp.pd?.ex) log(`fonte de dados da página: ${rp.pd.url || 'dados embutidos'} (${rp.pd.how}) · ${rp.pd.count} item(ns); ${rp.pd.continuation ? `entra depois das ${rp.pd.html_items} carta(s) do HTML do site` : `o HTML do site trazia ${rp.pd.html_items} carta(s)`}`);
+      else if (n === 1 && rp.pd?.none && rp.pd.tried.length) log(`fonte de dados da página: nenhuma das ${rp.pd.tried.length} tentativa(s) trouxe mais cartas que o HTML`);
       if (n === 1 && ex.notes && ex.notes.length) log(`ajustes automáticos: ${ex.notes.join(' ')}`.slice(0, 700));
       if (ex.cards && (n === 1 || !ex.items.length)) log(`listagem: ${ex.cards.count} card(s) · ${ex.cards.links} com link`);
       // Tabela incompleta: a página diz que tem mais linhas do que as lidas (sem navegação, as outras ficam de fora)
-      if (n === 1 && ex.doc && src.mode !== 'json') {
+      if (n === 1 && ex.doc && src.mode !== 'json' && !rp.data) {
         const pgi = tablesLib.pagingOf(ex.doc, { rows: ex.items.length });
         if (pgi?.short) log(`a página diz que tem ${Math.max(pgi.total || 0, pgi.filtered || 0)} linha(s) e trouxe ${ex.items.length}${nav.limit > 1 ? ': a navegação segue as próximas páginas' : ': configure a navegação (etapa 5) ou a API (JSON) para ler as outras'}`);
       }
-      // A navegação sai da página lida (antes de abrir os cards, que pode passar para a execução seguinte)
-      const nx = nav.follow && ex.items.length ? nextOf(src, nav, ex, res, cur.next, n) : null;
-      pg = { n, url: res.url, items: ex.items, i: 0, nx };
+      pg = { n, url: res.url, items: ex.items, i: 0, nx: rp.nx };
     }
     if (opensCards(src) && pg.i < pg.items.length) {
       const r = await openCards(db, src, session, pg, cur, deadline, log);
@@ -1448,7 +1739,8 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
     out.error = pg.error;
     return out;
   }
-  const { session, res } = pg;
+  const { session } = pg;
+  let { res } = pg;
   out.status = res.status;
   out.content_type = res.type;
   if (res.status >= 400) {
@@ -1464,13 +1756,26 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
     return out;
   }
   const admins = listing ? knownAdmins(db) : [];
-  let ex;
+  // A primeira página como a coleta lê: o HTML e, no site, a fonte de dados da página (cartas montadas por JavaScript)
+  let rp;
   try {
-    ex = extractItems(src, res.text, { contentType: res.type, pageUrl: offline ? src.url : res.url, admins });
+    rp = await readPage(db, session, src, res, { n: 1, nav: navigation(src), admins, offline: !!offline });
   } catch (e) {
     out.error = e.message;
     out.sample_html = sampleOf(src, res.text);
     return out;
+  }
+  const { ex } = rp;
+  res = rp.res;
+  if (rp.pd?.ex) {
+    out.data_source = {
+      used: true, continuation: !!rp.pd.continuation, url: rp.pd.url, how: rp.pd.how, count: rp.pd.count, html_items: rp.pd.html_items, columns: rp.pd.columns, path: rp.pd.path,
+      map: (rp.pd.map || []).map((m) => ({ ...m, label: FIELDS[m.key] || m.key })), tried: rp.pd.tried,
+    };
+  } else if (rp.pd?.none) out.data_source = { used: false, tried: rp.pd.tried, html_items: rp.pd.html_items, scripts: rp.pd.scripts || 0 };
+  else if (offline && src.mode !== 'json' && ex.doc) {
+    const decl = pagedata.declared(ex.doc, src.url);
+    if (decl.length) out.data_source = { used: false, offline: true, declared: decl.slice(0, 3) };
   }
   if (listing) {
     out.cards = ex.cards;
@@ -1502,7 +1807,9 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
   // De onde veio cada campo: a coluna da tabela (número e nome), a linha de grupo, a página, o termo ou o valor fixo
   if (src.mode !== 'json' && ex.doc) {
     try {
-      out.map = tablesLib.fieldMap(ex.doc, ex.nodes || [], ex.plan, parseJson(src.fields, {}), ex.items, { labels: FIELDS, found: ex.term_found || {} });
+      out.map = tablesLib.fieldMap(ex.doc, ex.nodes || [], ex.plan, ex.fields || parseJson(src.fields, {}), ex.items, { labels: FIELDS, found: ex.term_found || {} });
+      // Dupla validação: a coluna de cada campo conferida pelo nome (ok, trocada, sem coluna…)
+      if (out.map && ex.checks) for (const e of out.map.fields) if (ex.checks[e.key]) e.check = ex.checks[e.key];
     } catch {
       out.map = null;
     }
@@ -1518,7 +1825,7 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
   }
   out.items_found = ex.items.length;
   // Tabela incompleta: a página diz que tem mais linhas (ou mais páginas) do que as lidas
-  if (src.mode !== 'json' && ex.doc) {
+  if (src.mode !== 'json' && ex.doc && !rp.data) {
     const p = tablesLib.pagingOf(ex.doc, { rows: ex.items.length });
     if (p) out.paging = { ...p, advice: tablesLib.pagingAdvice(p, { origin: out.origin, nav: navigation(src).limit > 1, unit: listing ? 'carta(s)' : 'linha(s)' }) };
   }
@@ -1542,43 +1849,48 @@ async function testSource(db, user, data = {}, { nav = true } = {}) {
       ? 'Nenhum card com valores em R$ apareceu nesta página. Confira o trecho abaixo (a página pode montar os cards por JavaScript) ou informe o XPath de um card.'
       : 'O XPath (ou caminho) da carta não encontrou nada nesta página. Veja o trecho da página abaixo para ajustar.';
     // No site, nada; no HTML anexado (como o navegador mostra), as cartas: a página monta as cartas por JavaScript
-    if (!offline && src.mode === 'html' && saved) {
-      const h = db.prepare('SELECT html FROM cont_source_html WHERE source_id = ?').get(saved.id);
+    if (!offline && src.mode === 'html') {
+      const tried = rp.pd?.tried || [];
+      const triedText = tried.length ? ` O CRM procurou a fonte de dados da página (${tried.length} endereço(s) testado(s)) e nenhum trouxe as cartas.` : ' O CRM não achou o endereço de dados nos scripts da página.';
+      let attached = 0;
+      const h = saved && db.prepare('SELECT html FROM cont_source_html WHERE source_id = ?').get(saved.id);
       if (h) {
         try {
-          const other = extractItems(src, h.html, { admins });
-          if (other.items.length) out.hint = `No HTML anexado o mesmo XPath acha ${other.items.length} carta(s), mas na página que o site entrega ao coletor não acha nenhuma: as cartas aparecem por JavaScript. Use o modo API (JSON) com o endereço que a página chama (F12 › Rede › Fetch/XHR) ou a numeração ({pagina}) desse endereço.`;
+          attached = extractItems(src, h.html, { admins }).items.length;
         } catch {
-          /* sem dica */
+          attached = 0;
         }
+      }
+      if (attached || tried.length) {
+        out.hint = `${attached ? `No HTML anexado o mesmo XPath acha ${attached} carta(s), mas na página que o site entrega ao coletor não acha nenhuma: as cartas aparecem por JavaScript.` : 'As cartas desta página aparecem por JavaScript.'}${triedText} Use o modo API (JSON) com o endereço que a página chama (F12 › Rede › Fetch/XHR) ou a numeração ({pagina}) desse endereço.`;
       }
     }
   }
-  if (nav) out.nav = await testNav(db, src, { session, offline: !!offline, ex, res, read, adminCache });
+  if (nav) out.nav = await testNav(db, src, { session, offline: !!offline, ex, res, read, adminCache, rp });
   return out;
 }
 
 /** Navegação no teste: no site, segue até 3 páginas (com as cartas novas de cada uma); no HTML anexado, mostra o pedido seguinte. */
-async function testNav(db, src, { session, offline, ex, res, read, adminCache }) {
+async function testNav(db, src, { session, offline, ex, res, read, adminCache, rp = null }) {
   const nav = navigation(src);
-  const info = { mode: nav.nav, label: scrape.NAV_MODES[nav.nav], numbering: nav.numbering, limit: nav.limit, pages: [{ n: 1, url: offline ? null : res.url, items: ex.items.length, fresh: ex.items.length }], next: null, end: null };
+  const info = { mode: nav.nav, label: scrape.NAV_MODES[nav.nav], numbering: nav.numbering, limit: nav.limit, pages: [{ n: 1, url: offline ? null : res.url, items: ex.items.length, fresh: ex.items.length, ...(rp?.data ? { how: 'fonte de dados da página' } : {}) }], next: null, end: null, data: rp?.carry ? { url: rp.carry.url } : null };
   if (byAddress(src)) {
     const start = src.page_start ?? 1;
     info.address = { base: src.nav_url, first: pageUrl(src, start), second: pageUrl(src, start + 1), last: pageUrl(src, start + nav.limit - 1), pages: nav.limit };
   }
   if (src.mode === 'json' && (src.nav_mode === 'proxima' || src.nav_mode === 'carregar_mais')) info.end = 'na API JSON os botões não valem: use a numeração ({pagina})';
   if (nav.limit < 2 || !ex.items.length) {
-    if (nav.nav === 'nenhuma' && !nav.numbering) info.end = 'sem nenhuma ação: só esta página';
+    if (nav.nav === 'nenhuma' && !nav.numbering) info.end = rp?.data ? 'sem nenhuma ação: a fonte de dados da página traz todas as cartas' : 'sem nenhuma ação: só esta página';
     else if (!ex.items.length) info.end = 'sem cartas na primeira página';
     else info.end = 'máximo de 1 página na configuração';
     return info;
   }
   const seen = new Set(read.map(({ raw, n }) => seenKey(n, raw)));
-  let cur = { ex, res, last: null };
+  let cur = { ex, res, last: null, nx: rp ? rp.nx : null, data: rp?.carry || null };
   for (let n = 2; n <= Math.min(3, nav.limit); n++) {
     let nx;
     if (nav.follow) {
-      nx = nextOf(src, nav, cur.ex, cur.res, cur.last, n - 1);
+      nx = cur.nx || nextOf(src, nav, cur.ex, cur.res, cur.last, n - 1);
       if (nx.end) {
         info.end = nx.end;
         break;
@@ -1600,13 +1912,15 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
       info.end = `página ${n}: o site respondeu HTTP ${r.status}`;
       break;
     }
-    let e2;
+    let p2;
+    const last = { url: nx.url, method: nx.method || 'GET', form: nx.form || null };
     try {
-      e2 = extractItems(src, r.text, { prevPlan: cur.ex.plan || null, contentType: r.type, pageUrl: r.url, admins: isListing(src) ? knownAdmins(db) : [] });
+      p2 = await readPage(db, session, src, r, { n, nav, prevPlan: cur.ex.plan || null, data: cur.data, last, admins: isListing(src) ? knownAdmins(db) : [] });
     } catch (e) {
       info.end = `página ${n}: ${e.message}`;
       break;
     }
+    const e2 = p2.ex;
     let fresh = 0;
     for (const raw of e2.items) {
       const k = seenKey(normalizeItem(db, raw, src, adminCache), raw);
@@ -1618,7 +1932,7 @@ async function testNav(db, src, { session, offline, ex, res, read, adminCache })
       info.end = e2.items.length ? `página ${n} só com cartas já lidas: fim da listagem` : `página ${n} sem cartas: fim da listagem`;
       break;
     }
-    cur = { ex: e2, res: r, last: { url: nx.url, method: nx.method || 'GET', form: nx.form || null } };
+    cur = { ex: e2, res: p2.res, last, nx: p2.nx, data: p2.carry };
     if (n === Math.min(3, nav.limit)) info.end = nav.limit > 3 ? `o teste para na página 3 (a coleta segue até ${nav.limit})` : `máximo de ${nav.limit} página(s) da configuração`;
   }
   return info;
@@ -1682,15 +1996,33 @@ async function recognizeSource(db, user, data = {}) {
     return out;
   }
   const url = offline ? src.url : res.url;
-  const doc = hx.parseHtml(res.text);
+  let doc = hx.parseHtml(res.text);
   const admins = knownAdmins(db);
   const hint = isListing(src) ? 'listagem' : 'tabela';
-  const tab = tablesLib.recognize(doc, { itemPath: hint === 'tabela' ? src.item_path || '' : '', admins, labels: FIELDS });
+  let tab = tablesLib.recognize(doc, { itemPath: hint === 'tabela' ? src.item_path || '' : '', admins, labels: FIELDS });
   let lst = null;
   try {
     lst = cardsLib.readListing(doc, { itemPath: hint === 'listagem' ? src.item_path || '' : '', pageUrl: url, labels: FIELDS, admins });
   } catch {
     lst = null;
+  }
+  // Tabela (ou lista) montada por JavaScript, vazia no HTML do site: reconhece a fonte de dados da página (o endereço de
+  // dados que a página lê), como a coleta faz
+  let pageHtml = res.text;
+  if (!offline && (!tab.ok || !tab.rows) && !lst?.cards?.count) {
+    const pd = await pageData(db, pg.session, src, res, { doc, items: [] }, { admins });
+    if (pd?.ex) {
+      const t = pagedata.toTable(pd.res.text);
+      pageHtml = t.html;
+      const own = tablesLib.headerTable(doc);
+      doc = hx.parseHtml(t.html);
+      tab = tablesLib.recognize(doc, { itemPath: '//table[@data-fonte-dados]', admins, labels: FIELDS });
+      // O XPath da tabela continua o da página (a coleta acha a tabela vazia e lê a fonte de dados dela)
+      if (tab.ok && own?.path) tab.table_path = own.path;
+      lst = null;
+      out.data_source = { used: true, url: pd.url, how: pd.how, count: pd.count, html_items: 0, columns: pd.columns, path: pd.path, tried: pd.tried };
+      tab.notes = [`A tabela vem vazia no HTML do site: a página monta as linhas por JavaScript. Os campos foram reconhecidos na fonte de dados da página (${pd.url || 'dados embutidos'}, ${pd.count} item(ns)); a coleta lê as cartas dela.`, ...(tab.notes || [])];
+    } else if (pd?.none) out.data_source = { used: false, tried: pd.tried, html_items: 0, scripts: pd.scripts || 0 };
   }
   const kind = pickKind(tab, lst, hint);
   out.kind_hint = hint;
@@ -1701,7 +2033,7 @@ async function recognizeSource(db, user, data = {}) {
   }
   out.kind = kind;
   const has = (f) => !!(f && (f.path || f.term || f.value));
-  const pick = (f) => Object.fromEntries(Object.entries({ path: f.path, term: f.term, regex: f.regex, value: f.value }).filter(([, v]) => v));
+  const pick = (f) => Object.fromEntries(Object.entries({ path: f.path, col: f.col, term: f.term, regex: f.regex, value: f.value }).filter(([, v]) => v));
   // Com o tipo trocado, os caminhos do formulário eram do outro tipo de página (coluna da tabela × trecho do card): ficam
   // de fora, com o termo que dependia deles; o valor fixo e o termo sem caminho continuam
   let conf = parseJson(src.fields, {});
@@ -1721,7 +2053,7 @@ async function recognizeSource(db, user, data = {}) {
     for (const k of Object.keys(FIELDS)) {
       const r = recognized[k];
       const f = conf[k] || {};
-      if (r) config[k] = pick({ path: r.path, term: r.term || f.term, regex: r.term ? '' : f.regex, value: f.value });
+      if (r) config[k] = pick({ path: r.path, col: r.col, term: r.term || f.term, regex: r.term ? '' : f.regex, value: f.value });
       else if (has(f)) config[k] = pick(f);
     }
     if (hint === 'listagem') out.notes = [`A página tem uma tabela com as cartas: o tipo de página passa a "Tabela" (cada linha da tabela é uma carta).`, ...(out.notes || [])];
@@ -1740,7 +2072,7 @@ async function recognizeSource(db, user, data = {}) {
   const trial = { ...src, mode: 'html', page_kind: kind, item_path: out.item_path, fields: JSON.stringify(config) };
   let ex = null;
   try {
-    ex = extractItems(trial, res.text, { pageUrl: url, admins: kind === 'listagem' ? admins : [] });
+    ex = extractItems(out.data_source?.used ? { ...trial, item_path: '//table[@data-fonte-dados]' } : trial, pageHtml, { pageUrl: url, admins: kind === 'listagem' ? admins : [] });
   } catch (e) {
     out.preview = { items: 0, ok: 0, list: [], error: e.message };
   }

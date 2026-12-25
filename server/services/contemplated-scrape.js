@@ -267,6 +267,13 @@ function resolvePage(doc, itemPath, fields, labels = {}) {
       changed = true;
       table = true;
       notes.push(`Tabela: ${t.rows.length} linha(s) com dados, cada uma é uma carta${t.skipped ? ` (${t.skipped} linha(s) de títulos, grupo ou aviso ficam de fora)` : ''}.`);
+    } else if (box.tag === 'table') {
+      // Tabela sem nenhuma linha com dados (só os nomes das colunas): nenhuma carta nesta página, e não a tabela inteira
+      item = `${item.includes('|') ? `(${item})` : item}//tr[td]`;
+      nodes = [];
+      changed = true;
+      table = true;
+      notes.push('Tabela sem linhas com dados nesta página (só os nomes das colunas): a página monta as linhas por JavaScript.');
     }
   }
   // 3) Caminho do bloco que reúne as cartas: a carta é o item que se repete dentro dele (guiado pelos campos)
@@ -374,9 +381,9 @@ function planFields(doc, nodes, orig, fields, labels = {}, changed = false, note
 }
 
 /** Valores de cada carta pelo plano (com a expressão regular e o valor fixo de cada campo). */
-/* ------------------------- Termo fixo ------------------------- */
+/* ------------------------- Termo de procura (antigo "termo fixo") ------------------------- */
 
-// Tipo do valor de cada campo no termo fixo: número em reais, número de parcelas, código curto ou texto
+// Tipo do valor de cada campo no termo de procura: número em reais, número de parcelas, código curto ou texto
 const TERM_KIND = { credito: 'money', entrada: 'money', parcela: 'money', saldo: 'money', prazo: 'int', grupo: 'token', cota: 'token', codigo: 'token' };
 const TERM_VALUE = {
   money: '\\d(?:[\\d.,]*\\d)?(?:\\s*(?:mil|mi|milh(?:ão|ao|ões|oes)|k)\\b)?',
@@ -427,6 +434,15 @@ function termValue(c, text) {
     v = v.slice(0, 80).replace(/[\s\-–—:|,.]+$/, '');
   }
   return v;
+}
+/** Prazo antes do termo nas parcelas juntas ("120x R$ 1.500,00" com o termo "R$" → "120"): o número inteiro logo antes. */
+function termBefore(c, text) {
+  const t = String(text || '');
+  const m = c.re.exec(t);
+  if (!m || !m.index) return null;
+  const left = t.slice(0, m.index);
+  const x = /(\d{1,3})\s*(?:x|×|vezes|parcelas?|meses)?\s*(?:de\s*)?[\s|:–—-]*$/i.exec(left);
+  return x && !/[\d.,]$/.test(left.slice(0, x.index)) ? x[1] : null;
 }
 const BLOCKS = new Set(['td', 'th', 'tr', 'div', 'p', 'li', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'dd', 'dt', 'dl', 'section', 'article', 'table', 'thead', 'tbody', 'ul', 'ol', 'header', 'footer', 'label', 'button']);
 /** Texto da carta com " | " entre as células e os blocos (para o termo não juntar dois valores vizinhos). */
@@ -485,7 +501,12 @@ function fieldValue(k, f, text, term, whole, found) {
       const s = found[k] || (found[k] = { campo: 0, carta: 0, nada: 0 });
       s[r.where || 'nada']++;
     }
-    v = r.value;
+    if (r.value) {
+      // Parcelas juntas: o termo acha a parcela e o prazo continua sendo o número antes dela ("120x R$ 1.500,00" com "R$")
+      const lead = k === 'parcelas' && r.where === 'campo' ? termBefore(term, v) : null;
+      v = lead ? `${lead} x ${r.value}` : r.value;
+    } else if (!(v && v.length <= 60 && (term.kind === 'text' || term.kind === 'token' || /\d/.test(v)))) v = '';
+    // Termo de procura: sem o termo, vale o texto do próprio campo quando ele já é o valor (a célula com o número)
   }
   if (f.regex && v) {
     const mm = new RegExp(f.regex, 'i').exec(v);
@@ -565,7 +586,7 @@ function effective(plan, fields) {
     const pf = plan.fields[k];
     let path = f.path || '';
     if (pf) path = pf.how === 'dentro' && isAbs(pf.path) ? `.${pf.path.trim().startsWith('//') ? pf.path.trim() : `/${pf.path.trim().replace(/^\/+/, '')}`}` : pf.path;
-    out.fields[k] = { ...(path ? { path } : {}), ...(f.term ? { term: f.term } : {}), ...(f.regex ? { regex: f.regex } : {}), ...(f.value ? { value: f.value } : {}) };
+    out.fields[k] = { ...(path ? { path } : {}), ...(f.col ? { col: f.col } : {}), ...(f.term ? { term: f.term } : {}), ...(f.regex ? { regex: f.regex } : {}), ...(f.value ? { value: f.value } : {}) };
   }
   return out;
 }
@@ -763,13 +784,17 @@ function scrollTarget(doc, pageUrl) {
 
 const PAGE_PARAM = /^(page|pagina|pag|pg|p|paged|page_number|pagenumber|pageindex|page_index|numpagina|num_pagina)$/i;
 const OFFSET_PARAM = /^(offset|start|skip|inicio|from)$/i;
-/** O mesmo pedido com a página seguinte (page=2 → 3) ou o deslocamento seguinte (offset=20 → 40). */
+/**
+ * O mesmo pedido com a página seguinte (page=2 → 3) ou o deslocamento seguinte (offset=20 → 40). O parâmetro vazio
+ * (o endereço que o script completa: "…?offset=" + n) vale o começo: page= → 2, offset= → a quantidade lida.
+ */
 function bumpPage(last, count) {
   if (!last || !last.url) return null;
   const bump = (k, v) => {
-    if (!/^\d+$/.test(String(v))) return null;
-    if (PAGE_PARAM.test(k)) return String(Number(v) + 1);
-    if (OFFSET_PARAM.test(k) && count > 0) return String(Number(v) + count);
+    const s = String(v ?? '');
+    if (s !== '' && !/^\d+$/.test(s)) return null;
+    if (PAGE_PARAM.test(k)) return String((s === '' ? 1 : Number(s)) + 1);
+    if (OFFSET_PARAM.test(k) && count > 0) return String((s === '' ? 0 : Number(s)) + count);
     return null;
   };
   if (last.form && last.form.length) {
@@ -863,7 +888,7 @@ function addressBase(url) {
 }
 
 module.exports = {
-  NAV_MODES, HTML_MAX, cleanHtml, resolvePage, planFields, readHtml, readItems, effective, htmlFromJson, nextPage, continueFrom, bumpPage, clickTarget,
+  PAGE_PARAM, OFFSET_PARAM, NAV_MODES, HTML_MAX, cleanHtml, resolvePage, planFields, readHtml, readItems, effective, htmlFromJson, nextPage, continueFrom, bumpPage, clickTarget,
   scrollTarget, tailPath, relPath, addressUrl, addressBase, compileTerm, compileTerms, applyTerm, fieldValue, itemText,
   // Para a leitura dos cards (contemplated-cards.js)
   _h: { classes, units, isInside, sameKind, walkElements, fold, safeNodes, resolveUrl, baseOf, closest, DATA_URL, ROWISH, stepFor },
