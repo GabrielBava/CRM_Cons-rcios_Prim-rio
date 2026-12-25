@@ -66,6 +66,7 @@ export async function show(view, { id } = {}) {
       key: 'consorcio', title: 'Consórcio', ic: 'consorcio', text: 'Simulação de consórcio para o cliente.',
       tools: [
         { act: 'sim', ic: 'simulador', title: 'Simulador de consórcio', text: 'Escolha o cliente: o simulador da Vero abre numa nova guia com o nome e o contato dele (acesso com a senha da equipe).' },
+        hasModule('contemplada') && { href: '#/contemplada/simulador', ic: 'propostas', title: 'Simulador de contempladas', text: 'Cliente, segmento e administradora: monte a junção de cartas do estoque dos parceiros e gere a proposta por link.' },
       ],
     },
     {

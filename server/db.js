@@ -1069,7 +1069,12 @@ const DEFAULT_SETTINGS = {
   // Indicações só são pedidas para clientes com NPS a partir desta nota (promotores = 9)
   postsale_referral_min_nps: 9,
   // Linha do tempo do pós-venda: D+N (dias corridos a partir da confirmação da venda) de cada etapa
-  postsale_days: { primeira_parcela: 0, onboarding: 1, acesso_cliente: 5, recebimento_boletos: 7, estrategia_lance: 10, preferencias_contato: 15, nps: 30, indicacao: 35 },
+  postsale_days: { onboarding: 1, acesso_cliente: 5, estrategia_lance: 10, nps: 45, indicacao: 50, relacionamento: 60 },
+  // Pós-venda: nova pesquisa a cada N dias; e-mails da direção para alertas de insatisfação; indicações a partir do score de pilares
+  nps_interval_days: 90,
+  nps_alert_emails: [],
+  referral_min_score: 80,
+  referral_link_days: 30,
   roleta: { mode: 'sequencial', auto: true, participants: [], last_user_id: null, first_contact_hours: 1 },
   // Leads de formulário (Meta Ads, Instagram, Facebook, LinkedIn, TikTok, landing page e site) entram direto em "Tentativa de contato"
   auto_tentativa_origins: ['meta_ads', 'instagram', 'facebook', 'linkedin', 'tiktok', 'landing_page', 'site'],
@@ -1408,6 +1413,35 @@ function seedDefaults(db) {
     db.exec("UPDATE products SET person_type = 'ambas' WHERE person_type IS NULL");
     db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v17_planos', 'true')").run();
   }
+  // v18 (Tela Pós-venda): régua de onboarding em 6 etapas (kanban), tipos de documento do pós-venda e listas das indicações
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migr_v18_posvenda'").get()) {
+    const steps = [['onboarding', 'Onboarding (kit)'], ['acesso_cliente', 'Acessos'], ['estrategia_lance', 'Estratégia'], ['nps', 'Satisfação'], ['indicacao', 'Indicações'], ['relacionamento', 'Relacionamento']];
+    const keep = new Set(steps.map(([v]) => v));
+    steps.forEach(([value, label], i) => {
+      const cur = db.prepare("SELECT id FROM options WHERE list = 'etapa_pos_venda' AND value = ?").get(value);
+      if (cur) db.prepare('UPDATE options SET label = ?, position = ?, active = 1 WHERE id = ?').run(label, i, cur.id);
+      else db.prepare("INSERT INTO options (list, value, label, position, active, flags) VALUES ('etapa_pos_venda', ?, ?, ?, 1, '{}')").run(value, label, i);
+    });
+    let pos = steps.length;
+    for (const o of db.prepare("SELECT id, value FROM options WHERE list = 'etapa_pos_venda' ORDER BY position, id").all()) {
+      if (!keep.has(o.value)) db.prepare('UPDATE options SET active = 0, position = ? WHERE id = ?').run(pos++, o.id);
+    }
+    // Prazos D+N da nova régua (NPS oficial em D+45, como na planilha de pilares); valores alterados pelo administrador ficam
+    const days = getSetting(db, 'postsale_days') || {};
+    const next = { ...days };
+    if (next.nps == null || next.nps === 30) next.nps = 45;
+    if (next.indicacao == null || next.indicacao === 35) next.indicacao = 50;
+    if (next.relacionamento == null) next.relacionamento = 60;
+    db.prepare("INSERT INTO settings (key, value) VALUES ('postsale_days', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
+    const add = (list, items) => {
+      let p = db.prepare('SELECT COALESCE(MAX(position), -1) AS p FROM options WHERE list = ?').get(list).p;
+      for (const [value, label] of items) if (!db.prepare('SELECT 1 FROM options WHERE list = ? AND value = ?').get(list, value)) db.prepare("INSERT INTO options (list, value, label, position, flags) VALUES (?, ?, ?, ?, '{}')").run(list, value, label, ++p);
+    };
+    add('tipo_documento', [['recibo_lance', 'Comprovante ou recibo de lance'], ['comprovante_parcela', 'Comprovante de pagamento da parcela']]);
+    add('proximidade_indicacao', [['familia', 'Família'], ['amigo', 'Amigo próximo'], ['trabalho', 'Colega de trabalho'], ['negocios', 'Cliente, sócio ou fornecedor'], ['conhecido', 'Conhecido']]);
+    add('onde_conhece_indicacao', [['familia', 'Família'], ['trabalho', 'Trabalho'], ['estudos', 'Escola ou faculdade'], ['vizinhanca', 'Vizinhança ou condomínio'], ['comunidade', 'Igreja, clube ou academia'], ['redes', 'Redes sociais'], ['outro', 'Outro']]);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migr_v18_posvenda', 'true')").run();
+  }
   // Central de documentos: pastas padrão (o administrador cria subpastas dentro delas)
   if (db.prepare('SELECT COUNT(*) AS n FROM doc_folders').get().n === 0) {
     const ins = db.prepare('INSERT INTO doc_folders (name, description, position, system, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)');
@@ -1489,8 +1523,20 @@ const ADDED_COLUMNS = {
     ['active', 'INTEGER NOT NULL DEFAULT 1'], ['inactive_reason', 'TEXT'], ['inactivated_at', 'TEXT'],
     ['assigned_at', 'TEXT'], ['assigned_by', 'INTEGER REFERENCES users(id)'],
     ['postsale_owner_id', 'INTEGER REFERENCES users(id)'], ['postsale_started_at', 'TEXT'],
+    // Ficha cadastral: órgão emissor do RG, dados bancários, preferência de pagamento e ligação de confirmação
+    ['rg_issuer', 'TEXT'], ['bank_name', 'TEXT'], ['bank_agency', 'TEXT'], ['bank_account', 'TEXT'],
+    ['pay_first_method', 'TEXT'], ['pay_method', 'TEXT'], ['confirm_call_at', 'TEXT'],
+    // Indicações do pós-venda: situação da coleta e link para o cliente enviar as indicações
+    ['referral_status', 'TEXT'], ['referral_status_at', 'TEXT'], ['referral_token_hash', 'TEXT'], ['referral_token', 'TEXT'],
+    ['referral_link_expires_at', 'TEXT'], ['referral_link_sent_at', 'TEXT'],
   ],
-  nps_surveys: [['dissatisfaction_reason', 'TEXT'], ['treated_at', 'TEXT'], ['treated_by', 'INTEGER REFERENCES users(id)'], ['treatment_notes', 'TEXT']],
+  nps_surveys: [['dissatisfaction_reason', 'TEXT'], ['treated_at', 'TEXT'], ['treated_by', 'INTEGER REFERENCES users(id)'], ['treatment_notes', 'TEXT'],
+    // NPS por pilares: score 0–100 (média ponderada × 20), respostas abertas, alerta de insatisfação e e-mail à direção
+    ['pillar_score', 'REAL'], ['open_answers', 'TEXT'], ['alert', 'INTEGER NOT NULL DEFAULT 0'], ['alert_reasons', 'TEXT'],
+    ['alert_email_at', 'TEXT'], ['alert_email_status', 'TEXT'], ['version', 'INTEGER NOT NULL DEFAULT 1'], ['treatment_feedback', 'TEXT']],
+  bid_strategies: [['embedded_pct', 'REAL'], ['attachment_id', 'INTEGER']],
+  bid_strategy_history: [['embedded_pct', 'REAL'], ['attachment_id', 'INTEGER']],
+  referrals: [['removed_at', 'TEXT'], ['via', 'TEXT'], ['proximity', 'TEXT'], ['known_from', 'TEXT'], ['prior_notice', 'INTEGER'], ['best_contact', 'TEXT'], ['consent_at', 'TEXT']],
   addresses: [['notes', 'TEXT']],
   users: [
     ['modules', "TEXT NOT NULL DEFAULT '{}'"], ['phone', 'TEXT'], ['whatsapp', 'TEXT'], ['job_title', 'TEXT'], ['birth_date', 'TEXT'],
@@ -1503,6 +1549,9 @@ const ADDED_COLUMNS = {
     // Identificador da conta Google (presença no Meet) e permissões concedidas
     ['google_sub', 'TEXT'], ['google_scopes', 'TEXT'],
   ],
+  // Contemplada: navegação da listagem (nenhuma, rolar, proxima, carregar_mais, endereco) com o XPath do botão ou a URL
+  // padrão das páginas; tipo da página (tabela ou listagem de cards) e abrir a página de cada card para completar
+  cont_sources: [['nav_mode', 'TEXT'], ['nav_xpath', 'TEXT'], ['nav_url', 'TEXT'], ['page_kind', 'TEXT'], ['card_open', 'INTEGER NOT NULL DEFAULT 0']],
   teams: [['leader_id', 'INTEGER REFERENCES users(id)']],
   pipeline_stages: [['key', 'TEXT'], ['playbook', 'TEXT'], ['rot_days', 'INTEGER'], ['training_id', 'INTEGER']],
   tasks: [
@@ -1535,6 +1584,8 @@ const ADDED_COLUMNS = {
     ['token', 'TEXT'], ['first_used_at', 'TEXT'], ['access_count', 'INTEGER NOT NULL DEFAULT 0'], ['revoked_by', 'INTEGER'], ['revoke_reason', 'TEXT'],
     // Ficha protegida pelos 4 últimos dígitos do celular: chave de acesso temporária, tentativas e bloqueio
     ['verify_hash', 'TEXT'], ['verify_expires_at', 'TEXT'], ['verify_fails', 'INTEGER NOT NULL DEFAULT 0'], ['verify_locked_until', 'TEXT'], ['verified_at', 'TEXT'],
+    // Rascunho salvo automaticamente (sem validação), aceite da LGPD na conclusão e pedidos de suporte pela ficha
+    ['draft', 'TEXT'], ['draft_at', 'TEXT'], ['consent_at', 'TEXT'], ['consents', 'TEXT'], ['support_count', 'INTEGER NOT NULL DEFAULT 0'], ['support_last_at', 'TEXT'],
   ],
   opportunities: [
     ['triage', 'TEXT'], ['triaged_at', 'TEXT'], ['triaged_by', 'INTEGER REFERENCES users(id)'],
@@ -1554,7 +1605,6 @@ const ADDED_COLUMNS = {
   attachments: [['description', 'TEXT'], ['purpose', 'TEXT']],
   // IA Vero: cada "Nova conversa" do chat é uma conversa (thread) própria
   ai_messages: [['thread', 'TEXT']],
-  referrals: [['removed_at', 'TEXT']],
 
   diagnostics: [['pricing', 'TEXT']],
   proposals: [
@@ -1596,6 +1646,8 @@ const ADDED_COLUMNS = {
     ['seller_id', 'INTEGER REFERENCES users(id)'], ['sale_value', 'REAL'],
     ['installment_initial', 'REAL'], ['adhesion_date', 'TEXT'], ['next_readjustment_date', 'TEXT'], ['available_credit', 'REAL'],
     ['contemplation_credit', 'REAL'], ['net_to_pay', 'REAL'], ['client_choice', 'TEXT'],
+    // Meio de pagamento das parcelas (painel de inadimplência)
+    ['payment_method', 'TEXT'],
   ],
   administrators: [['portal_password_enc', 'TEXT'], ['portal_password_updated_at', 'TEXT'], ['portal_password_updated_by', 'INTEGER'],
     // Dia padrão da assembleia e limite de subida (vencimento do boleto/adesão) no mês; cada plano pode ter os seus
@@ -1988,6 +2040,39 @@ CREATE TABLE IF NOT EXISTS bid_strategy_history (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bid_hist_contract ON bid_strategy_history(contract_id, created_at);
+
+-- Inadimplência (pós-venda): situação de cada parcela por cota e competência (mês/ano) e o histórico das ações
+CREATE TABLE IF NOT EXISTS installment_records (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'aguardando_validacao',
+  amount REAL,
+  paid_at TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  first_by INTEGER REFERENCES users(id),
+  first_at TEXT,
+  validated_by INTEGER REFERENCES users(id),
+  validated_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (contract_id, competence)
+);
+CREATE TABLE IF NOT EXISTS installment_events (
+  id INTEGER PRIMARY KEY,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id),
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  competence TEXT,
+  kind TEXT NOT NULL,
+  channel TEXT,
+  notes TEXT,
+  attachment_id INTEGER REFERENCES attachments(id),
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inst_events_contract ON installment_events(contract_id, created_at);
 
 -- =====================================================================
 -- Financeiro da empresa (contas a pagar e a receber). Não confundir com finance_entries,
@@ -2539,6 +2624,218 @@ CREATE TABLE IF NOT EXISTS ai_messages (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_messages ON ai_messages(contact_id, user_id, id);
+
+-- Cartas contempladas: parceiros (sites de onde vêm as cartas), com login quando o site pede
+CREATE TABLE IF NOT EXISTS cont_partners (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  site TEXT,
+  contact_name TEXT,
+  contact_phone TEXT,
+  notes TEXT,
+  auth_mode TEXT NOT NULL DEFAULT 'none' CHECK (auth_mode IN ('none','form','json')),
+  login_url TEXT,
+  username TEXT,
+  password_enc TEXT,
+  login_user_field TEXT,
+  login_pass_field TEXT,
+  login_extra TEXT,
+  login_token_path TEXT,
+  login_token_header TEXT,
+  login_token_prefix TEXT,
+  login_steps TEXT,
+  headers TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Configurações de coleta de cada parceiro (uma por página/segmento): endereço, paginação, lista e campos por XPath ou JSON
+CREATE TABLE IF NOT EXISTS cont_sources (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER NOT NULL REFERENCES cont_partners(id),
+  name TEXT NOT NULL,
+  segment TEXT,
+  mode TEXT NOT NULL DEFAULT 'html' CHECK (mode IN ('html','json')),
+  url TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'GET',
+  body TEXT,
+  headers TEXT,
+  page_param TEXT,
+  page_start INTEGER NOT NULL DEFAULT 1,
+  max_pages INTEGER NOT NULL DEFAULT 1,
+  item_path TEXT NOT NULL,
+  fields TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_count INTEGER,
+  last_error TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_sources_partner ON cont_sources(partner_id);
+
+-- Estoque de cartas (coletadas dos parceiros ou cadastradas à mão), com os campos de governança da coleta
+CREATE TABLE IF NOT EXISTS cont_letters (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  external_key TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT NOT NULL DEFAULT 'imovel',
+  credit REAL NOT NULL,
+  down_payment REAL NOT NULL DEFAULT 0,
+  term INTEGER,
+  installment REAL,
+  balance REAL,
+  group_code TEXT,
+  quota TEXT,
+  status TEXT NOT NULL DEFAULT 'disponivel' CHECK (status IN ('disponivel','reservada','vendida','indisponivel')),
+  origin TEXT NOT NULL DEFAULT 'coleta' CHECK (origin IN ('coleta','manual')),
+  source_url TEXT,
+  extracted_at TEXT,
+  first_seen_at TEXT,
+  last_seen_at TEXT,
+  missing_since TEXT,
+  stale INTEGER NOT NULL DEFAULT 0,
+  confidence INTEGER,
+  hash TEXT,
+  raw TEXT,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_letters_key ON cont_letters(source_id, external_key);
+CREATE INDEX IF NOT EXISTS idx_cont_letters_status ON cont_letters(status, segment);
+
+-- Histórico de cada carta (nova, alterada, sumiu do site, voltou, mudança manual)
+CREATE TABLE IF NOT EXISTS cont_letter_events (
+  id INTEGER PRIMARY KEY,
+  letter_id INTEGER NOT NULL REFERENCES cont_letters(id),
+  run_id INTEGER,
+  kind TEXT NOT NULL,
+  changes TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_letter_events ON cont_letter_events(letter_id, id);
+
+-- Execuções da coleta (agendada ou manual): páginas lidas, cartas encontradas, novas, alteradas e o erro, se houver
+CREATE TABLE IF NOT EXISTS cont_runs (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER REFERENCES cont_sources(id),
+  partner_id INTEGER REFERENCES cont_partners(id),
+  trigger TEXT NOT NULL DEFAULT 'manual',
+  status TEXT NOT NULL DEFAULT 'rodando' CHECK (status IN ('rodando','ok','alerta','erro')),
+  pages INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0,
+  inserted INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL DEFAULT 0,
+  unchanged INTEGER NOT NULL DEFAULT 0,
+  missing INTEGER NOT NULL DEFAULT 0,
+  rejected INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  log TEXT,
+  user_id INTEGER REFERENCES users(id),
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cont_runs_source ON cont_runs(source_id, id);
+
+-- Compras de cartas (entrada manual ou pela LP): a da LP só entra no CRM depois da aprovação por e-mail
+CREATE TABLE IF NOT EXISTS cont_purchases (
+  id INTEGER PRIMARY KEY,
+  code TEXT,
+  origin TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','lp')),
+  status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','recusada','em_analise','proposta','negociacao','comprada','perdida')),
+  seller_name TEXT NOT NULL,
+  seller_phone TEXT,
+  seller_email TEXT,
+  administrator_name TEXT,
+  administrator_id INTEGER REFERENCES administrators(id),
+  segment TEXT,
+  group_code TEXT,
+  quota TEXT,
+  contemplated INTEGER NOT NULL DEFAULT 1,
+  credit REAL,
+  paid_installments INTEGER,
+  remaining_installments INTEGER,
+  installment REAL,
+  balance REAL,
+  paid_amount REAL,
+  asking_price REAL,
+  offered_price REAL,
+  offer_valid_until TEXT,
+  notes TEXT,
+  extract_data TEXT,
+  extract_name TEXT,
+  extract_mime TEXT,
+  extract_file TEXT,
+  meta TEXT,
+  approval_tokens TEXT,
+  approval_expires_at TEXT,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decided_via TEXT,
+  decline_reason TEXT,
+  contact_id INTEGER REFERENCES contacts(id),
+  owner_id INTEGER REFERENCES users(id),
+  public_token TEXT,
+  link_created_at TEXT,
+  link_opened_at TEXT,
+  link_views INTEGER NOT NULL DEFAULT 0,
+  accepted_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchases_status ON cont_purchases(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cont_purchases_token ON cont_purchases(public_token);
+
+-- Histórico das compras (entrada, aprovação, proposta, mudanças de etapa)
+CREATE TABLE IF NOT EXISTS cont_purchase_events (
+  id INTEGER PRIMARY KEY,
+  purchase_id INTEGER NOT NULL REFERENCES cont_purchases(id),
+  kind TEXT NOT NULL,
+  note TEXT,
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_purchase_events ON cont_purchase_events(purchase_id, id);
+
+-- HTML da página das cotas anexado à configuração de coleta (salvo do navegador, sem scripts nem estilos): base para
+-- testar e ajustar os caminhos sem depender do site
+CREATE TABLE IF NOT EXISTS cont_source_html (
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL UNIQUE REFERENCES cont_sources(id),
+  name TEXT,
+  html TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+-- Base de termos das contempladas: como o parceiro escreve a administradora ou o segmento → o padrão do CRM
+-- (partner_id vazio: vale para todos os parceiros; term_key: o termo sem acento e em minúsculas, para comparar)
+CREATE TABLE IF NOT EXISTS cont_terms (
+  id INTEGER PRIMARY KEY,
+  partner_id INTEGER REFERENCES cont_partners(id),
+  kind TEXT NOT NULL CHECK (kind IN ('administradora','segmento')),
+  term TEXT NOT NULL,
+  term_key TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'igual' CHECK (mode IN ('igual','contem')),
+  replacement TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cont_terms ON cont_terms(kind, partner_id);
 `;
 
 /**

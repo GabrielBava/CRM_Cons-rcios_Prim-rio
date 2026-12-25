@@ -325,9 +325,171 @@ cliques em `iniciar-windows.bat`. Ao fechar a área restrita, tudo é apagado.
 4. **Conexão BI**: Configurações › Integrações › Conexão BI › Gerar token e abra
    `http://localhost:3000/api/bi/vendas?formato=csv&token=SEU_TOKEN` no navegador.
 
-### L. Demais módulos
+### L. Pós-venda (tela geral)
 
-Painel inicial (funil visual e ranking), Agenda, Metas, Comissões, Pós-venda (NPS e estratégia de lance),
+1. Menu **Pós-venda**: o topo mostra Funil, NPS, Estratégia de lance, Inadimplência e Indicações; clique em cada um para
+   abrir a aba. Na aba Funil, troque entre **Kanban** e **Lista**.
+2. **Estratégia de lance**: na cota sem estratégia, **Cadastrar** → "Vai ofertar lance? Sim", tipo Lance livre, 30%,
+   embutido 25%, FGTS e um PDF como recibo. **Histórico** mostra os registros numerados com o recibo.
+3. **NPS**: veja as barras dos pilares contra a meta, o alerta do detrator (**Registrar tratativa** com o retorno dado ao
+   cliente) e o KPI por especialista. Na ficha do cliente (aba Pós-venda), gere uma pesquisa e abra o link no celular:
+   as 7 notas de 1 a 5 são obrigatórias; com nota até 8 aparece "o que faltou" e o motivo.
+4. **Inadimplência**: na cota em atraso, engrenagem → **Registrar baixa** sem comprovante (fica aguardando a 2ª
+   validação). Tente **Validar baixa** com o mesmo usuário (é recusado); entre como `gestora@demo.local` e valide.
+   **Histórico** mostra quem registrou e quem conferiu. Teste também **Registro de contato** e **Desfazer baixa**.
+5. **Indicações**: com a estratégia de todas as cotas cadastrada, o cliente fica apto. Engrenagem → **Enviar link pelo
+   WhatsApp**, copie o link e abra numa janela anônima: cadastre duas indicações (uma com contato por e-mail) e envie.
+   De volta ao CRM, o status fica "Respondido", o número de indicações abre a aba Recomendações do cliente e o
+   responsável recebe a tarefa e o aviso no sino.
+6. Configurações › Geral: nota mínima e score mínimo para indicar, intervalo entre pesquisas e e-mails dos alertas.
+
+### N. Contemplada (cartas contempladas)
+
+Os parceiros, as cartas e as compras da demonstração são fictícios (administradoras Alfa, Beta e Gama).
+
+1. Menu **Contemplada › Painel**: o topo mostra o estoque e a última coleta (a fonte "Ofertas da semana" falhou de
+   propósito, e as cartas dela aparecem com o selo **dado desatualizado**). Veja os destaques de imóvel e veículo (ao lado
+   da quantidade de cartas disponíveis, o **crédito disponível** somado do segmento), use os
+   filtros (crédito desejado 250.000 com tolerância, parcela máxima, CET) e a ordenação. A tabela é enxuta: a coluna
+   Carta traz o segmento e o status embaixo do código, e a Fonte só o parceiro com a data e a hora da extração (o resto
+   no balão). Arraste a **régua de comissão** discreta no canto superior direito (0 a 10%, de 0,1 em 0,1; as setas do
+   teclado também mudam): a entrada e o CET de todas as cartas mudam, e o Ranking usa a mesma régua.
+2. **Junção manual:** marque duas cartas de imóvel e abra o carrinho: somas, fluxo "do mês X ao Y" e os avisos.
+   **Junção automática:** crédito 500.000, entrada disponível e parcela máxima: as opções saem ordenadas por CET.
+3. **Simulador** (do carrinho, na aba Simulador ou em Ferramentas): escolha o cliente. Na etapa 2, clique em **Imóvel**,
+   digite o crédito 250.000 (margem ±3%) e **Buscar cartas**: os cartões trazem as opções dentro do pedido (cota única
+   ou junção, a de menor CET primeiro), com a entrada, a parcela, o CET e o prazo. Troque para 500.000, a entrada de
+   **200 mil** (atalho) e a parcela 5.000: aparecem a cota única e as junções que fecham o valor. Com a entrada 20.000 e
+   a parcela 1.000, nada cabe e o aviso sugere aumentar a margem, a entrada ou as cartas por junção. **Usar esta** leva
+   a opção para o resumo; **Escolher as cartas na lista** continua com a escolha manual. Confirme e **Gerar proposta**. Abra o link
+   numa janela anônima (o parceiro não aparece) e veja a proposta em **Propostas**.
+4. **Comunidade:** ícone do WhatsApp na carta → texto editável → **Disparar** (modo de teste: aparece como simulado) →
+   o envio fica no histórico da carta. **Ranking:** as quatro listas de imóvel e de veículo.
+   **Dupla checagem:** em Parceiros e coleta, **Carta manual** de veículo com crédito 80.000, entrada 20.000, prazo 60 e
+   parcela R$ 30: a carta aparece na lista do Painel, mas não no Ranking nem nos destaques (o Ranking diz "1 com valores
+   que não fecham ficaram de fora"), e o detalhe dela mostra "parcela abaixo de R$ 50 (erro do site)".
+5. **Parceiros e coleta** (`admin@demo.local` ou `gestora@demo.local`): parceiros, configurações (campos por XPath e por
+   JSON) e o histórico das execuções. No topo da lista, a **barra de filtro**: digite parte do nome ou do site de um
+   parceiro, escolha **Inativos** e troque a ordem (coleta mais recente, mais antiga ou nome): a contagem mostra "N de M
+   parceiros" e **Limpar filtro** volta à lista inteira. Os sites da demonstração não existem: **Testar** e **Coletar** mostram o erro de acesso
+   (é o esperado). A coleta de verdade, com um site de teste, é coberta pelo `npm test`. Como administrador, abra
+   **Contemplada › Configurações** (item próprio no menu e nas abas: comissão padrão, coleta diária, alerta de queda,
+   aprovadores e comunidade; os alertas da coleta vão só para o sino, sem e-mail).
+   **Base de termos** (na mesma tela): em "Como os parceiros escrevem hoje", clique em **Criar termo** numa linha (ex.:
+   "Gama Adm. (fictícia)" → "Administradora Gama (fictícia)") e salve: o aviso conta as cartas padronizadas e o filtro de
+   administradora do Painel junta os nomes. No cartão de um parceiro, **+ Termo** cria um termo só dele (ex.: segmento
+   "Linha amarela" → Veículo). Remover o termo devolve as cartas ao nome lido do site.
+   **Comunidade pelo link** (administrador, em Contemplada › Configurações): escolha o número, cole um link de convite
+   qualquer no formato `https://chat.whatsapp.com/…` e clique em **Reconhecer**: no modo de teste, o CRM acha o grupo de
+   avisos da comunidade de teste. **Escolher na lista** mostra "Comunidade › Avisos" primeiro e a comunidade em si
+   desabilitada (não recebe mensagens). Com o WhatsApp Lite de verdade, um número fora da comunidade recebe a opção
+   **Entrar com o número pelo link**, e o CRM avisa se ele não for administrador do grupo de avisos.
+6. **Scraper (HTML da página e navegação):** em Parceiros, **+ Configuração** num parceiro abre o formulário em cinco
+   etapas (acesso ao portal, página das cotas, HTML da página, onde estão as cartas e navegação). Os sites da
+   demonstração não existem, então **Testar acesso** mostra um erro (é o esperado). Teste pelo HTML: preencha o
+   nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`); na etapa 3, **Colar HTML**, cole o exemplo
+   abaixo (uma tabela sem `<tbody>`, como muitos portais mandam) e **Usar este HTML**; na etapa 4, cole os caminhos como o
+   Chrome copia: carta `//*[@id="cotas"]/tbody/tr[2]`, crédito `//*[@id="cotas"]/tbody/tr[2]/td[2]` e entrada
+   `//*[@id="cotas"]/tbody/tr[2]/td[3]`; e clique em **Testar no HTML anexado**: o teste acha as 3 linhas (não só a
+   primeira), lista todas as cartas lidas e os **ajustes automáticos**, e **Usar estes caminhos** troca pelos caminhos
+   ajustados (`//*[@id="cotas"]/tbody/tr[td]` e `td[2]`). Na etapa 5, escolha **Clique no botão de próxima página
+   (XPath)**: aparece o campo do XPath do botão (`//a[@id="prox"]`), o máximo sobe para 10 páginas e o teste mostra a
+   próxima página que o coletor pediria. Salve: a lista mostra "botão de próxima página · até N páginas" e o selo **HTML anexado**; ao editar de novo,
+   o HTML aparece com o nome, o tamanho e a data (o conteúdo não volta para a tela) e **Remover** apaga o anexo. Na
+   etapa 3, "Como pegar o HTML da página" explica como salvar a página de um portal de verdade. A coleta com navegação
+   (próxima página, carregar mais, rolar para baixo e `__doPostBack`) é coberta pelo `npm test` com um site de teste.
+
+   ```html
+   <html><body><table id="cotas">
+     <tr><th>Administradora</th><th>Crédito</th><th>Entrada</th></tr>
+     <tr><td>Administradora Alfa (fictícia)</td><td>R$ 100.000,00</td><td>R$ 30.000,00</td></tr>
+     <tr><td>Administradora Beta (fictícia)</td><td>R$ 200.000,00</td><td>R$ 60.000,00</td></tr>
+     <tr><td>Administradora Gama (fictícia)</td><td>R$ 300.000,00</td><td>R$ 90.000,00</td></tr>
+   </table><a id="prox" href="?p=2">Próxima</a></body></html>
+   ```
+7. **Listagem em cards, URL base e parcela composta:** em **+ Configuração**, preencha o nome e um endereço qualquer
+   (ex.: `https://parceiro.exemplo/cartas`); na etapa 3, **Colar HTML** com o exemplo abaixo (dois cards, sem tabela) e
+   **Usar este HTML**. Na etapa 4, escolha **Listagem (cards / blocos)**: o XPath do card fica opcional, aparece **Abrir
+   a página de cada card** e o aviso de que os campos são opcionais. **Testar no HTML anexado**: o **apanhado geral da
+   listagem** mostra 2 cards, 2 com link, o caminho achado sozinho (`//div[contains(@class,"oferta-box")]`) e os campos
+   reconhecidos em cada card; a lista traz a coluna **Card** com o código (1001, 1002) e o **Abrir**. No primeiro card,
+   a entrada antiga riscada (R$ 54.000,00) não conta (fica R$ 45.000,00) e "3 x R$ 2.897,00 + 76 x R$ 2.059,30" vira
+   parcela de R$ 2.091,11 (média ponderada) em 76 meses (o maior prazo, não os 79 do card). Marque **Abrir a página de
+   cada card** e teste de novo: no HTML anexado o teste avisa o que a coleta completaria pela página de cada card (grupo
+   e cota) e que só o "Testar no site" abre as páginas. Na etapa 5, escolha **Trocar a página no endereço (URL base)** e
+   cole `https://parceiro.exemplo/cartas?page=87`: o número sai sozinho (`…/cartas?page=`) e a prévia mostra as páginas
+   1, 2… até o máximo (o limite da varredura). Salve: a lista mostra "listagem (cards) + página de cada card · URL base +
+   número da página". A coleta de verdade (as páginas `?page=N` até a vazia, a página de cada card, o reaproveitamento na
+   coleta seguinte e a retomada quando o tempo acaba) é coberta pelo `npm test` com um site de teste. No detalhe de uma
+   carta coletada com parcela composta, **Parcelas no site** mostra a composição como estava no anúncio.
+
+   ```html
+   <html><body><div class="lista">
+     <div class="oferta-box"><span>Administradora Alfa (fictícia)</span><span>Bens imóveis</span><span>Anúncio 1001</span>
+       <div><span>Entrada</span><s>R$ 54.000,00</s> <span>R$ 45.000,00</span></div>
+       <div><span>Prazo</span><span>79</span></div>
+       <div><span>Parcela</span><span>3 x R$ 2.897,00 + 76 x R$ 2.059,30</span></div>
+       <p>Crédito</p><p>R$ 147.000,00</p><a href="/cota/1001">Ver cota</a></div>
+     <div class="oferta-box"><span>Administradora Beta (fictícia)</span><span>Bens móveis</span><span>Anúncio 1002</span>
+       <div><span>Entrada</span><span>R$ 12.000,00</span></div>
+       <div><span>Prazo</span><span>60</span></div>
+       <div><span>Parcela</span><span>R$ 750,00</span></div>
+       <p>Crédito</p><p>R$ 40.000,00</p><a href="/cota/1002">Ver cota</a></div>
+   </div></body></html>
+   ```
+8. **Tabela: reconhecer campos, termo fixo, ativar e apagar:** crie um **Novo parceiro** para o teste (ex.: "Parceiro
+   Teste") e, nele, **+ Configuração**: preencha o nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`). A
+   caixa **Ativa** começa desmarcada (a configuração nova só entra na coleta depois de validada no site). Na etapa 3,
+   **Colar HTML** com o exemplo abaixo (tabela com cabeçalho, parcelas juntas e grupo e cota na mesma coluna) e **Usar
+   este HTML**: o CRM já **reconhece os campos** e mostra o teste no fim do formulário (nada vai para o formulário antes
+   de validar): o tipo da página (Tabela), a tabela
+   (`//table[@id="estoque"]`), o mapa (cada coluna, o nome na página, o campo do CRM, como foi ligado, o exemplo e o
+   caminho; "Ágio" vira entrada, "Parcelas" com "120x R$ 1.500,00" vira parcelas juntas, "Ação" vira o link de cada
+   linha) e a prévia (2 de 2 cartas válidas); grupo e cota saem da mesma coluna pelo termo fixo (`Grupo {valor}` e
+   `Cota {valor}`). Clique em **Não validar**: aparece a coluna **Fiel?**; marque só a primeira linha (cada carta) e o
+   crédito e **Manter os marcados**: os outros campos ficam em branco e em amarelo na tabela dos campos, com o que foi
+   achado como lembrete. **Reconhecer campos** de novo e, agora, **Validar**: tudo vai para o formulário. **Tabela
+   incompleta:** cole o mesmo HTML com `<p>Mostrando 1 a 2 de 450 registros</p>` depois do `</table>`: o teste avisa "A
+   página diz que tem 450 linha(s), mas este HTML traz só 2." e explica o código-fonte (Ctrl+U). O botão **Reconhecer campos** refaz a busca (no HTML anexado ou, sem ele, no site) e **Modelo padrão de
+   campos** lista os nomes que o CRM reconhece. Na tabela de campos, a coluna **Termo fixo** mostra um exemplo em cada
+   campo (`R$ {valor}`, `{valor}x`…), "Como cada campo é lido" explica as colunas e "Mostrar a expressão avançada" mostra
+   a coluna da expressão. **Testar no HTML anexado**: "De onde vem cada campo" mostra a coluna de cada campo e, no grupo e
+   na cota, em quantas cartas o termo foi achado. Salve: a linha aparece como **inativa**, com o botão **Ativar**. Clique
+   em **Ativar**: o CRM testa no site antes; como o site do exemplo não existe, a configuração continua desativada e a
+   linha mostra "Não ativada: …" (com um site de verdade, ela ativa e já começa a coleta). Por fim, a lixeira do
+   **Parceiro Teste**: a confirmação diz que saem as cartas coletadas e o histórico delas, as coletas, as configurações,
+   o HTML e os termos do parceiro (as cartas cadastradas à mão ficam, sem o parceiro). A base viva (a carta que saiu do
+   site sai do painel), a ativação aprovada e o aviso só no sino são cobertos pelo `npm test`.
+
+   ```html
+   <html><body><table id="estoque">
+     <thead><tr><th>Administradora</th><th>Tipo</th><th>Valor do crédito (R$)</th><th>Ágio</th><th>Parcelas</th><th>Grupo/Cota</th><th>Ação</th></tr></thead>
+     <tbody>
+       <tr><td>Administradora Alfa (fictícia)</td><td>Imóvel</td><td>R$ 200.000,00</td><td>R$ 60.000,00</td><td>120x R$ 1.500,00</td><td>Grupo 1010 · Cota 21</td><td><a href="/cota/1">Ver</a></td></tr>
+       <tr><td>Administradora Beta (fictícia)</td><td>Veículo</td><td>R$ 80.000,00</td><td>R$ 24.000,00</td><td>60x R$ 1.100,00</td><td>Grupo 2020 · Cota 7</td><td><a href="/cota/2">Ver</a></td></tr>
+     </tbody>
+   </table></body></html>
+   ```
+9. **Compras:** a CP-000001 aguarda aprovação (só quem aprova vê, em **Aguardando aprovação**): **Aprovar e trazer para
+   o CRM** e ela entra em análise. Numa compra em análise, informe a oferta, **Gerar a proposta (link)** e **Ver a
+   página**; abra o link numa janela anônima e aceite: a compra vai para negociação. Teste o **leitor de extrato** colando um texto com "Administradora:", "Crédito:", "Parcelas pagas:".
+10. LP de compra (sem a LP publicada, pelo terminal):
+   ```bash
+   curl -s -X POST http://localhost:3000/api/publico/compra-contemplada -H 'Content-Type: application/json' \
+     -d '{"nome":"Vendedor Teste","telefone":"(11) 97000-1099","administradora":"Administradora Alfa (fictícia)","credito":"200 mil","aceite_privacidade":true}'
+   ```
+   A resposta traz o código (`CP-…`), e a compra aparece em Compras › Aguardando aprovação (com o e-mail configurado,
+   cada aprovador recebe Aprovar e Recusar; com `"email"` no corpo, o vendedor recebe a confirmação "Recebemos a sua carta").
+   Aviso no grupo: em Contemplada › Configurações › **Aviso das cartas da LP no WhatsApp**, escolha o número do
+   WhatsApp Lite (no modo de teste, conecte com **Simular leitura** do QR Code), cole um link de convite, **Reconhecer**, **Enviar
+   mensagem de teste** e **Salvar configuração**. O envio seguinte pelo terminal aparece em Integrações › Avisos por
+   WhatsApp ("Carta oferecida pela LP") e no histórico da compra (**Aviso no WhatsApp**).
+11. Como `consultor1@demo.local`: Painel, Ranking e Simulador aparecem; Parceiros e Compras, não. Numa janela estreita
+   (celular), cada carta vira um cartão com o rótulo de cada valor.
+
+### M. Demais módulos
+
+Painel inicial (funil visual e ranking), Agenda, Metas, Comissões, Pós-venda (seção L),
 Financeiro (contas a pagar e a receber), Administradoras (senha do portal), Relatórios, Usuários e Configurações.
 
 ## 3. Para colocar no ar (oficial)

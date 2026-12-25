@@ -6,7 +6,7 @@ Plataforma de gestão da empresa inteira (consórcio, planejamento financeiro, s
 - **Operacional:** Pipeline (cartões padronizados: nome, score, valor, responsável, telefone, área - campanha e próxima atividade), Calendário (panorama 360 somente leitura: R1, R2, one-on-ones, tarefas e atividades por dia, semana, mês ou período), Agendas e tarefas (Central do especialista: tudo o que ele tem de fazer numa fila só, atrasadas primeiro, com a ação que conclui cada item: WhatsApp pronto, ligação, confirmação da R1/R2, resultado da reunião, retorno de WhatsApp), Propostas e Pré-venda
 - **Comunicação:** Inbox (chat interno entre colaboradores, conversas diretas e grupos, com anexos), Tickets (chamados internos com responsável, prazo e anexos: aberto → em andamento → devolvido → concluído) e WhatsApp no jeito do WhatsApp (número oficial da empresa pela API do WhatsApp Business e **WhatsApp Lite**: o número de cada especialista, Business ou pessoal, conectado por QR Code; filtros Todas/Não lidas/Minhas, iniciais do responsável, etapa do lead no pipeline, anexos, áudio, emoji e painel Ver com IA Vero e conversão em reunião, proposta ou fechamento; ícone do WhatsApp no cartão do pipeline)
 - **Ferramentas:** um só item com Simulador, Modelo da R1, Kit do especialista, Manual da marca, Importar leads e modelo da transcrição da R1
-- **Treinamentos:** abre o **Vero Academy** numa nova guia, já logado com a conta do CRM (login único). Quem não está logado no CRM vai para a LP de consórcios. Os avisos do Academy, como nova dúvida de colaborador, aparecem no sino e no contador do item. Configuração: [`docs/INTEGRACOES.md`](docs/INTEGRACOES.md#22-vero-academy-treinamentos-com-login-único)
+- **Treinamentos:** abre o **Vero Academy** numa nova guia, já logado com a conta do CRM (login único). Quem não está logado no CRM vai para a LP de consórcios. Os avisos do Academy, como nova dúvida de colaborador, aparecem no sino e no contador do item. Configuração: [`docs/INTEGRACOES.md`](docs/INTEGRACOES.md#23-vero-academy-treinamentos-com-login-único)
 - **Gestão de vendas:** Clientes, Vendas, Pós-venda, Metas, Comissões e cancelamentos e Relatórios
 - **Gestão do time** (líder de equipe para cima): Organograma do time, Dashboard squad, One-on-ones (o líder marca e aparece no calendário dos dois) e Distribuição de leads
 - **Treinamentos**
@@ -222,6 +222,11 @@ docs/
 - **Rastreio:** `public/lp/vero-rastreio.js` (primeiro e último toque, UTMs e gclid/fbclid) embutido pelo `scripts/preparar-lp.js`, que também serve para as LPs futuras (seguros, investimentos, temas).
 - **Ferramentas › LPs e rastreio:** LPs cadastradas, gerador de links no padrão de UTM da Vero, desempenho por campanha e download das LPs configuradas. Detalhes em `docs/INTEGRACOES.md` §15.
 
+## Contemplada (cartas contempladas)
+
+- **Painel de cartas** dos parceiros com filtros, destaques, régua de comissão (2, 3, 5 ou 10% somados à entrada), junção manual e automática com o fluxo por faixa de meses, **ranking** (top 10) e **simulador** do módulo contemplado (cliente primeiro, proposta por link).
+- **Parceiros e coleta diária às 05h** (XPath ou JSON, login por formulário ou API, coleta educada, dado desatualizado em vez de apagar, alertas antes das 8h), **compras de cartas** (LP com aprovação por e-mail, leitor de extrato, proposta de compra por link) e **disparo para a comunidade** no WhatsApp. Detalhes em `docs/ESPECIFICACAO.md` §27 e `docs/INTEGRACOES.md` §22.
+
 ## Domínio e cópia de teste no Supabase
 
 - **Produção em `crm.veroconsorciosbr.com.br`:** registro A `crm` no DNS apontando para o servidor e `sudo DOMINIO=crm.veroconsorciosbr.com.br DEMO=0 bash deploy/instalar-ubuntu.sh` (HTTPS automático). O CRM fica fora dos buscadores (`robots.txt` e `X-Robots-Tag`).
@@ -243,4 +248,4 @@ Senhas e chaves (Google, SMTP) ficam no arquivo `config.env`, na pasta do sistem
 - Faça backup periódico do arquivo definido em `CRM_DB`, junto com os arquivos `-wal` e `-shm` e a chave `<banco>.key` (sem ela, as senhas de portal guardadas não podem ser abertas).
 - Tokens de integração são exibidos uma única vez. No banco fica apenas o hash.
 - **Google Agenda (R1 com Meet):** defina `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (ou configure em Configurações › Integrações) e `PUBLIC_URL` com o endereço público do CRM. Cadastre no Google Cloud o URI de retorno `PUBLIC_URL/api/google/retorno`.
-- **E-mails automáticos (ficha e R1 agendada):** configure o SMTP em Configurações › Integrações › E-mail ou no `config.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`). Remetente padrão: `noreply@veroconsorciosbr.com.br`.
+- **E-mails automáticos (ficha, R1 agendada e compra de cartas):** configure o SMTP em Configurações › Integrações › E-mail ou no `config.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_REPLY_TO`). Remetente padrão: `noreply@veroconsorciosbr.com.br`, pelo Resend (`smtp.resend.com`, porta 465, usuário `resend`, senha = chave da API); as respostas vão para `admin@veroconsorciosbr.com.br`. Detalhes em `docs/INTEGRACOES.md`, seção 8.

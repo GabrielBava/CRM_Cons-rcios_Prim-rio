@@ -171,9 +171,19 @@ async function geminiRequest(key, path, { method = 'GET', body } = {}) {
   return data;
 }
 
+/** Conteúdo de uma mensagem no formato do Gemini: texto, ou blocos (texto, documento e imagem em base64, como no Claude). */
+function geminiParts(content) {
+  if (!Array.isArray(content)) return [{ text: String(content) }];
+  return content.map((b) => {
+    if (b && b.type === 'text') return { text: String(b.text || '') };
+    if (b && (b.type === 'document' || b.type === 'image') && b.source?.type === 'base64') return { inlineData: { mimeType: b.source.media_type, data: b.source.data } };
+    return { text: typeof b === 'string' ? b : JSON.stringify(b) };
+  });
+}
+
 async function runGemini({ key, model, system, context, messages, tools = [], onTool, maxSteps = 6, deadline, maxTokens = 2048 }) {
   const m = String(model || DEFAULTS.gemini).replace(/^models\//, '');
-  const contents = messages.map((x) => ({ role: x.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(x.content) }] }));
+  const contents = messages.map((x) => ({ role: x.role === 'assistant' ? 'model' : 'user', parts: geminiParts(x.content) }));
   const decls = tools.map((t) => {
     const props = t.input_schema?.properties || {};
     return { name: t.name, description: t.description, ...(Object.keys(props).length ? { parametersJsonSchema: t.input_schema } : {}) };

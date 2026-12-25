@@ -10,6 +10,7 @@ const CONTRACT_FIELDS = [
   'status', 'payment_modality', 'strategy', 'notes', 'proposal_id', 'contract_number', 'installment_value', 'due_day', 'first_due_date',
   'contemplated_at', 'contemplation_type', 'bid_value', 'acquired_asset', 'seller_id', 'sale_value',
   'installment_initial', 'adhesion_date', 'next_readjustment_date', 'available_credit', 'contemplation_credit', 'net_to_pay', 'client_choice',
+  'payment_method',
 ];
 
 function normalizeContract(db, data, contactId) {
@@ -49,6 +50,12 @@ function normalizeContract(db, data, contactId) {
     o.due_day = n;
   }
   for (const f of ['first_due_date', 'contemplated_at', 'adhesion_date', 'next_readjustment_date']) if (data[f] !== undefined) o[f] = toDateOnly(data[f]);
+  // Meio de pagamento das parcelas (painel de inadimplência do pós-venda)
+  if (data.payment_method !== undefined) {
+    const m = clean(data.payment_method) || null;
+    if (m && !require('./delinquency').PAY[m]) throw badRequest('Meio de pagamento inválido.');
+    o.payment_method = m;
+  }
   if (data.client_choice !== undefined) {
     o.client_choice = clean(data.client_choice);
     assertOption(db, 'escolha_contemplacao', o.client_choice, 'escolha do cliente na contemplação');

@@ -162,19 +162,23 @@ function aiCard(a) {
   </section>`;
 }
 
-/** E-mail (SMTP): a ficha de adesão sai do endereço da empresa (padrão noreply@veroconsorciosbr.com.br). */
+/**
+ * E-mail (SMTP): os e-mails do CRM saem do endereço da empresa (padrão noreply@veroconsorciosbr.com.br) e as respostas
+ * vão para a caixa do time (padrão admin@veroconsorciosbr.com.br). Funciona com o Resend (smtp.resend.com).
+ */
 function emailCard(st) {
   return html`<section class="card integ">
-    <div class="section-head"><h3>E-mail (envio da ficha de adesão)</h3>${badge(st.configured ? 'Configurado' : 'Não configurado', st.configured ? 'ok' : 'muted')}</div>
-    <p>O botão "Enviar por e-mail" da ficha manda um e-mail com o visual da Vero, o passo a passo e o botão "Acessar minha ficha", a partir de <strong>${st.from_email}</strong>. Sem SMTP, o CRM mostra o e-mail pronto para o especialista copiar ou abrir no programa de e-mail.</p>
+    <div class="section-head"><h3>E-mail (remetente noreply)</h3>${badge(st.configured ? 'Configurado' : 'Não configurado', st.configured ? 'ok' : 'muted')}</div>
+    <p>Os e-mails do CRM (ficha de adesão, confirmação da R1, venda de carta e avisos) saem de <strong>${st.from_email}</strong> com o visual da Vero. Se o cliente responder, a resposta vai para <strong>${st.reply_to}</strong>. Sem SMTP, o CRM mostra o e-mail pronto para o especialista copiar ou abrir no programa de e-mail.</p>
     ${can.admin() ? html`<form data-email-form class="grid" novalidate>
-      ${field({ name: 'host', label: 'Servidor SMTP', value: st.host || '', placeholder: 'smtp.seuprovedor.com.br' })}
+      ${field({ name: 'host', label: 'Servidor SMTP', value: st.host || '', placeholder: 'smtp.resend.com', help: 'Resend: servidor smtp.resend.com, porta 465 (SSL/TLS), usuário resend e, na senha, a chave da API (começa com re_).' })}
       ${field({ name: 'port', label: 'Porta', type: 'number', value: st.port || 465 })}
       ${field({ name: 'security', label: 'Segurança', type: 'select', options: [{ value: 'tls', label: 'SSL/TLS (porta 465)' }, { value: 'starttls', label: 'STARTTLS (porta 587)' }, { value: 'none', label: 'Sem criptografia (só testes locais)' }], value: st.security || 'tls', allowEmpty: false })}
-      ${field({ name: 'user', label: 'Usuário', value: st.user || '', placeholder: 'noreply@veroconsorciosbr.com.br' })}
+      ${field({ name: 'user', label: 'Usuário', value: st.user || '', placeholder: 'resend' })}
       ${field({ name: 'password', label: st.has_password ? 'Senha (já salva; preencha só para trocar)' : 'Senha', type: 'password' })}
       ${field({ name: 'from_email', label: 'Remetente', value: st.from_email, placeholder: 'noreply@veroconsorciosbr.com.br' })}
       ${field({ name: 'from_name', label: 'Nome do remetente', value: st.from_name })}
+      ${field({ name: 'reply_to', label: 'Respostas vão para', type: 'email', value: st.reply_to, placeholder: 'admin@veroconsorciosbr.com.br', help: 'Quando o cliente responde a um e-mail do noreply, a resposta chega neste endereço.' })}
       <div class="inline-actions full"><button class="btn primary" type="submit">Salvar</button>${st.configured ? html`<button class="btn" type="button" data-email-test>Enviar e-mail de teste para mim</button>` : ''}</div>
     </form>` : ''}
   </section>`;
@@ -599,7 +603,10 @@ const RENDER = {
       ${field({ name: 'formalization_sla_days', label: 'Prazo da formalização pelo especialista (dias após o pagamento)', type: 'number', value: s.formalization_sla_days, min: 1, help: 'Comprovante anexado e alocação da cota informada.' })}
       ${field({ name: 'formalization_bonus_pct', label: 'Bônus de formalização (% do crédito)', type: 'number', value: s.formalization_bonus_pct, min: 0, step: '0.01', help: '0 = sem bônus. Pago ao especialista que fez a formalização no prazo.' })}
       ${field({ name: 'postsale_referral_min_nps', label: 'Pedir indicações a partir da nota NPS', type: 'number', value: s.postsale_referral_min_nps, min: 0, help: '9 = só promotores.' })}
-      <h4 class="full">Linha do tempo do pós-venda (dias após a confirmação da venda)</h4>
+      ${field({ name: 'referral_min_score', label: 'E score dos pilares mínimo (%)', type: 'number', value: s.referral_min_score ?? 80, min: 0, help: 'Satisfação mínima para o cliente ficar apto a indicar (0 a 100).' })}
+      ${field({ name: 'nps_interval_days', label: 'Nova pesquisa de satisfação a cada (dias)', type: 'number', value: s.nps_interval_days ?? 90, min: 30, help: 'Depois da 1ª pesquisa da régua (ex.: 60 ou 90 dias).' })}
+      ${field({ name: 'nps_alert_emails', label: 'E-mails da direção para os alertas de NPS', value: (s.nps_alert_emails || []).join(', '), full: true, help: 'Separe por vírgula. Também recebem os administradores ativos e o líder do time do especialista (o especialista não recebe).' })}
+      <h4 class="full">Régua de onboarding do pós-venda (dias após a confirmação da venda)</h4>
       ${(state.meta.options.etapa_pos_venda || []).filter((o) => o.active !== 0).map((o) => field({ name: `pd.${o.value}`, label: `D+ · ${o.label}`, type: 'number', value: s.postsale_days?.[o.value] ?? 0, min: 0 }))}
     </div><button class="btn primary" type="submit">Salvar fluxo</button></form>
     <form class="card" id="docs"><h3>Documentos obrigatórios para a venda</h3>

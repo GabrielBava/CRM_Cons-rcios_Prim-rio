@@ -38,9 +38,10 @@ function contactScope(db, user, alias = 'c') {
   if (ids === null) return { sql: '1=1', params: [] };
   const ph = ids.map(() => '?').join(',');
   const unassigned = seesUnassigned(user) ? ` OR ${alias}.owner_id IS NULL` : '';
+  // O responsável pós-venda também enxerga o cliente que recebeu (cotas, estratégia de lance, NPS, parcelas)
   return {
-    sql: `(${alias}.owner_id IN (${ph})${unassigned} OR EXISTS (SELECT 1 FROM opportunities so WHERE so.contact_id = ${alias}.id AND so.owner_id IN (${ph})))`,
-    params: [...ids, ...ids],
+    sql: `(${alias}.owner_id IN (${ph})${unassigned} OR ${alias}.postsale_owner_id IN (${ph}) OR EXISTS (SELECT 1 FROM opportunities so WHERE so.contact_id = ${alias}.id AND so.owner_id IN (${ph})))`,
+    params: [...ids, ...ids, ...ids],
   };
 }
 

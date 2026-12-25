@@ -312,14 +312,16 @@ function seedDemo(db, password) {
           record.saveBidStrategy(db, owner, r.contract.id, { will_bid: true, bid_type: 'livre', bid_pct: 25, use_embedded: true, use_fgts: true, notes: 'Ofertar a partir da 6ª assembleia.' });
           const n = record.createNps(db, owner, id, { contract_id: r.contract.id });
           record.publicNpsForm(db, n.token);
-          record.publicNpsSubmit(db, n.token, { score: 9, answers: { atendimento: 5, clareza: 4, agilidade: 4, confianca: 5 }, comment: 'Atendimento muito atencioso.' });
+          record.publicNpsSubmit(db, n.token, { score: 9, answers: { marca: 5, processo: 4, venda: 5, atendimento: 5, clareza: 4, onboarding: 5, estrategia: 4 }, open: { destaque: 'Atendimento muito atencioso e a explicação das assembleias.' } });
+          // Parcelas: dia base 10, boleto; a competência passada ficou em aberto (aparece em Inadimplência)
+          require('./services/clients').updateContract(db, admin, r.contract.id, { due_day: 10, installment_value: 1480, payment_method: 'boleto' });
         } else {
           // Cancelamento dentro dos 7 dias: comissão futura cancelada e índice do especialista atualizado
           sales.registerCancellation(db, gestor, r.sale.id, { cancelled_on: dateAgo(1), reason: 'arrependimento_7_dias', description: 'Cliente desistiu no prazo de arrependimento: decidiu esperar a venda de outro imóvel.', responsible_id: owner.id });
           // Pesquisa de satisfação respondida com nota baixa (detrator sem tratativa: aparece nos alertas do pós-venda)
           const n = record.createNps(db, owner, id, {});
           record.publicNpsForm(db, n.token);
-          record.publicNpsSubmit(db, n.token, { score: 4, reason: 'expectativa_contemplacao', answers: { atendimento: 4, clareza: 2, agilidade: 3, confianca: 2 }, comment: 'Entendi que seria contemplado mais rápido.' });
+          record.publicNpsSubmit(db, n.token, { score: 4, reason: 'expectativa_contemplacao', answers: { marca: 4, processo: 3, venda: 3, atendimento: 4, clareza: 2, onboarding: 3, estrategia: 2 }, open: { gargalo: 'Entendi que seria contemplado mais rápido.' } });
         }
       }
       if (i === 15) {
@@ -440,6 +442,7 @@ function seedDemo(db, password) {
   sales.presaleSweep(db);
   sales.commissionSweep(db);
   seedProposalLinksDemo(db, { admin });
+  seedContempladaDemo(db, { admin, gestor, PDF });
   // Ingresso no CRM antes do primeiro contato (as atividades do demo são retroativas)
   for (const c of db.prepare('SELECT id, created_at, first_contact_at FROM contacts WHERE first_contact_at IS NOT NULL AND first_contact_at < created_at').all()) {
     db.prepare('UPDATE contacts SET created_at = ? WHERE id = ?').run(new Date(Date.parse(c.first_contact_at) - (12 + ((c.id * 17) % 90)) * 60000).toISOString(), c.id);
@@ -842,6 +845,142 @@ function seedAgentDemo(db, { admin, c1 }) {
   log(cr, r, 'qualificou', 'Triagem concluída: interesse sim', 90);
   log(cr, r, 'agendou_r1', 'amanhã às 10:00 com Especialista Demo 1', 84);
 }
+/**
+ * Contemplada (demonstração): dois parceiros fictícios com a configuração da coleta, o estoque de cartas (uma reservada,
+ * a mesma carta em dois parceiros e duas com "dado desatualizado" de uma fonte que falhou), as execuções da coleta das 05h,
+ * as compras em cada etapa e a comunidade ligada ao número de teste. A coleta automática fica desligada (sites fictícios).
+ */
+function seedContempladaDemo(db, { admin, gestor, PDF }) {
+  const cont = require('./services/contemplated');
+  const { nextCode } = require('./db');
+  const { randomToken } = require('./util');
+  const H = 3600000;
+  const at = (hours) => new Date(Date.now() - hours * H).toISOString();
+  const day = (d) => new Date(Date.now() - 3 * H + d * DAY).toISOString().slice(0, 10);
+  const inst = db.prepare("SELECT id FROM wa_instances WHERE status = 'conectado' ORDER BY id LIMIT 1").get();
+  setSetting(db, 'contemplada', {
+    ...cont.config(db), coleta_ativa: false, compras_responsavel: gestor.id,
+    comunidade: { ...cont.config(db).comunidade, instance_id: inst?.id || null, group_jid: inst ? '120363000000000001@g.us' : '', group_name: inst ? 'Comunidade Vero · Cartas contempladas (teste)' : '' },
+  });
+  const insert = (table, row) => {
+    const cols = Object.keys(row);
+    return Number(db.prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => row[c] ?? null)).lastInsertRowid);
+  };
+  const t0 = at(30);
+  const partner = (row) => insert('cont_partners', { active: 1, created_by: admin.id, created_at: t0, updated_at: t0, ...row });
+  const pA = partner({ name: 'Parceiro Cartas Demo (fictício)', site: 'https://cartas-demo.example', auth_mode: 'form', login_url: 'https://cartas-demo.example/login', username: 'corretora.demo', contact_name: 'Marcos (parceiro)', contact_phone: '(11) 4000-3000', notes: 'Login por formulário; estoque separado por segmento.' });
+  const pB = partner({ name: 'Mercado de Cartas Demo (fictício)', site: 'https://mercado-demo.example', auth_mode: 'json', login_url: 'https://mercado-demo.example/api/login', username: 'api.demo', login_user_field: 'usuario', login_pass_field: 'senha', login_token_path: 'data.access_token', contact_name: 'Rita (parceira)', notes: 'API com token: as cartas vêm em JSON.' });
+  const xp = {
+    codigo: { path: '@data-id' }, administradora: { path: './/span[@class="adm"]' }, credito: { path: './/p[@class="credito"]' }, entrada: { path: './/p[@class="entrada"]' },
+    parcelas: { path: './/p[@class="parcelas"]' }, status: { path: './/span[@class="status"]' }, link: { path: './/a/@href' },
+  };
+  const js = { codigo: 'id', administradora: 'admin', segmento: 'tipo', credito: 'valores.credito', entrada: 'valores.entrada', prazo: 'prazo', parcela: 'parcela', grupo: 'grupo', cota: 'cota' };
+  const source = (row) => insert('cont_sources', { mode: 'html', method: 'GET', page_start: 1, max_pages: 5, active: 1, created_by: admin.id, created_at: t0, updated_at: t0, ...row });
+  const sImovel = source({ partner_id: pA, name: 'Estoque de imóveis', segment: 'imovel', url: 'https://cartas-demo.example/estoque/imoveis?pagina={pagina}', item_path: '//div[contains(@class,"carta")]', fields: JSON.stringify(xp) });
+  const sVeiculo = source({ partner_id: pA, name: 'Estoque de veículos', segment: 'veiculo', url: 'https://cartas-demo.example/estoque/veiculos?pagina={pagina}', item_path: '//div[contains(@class,"carta")]', fields: JSON.stringify(xp) });
+  const sApi = source({ partner_id: pB, name: 'API de cartas', mode: 'json', max_pages: 1, url: 'https://mercado-demo.example/api/cartas', item_path: 'result.items', fields: JSON.stringify(js) });
+  const sSemana = source({ partner_id: pB, name: 'Ofertas da semana', mode: 'json', max_pages: 1, url: 'https://mercado-demo.example/api/ofertas-semana', item_path: 'result.items', fields: JSON.stringify(js) });
+  // Execuções da coleta de hoje às 05h (a "Ofertas da semana" falhou: as cartas dela ficam como dado desatualizado)
+  const run05 = new Date(`${day(0)}T05:17:00-03:00`).getTime() > Date.now() ? at(24) : new Date(`${day(0)}T05:17:00-03:00`).toISOString();
+  const runAt = (min) => new Date(Date.parse(run05) + min * 60000).toISOString();
+  const runs = {};
+  const run = (src, partnerId, row, log) => {
+    runs[src] = insert('cont_runs', { source_id: src, partner_id: partnerId, trigger: 'agendada', started_at: runAt(row.m), finished_at: runAt(row.m + 1), log: JSON.stringify(log), ...Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'm')) });
+    db.prepare('UPDATE cont_sources SET last_run_at = ?, last_status = ?, last_count = ?, last_error = ? WHERE id = ?').run(runAt(row.m + 1), row.status, row.found, row.error || null, src);
+  };
+  run(sImovel, pA, { m: 0, status: 'ok', pages: 2, found: 9, inserted: 1, updated: 1, unchanged: 6, rejected: 1 }, ['Login por formulário: ok (cookie de sessão).', 'Página 1: 6 carta(s).', 'Página 2: 3 carta(s).', 'Página 3: nenhuma carta (fim da lista).', '1 carta rejeitada: sem crédito.']);
+  run(sVeiculo, pA, { m: 1, status: 'ok', pages: 1, found: 3, unchanged: 3 }, ['Login por formulário: ok (cookie de sessão).', 'Página 1: 3 carta(s).', 'Página 2: nenhuma carta (fim da lista).']);
+  run(sApi, pB, { m: 2, status: 'ok', pages: 1, found: 4, unchanged: 4 }, ['Login na API: ok (token).', 'Página 1: 4 carta(s).']);
+  run(sSemana, pB, { m: 3, status: 'erro', pages: 0, found: 0, error: 'O site respondeu HTTP 503 depois de 3 tentativas.' }, ['Login na API: ok (token).', 'Página 1: HTTP 503 (tentativa 1 de 3).', 'Página 1: HTTP 503 (tentativa 2 de 3).', 'Página 1: HTTP 503 (tentativa 3 de 3).', 'Segunda tentativa no fim da fila: HTTP 503.']);
+  setSetting(db, 'cont_ultima_coleta', { at: runAt(5), trigger: 'agendada', fontes: 4, erros: 1, alertas: 0, encontradas: 16, novas: 1, alteradas: 1, sumiram: 0, notified: true });
+  // Estoque (valores fictícios): [fonte, chave, administradora, segmento, crédito, entrada, prazo, parcela, extras]
+  const admins = db.prepare('SELECT id, name FROM administrators').all();
+  const ALFA = 'Administradora Alfa (fictícia)';
+  const BETA = 'Administradora Beta (fictícia)';
+  const GAMA = 'Administradora Gama (fictícia)';
+  const site = { [sImovel]: 'https://cartas-demo.example/carta/', [sVeiculo]: 'https://cartas-demo.example/carta/', [sApi]: 'https://mercado-demo.example/cartas/', [sSemana]: 'https://mercado-demo.example/cartas/' };
+  const stock = [
+    [sImovel, 'I-101', ALFA, 'imovel', 300000, 96000, 160, 2150, { seen: 50, grupo: '4521', cota: '118' }],
+    [sImovel, 'I-102', ALFA, 'imovel', 250000, 70000, 150, 1880, { seen: 72, grupo: '4521', cota: '233' }],
+    [sImovel, 'I-103', BETA, 'imovel', 400000, 128000, 180, 2650, { seen: 96 }],
+    [sImovel, 'I-104', BETA, 'imovel', 180000, 52000, 140, 1420, { seen: 120, status: 'reservada' }],
+    [sImovel, 'I-105', GAMA, 'imovel', 500000, 175000, 190, 3120, { seen: 30 }],
+    [sImovel, 'I-106', GAMA, 'imovel', 220000, 61000, 130, 1890, { seen: 3 }],
+    [sImovel, 'I-107', ALFA, 'imovel', 350000, 115000, 170, 2390, { seen: 140 }],
+    [sImovel, 'I-108', BETA, 'imovel', 150000, 39000, 120, 1490, { seen: 160 }],
+    [sVeiculo, 'V-201', ALFA, 'veiculo', 80000, 22000, 60, 1350, { seen: 44 }],
+    [sVeiculo, 'V-202', BETA, 'veiculo', 60000, 15500, 50, 1190, { seen: 80 }],
+    [sVeiculo, 'V-203', GAMA, 'veiculo', 120000, 36000, 70, 1720, { seen: 4 }],
+    [sApi, '9001', BETA, 'veiculo', 95000, 26000, 64, 1530, { seen: 26 }],
+    [sApi, '9002', ALFA, 'veiculo', 70000, 18000, 55, 1290, { seen: 60 }],
+    [sApi, '9003', BETA, 'imovel', 280000, 84000, 160, 2020, { seen: 100 }],
+    // A mesma carta I-102 também anunciada por este parceiro (o painel mostra uma só, com os dois parceiros)
+    [sApi, '9004', ALFA, 'imovel', 250000, 70000, 150, 1880, { seen: 70, grupo: '4521', cota: '233' }],
+    [sSemana, '7001', GAMA, 'imovel', 260000, 72000, 150, 1950, { seen: 90, stale: 1 }],
+    [sSemana, '7002', ALFA, 'veiculo', 110000, 30000, 68, 1690, { seen: 90, stale: 1 }],
+  ];
+  const partnerOf = { [sImovel]: pA, [sVeiculo]: pA, [sApi]: pB, [sSemana]: pB };
+  const ids = {};
+  for (const [src, key, adm, segment, credit, entry, term, inst, x] of stock) {
+    const first = at(x.seen);
+    const seen = x.stale ? at(24) : runAt(1);
+    const id = insert('cont_letters', {
+      code: nextCode(db, 'cont_letter', 'CT'), source_id: src, partner_id: partnerOf[src], external_key: `c:${key}`, administrator_name: adm,
+      administrator_id: admins.find((a) => a.name === adm)?.id ?? null, segment, credit, down_payment: entry, term, installment: inst, group_code: x.grupo || null, quota: x.cota || null,
+      status: x.status || 'disponivel', origin: 'coleta', source_url: `${site[src]}${key}`, extracted_at: seen, first_seen_at: first, last_seen_at: seen, stale: x.stale || 0,
+      confidence: src === sApi || src === sSemana ? 95 : 100, hash: randomToken(12), raw: JSON.stringify({ codigo: key, administradora: adm, credito: credit, entrada: entry, prazo: term, parcela: inst }),
+      created_at: first, updated_at: seen,
+    });
+    ids[key] = id;
+    db.prepare('INSERT INTO cont_letter_events (letter_id, run_id, kind, changes, created_at) VALUES (?, ?, ?, ?, ?)').run(id, null, 'nova', JSON.stringify({ credito: credit, entrada: entry }), first);
+  }
+  db.prepare('INSERT INTO cont_letter_events (letter_id, run_id, kind, changes, created_at) VALUES (?, ?, ?, ?, ?)').run(ids['I-101'], runs[sImovel], 'alterada', JSON.stringify({ installment: { de: 2190, para: 2150 } }), runAt(0));
+  db.prepare('INSERT INTO cont_letter_events (letter_id, run_id, kind, changes, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ids['I-104'], null, 'manual', JSON.stringify({ status: { de: 'disponivel', para: 'reservada' } }), gestor.id, at(5));
+  // Carta cadastrada à mão (oferta recebida por WhatsApp)
+  const manual = insert('cont_letters', {
+    code: nextCode(db, 'cont_letter', 'CT'), administrator_name: BETA, administrator_id: admins.find((a) => a.name === BETA)?.id ?? null, segment: 'veiculo', credit: 75000, down_payment: 19000,
+    term: 48, installment: 1580, status: 'disponivel', origin: 'manual', notes: 'Oferta recebida por WhatsApp do parceiro; confirmar a transferência.', extracted_at: at(8), first_seen_at: at(8), last_seen_at: at(8),
+    created_by: gestor.id, created_at: at(8), updated_at: at(8),
+  });
+  db.prepare('INSERT INTO cont_letter_events (letter_id, kind, changes, user_id, created_at) VALUES (?, ?, ?, ?, ?)').run(manual, 'manual', JSON.stringify({ acao: 'cadastrada' }), gestor.id, at(8));
+
+  // Compras de cartas: uma da LP aguardando aprovação, as demais no funil (em análise → proposta → negociação → comprada)
+  const purchase = (row, events) => {
+    const id = insert('cont_purchases', { code: nextCode(db, 'cont_purchase', 'CP'), contemplated: 1, created_by: row.origin === 'manual' ? gestor.id : null, ...row });
+    for (const [kind, note, hours, user] of events) db.prepare('INSERT INTO cont_purchase_events (purchase_id, kind, note, user_id, created_at) VALUES (?, ?, ?, ?, ?)').run(id, kind, note, user?.id ?? null, at(hours));
+    return id;
+  };
+  const lpMeta = JSON.stringify({ utm: { utm_source: 'instagram', utm_medium: 'social', utm_campaign: 'compra-contemplada' }, pagina: 'https://veroconsorciosbr.com.br/vender-carta', ip: null });
+  purchase({
+    origin: 'lp', status: 'pendente', seller_name: 'Vendedor LP Demo (fictício)', seller_phone: '(11) 97000-1001', seller_email: 'vendedor.lp@exemplo.com', administrator_name: ALFA, segment: 'imovel',
+    group_code: '3310', quota: '045', credit: 260000, paid_installments: 28, remaining_installments: 152, installment: 1790, balance: 272080, paid_amount: 50120, asking_price: 48000,
+    extract_name: 'extrato-ficticio.pdf', extract_mime: 'application/pdf', extract_file: PDF, meta: lpMeta, approval_tokens: '[]', approval_expires_at: new Date(Date.now() + 14 * DAY).toISOString(), created_at: at(2), updated_at: at(2),
+  }, [['entrada_lp', 'Recebida pela LP de compra. Aprovação pedida por e-mail a 1 aprovador(es).', 2], ['email_aprovacao', 'E-mail de aprovação não enviado (e-mail do CRM não configurado): aprove pela tela do CRM.', 2]]);
+  purchase({
+    origin: 'manual', status: 'em_analise', seller_name: 'Carlos Vendedor (fictício)', seller_phone: '(11) 97000-1002', administrator_name: BETA, segment: 'veiculo', credit: 90000, paid_installments: 22,
+    remaining_installments: 38, installment: 1610, balance: 61180, asking_price: 21000, owner_id: gestor.id, notes: 'Indicação de um cliente da carteira.', created_at: at(20), updated_at: at(20),
+  }, [['entrada', 'Cadastrada pela equipe.', 20, gestor]]);
+  purchase({
+    origin: 'lp', status: 'proposta', seller_name: 'Fernanda Cota (fictícia)', seller_phone: '(11) 97000-1003', seller_email: 'fernanda.cota@exemplo.com', administrator_name: GAMA, segment: 'imovel',
+    group_code: '7720', quota: '311', credit: 320000, paid_installments: 40, remaining_installments: 140, installment: 2210, balance: 309400, asking_price: 61000, offered_price: 56000, offer_valid_until: day(7),
+    owner_id: gestor.id, public_token: randomToken(24), link_created_at: at(26), meta: lpMeta, approval_tokens: '[]', decided_by: admin.id, decided_at: at(40), decided_via: 'email', created_at: at(48), updated_at: at(26),
+  }, [['entrada_lp', 'Recebida pela LP de compra. Aprovação pedida por e-mail a 1 aprovador(es).', 48], ['aprovada', `Aprovada por ${admin.email} (pelo e-mail). Entrou no painel de compras.`, 40, admin], ['link', 'Link da proposta gerado.', 26, gestor], ['etapa', 'Em análise → Proposta enviada', 26, gestor]]);
+  purchase({
+    origin: 'manual', status: 'negociacao', seller_name: 'Roberto Carta (fictício)', seller_phone: '(11) 97000-1004', administrator_name: ALFA, segment: 'imovel', credit: 210000, paid_installments: 51,
+    remaining_installments: 99, installment: 1650, balance: 163350, asking_price: 42000, offered_price: 39000, offer_valid_until: day(3), owner_id: gestor.id, public_token: randomToken(24),
+    link_created_at: at(70), link_opened_at: at(60), link_views: 3, accepted_at: at(30), created_at: at(96), updated_at: at(30),
+  }, [['entrada', 'Cadastrada pela equipe.', 96, gestor], ['link', 'Link da proposta gerado.', 70, gestor], ['link_aberto', 'O vendedor abriu a proposta.', 60], ['aceite', 'O vendedor aceitou a proposta de R$ 39.000,00 pelo link.', 30]]);
+  purchase({
+    origin: 'manual', status: 'comprada', seller_name: 'Juliana Contemplada (fictícia)', seller_phone: '(11) 97000-1005', administrator_name: BETA, segment: 'veiculo', credit: 85000, paid_installments: 30,
+    remaining_installments: 30, installment: 1720, balance: 51600, asking_price: 19000, offered_price: 17500, owner_id: gestor.id, created_at: at(240), updated_at: at(100),
+  }, [['entrada', 'Cadastrada pela equipe.', 240, gestor], ['etapa', 'Negociação → Comprada', 100, gestor]]);
+  purchase({
+    origin: 'lp', status: 'recusada', seller_name: 'Oferta Recusada (fictícia)', seller_phone: '(11) 97000-1006', administrator_name: GAMA, segment: 'imovel', credit: 150000, paid_installments: 5,
+    remaining_installments: 175, installment: 1100, asking_price: 30000, meta: lpMeta, approval_tokens: '[]', decided_by: admin.id, decided_at: at(140), decided_via: 'crm', decline_reason: 'Cota com parcelas em atraso.',
+    created_at: at(150), updated_at: at(140),
+  }, [['entrada_lp', 'Recebida pela LP de compra.', 150], ['recusada', 'Recusada (no CRM). Motivo: Cota com parcelas em atraso.', 140, admin]]);
+}
+
 const nowIsoDemo = () => new Date().toISOString();
 
 module.exports = { seedDemo, DEMO_USERS };

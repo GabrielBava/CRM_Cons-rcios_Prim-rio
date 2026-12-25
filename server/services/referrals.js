@@ -91,10 +91,12 @@ function saveReferrals(db, user, contactId, data = {}) {
     if (!v.name && !v.phone && !v.whatsapp && !v.email) continue;
     if (!v.name) throw badRequest('Informe o nome de cada recomendação.');
     if (r.id) {
-      const old = db.prepare('SELECT id FROM referrals WHERE id = ? AND contact_id = ? AND removed_at IS NULL').get(Number(r.id), c.id);
+      const old = db.prepare('SELECT id, notes, recommended_by FROM referrals WHERE id = ? AND contact_id = ? AND removed_at IS NULL').get(Number(r.id), c.id);
       if (!old) throw notFound('Recomendação não encontrada.');
+      // Campos que a tela não envia (observação e quem recomendou) ficam como estão: ex. os detalhes vindos do link de indicações
+      const has = (k) => Object.prototype.hasOwnProperty.call(r, k);
       db.prepare('UPDATE referrals SET name = ?, phone = ?, whatsapp = ?, email = ?, recommended_by = ?, notes = ?, position = ?, updated_at = ? WHERE id = ?')
-        .run(v.name, v.phone, v.whatsapp, v.email, v.recommended_by || c.name, v.notes, pos++, now, old.id);
+        .run(v.name, v.phone, v.whatsapp, v.email, has('recommended_by') ? v.recommended_by || c.name : old.recommended_by || c.name, has('notes') ? v.notes : old.notes, pos++, now, old.id);
       keep.add(old.id);
     } else {
       const id = Number(db.prepare(`INSERT INTO referrals (contact_id, name, phone, whatsapp, email, recommended_by, notes, source, position, created_by, created_at, updated_at)

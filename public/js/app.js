@@ -37,6 +37,7 @@ import * as teamView from './views/team.js';
 import * as calendarView from './views/calendar.js';
 import * as commsView from './views/comms.js';
 import * as integrationsView from './views/integrations.js';
+import * as contemplatedView from './views/contemplated.js';
 import { icon } from './icons.js';
 
 // Rotas do menu lateral: [rota, rótulo, tela, módulo de permissão]
@@ -53,6 +54,7 @@ const NAV = [
   ['clientes', 'Clientes', clients, 'clientes'],
   ['vendas', 'Vendas', salesView, 'vendas'],
   ['posvenda', 'Pós-venda', postsaleView, 'posvenda'],
+  ['contemplada', 'Contemplada', contemplatedView, 'contemplada'],
   ['metas', 'Metas', goals, 'metas'],
   ['comissoes', 'Comissões e cancelamentos', commissions, 'comissoes'],
   ['relatorios', 'Relatórios', reports, 'relatorios'],
@@ -78,6 +80,14 @@ const NAV_GROUPS = () => [
   ['Gestão de vendas', true, [['clientes', 'Clientes', 'clientes', 'clientes'], ['vendas', 'Vendas', 'vendas', 'vendas'], ['posvenda', 'Pós-venda', 'posvenda', 'posvenda'], ['metas', 'Metas', 'metas', 'metas'], ['comissoes', 'Comissões e cancelamentos', 'comissoes', 'comissoes'], ['relatorios', 'Relatórios', 'relatorios', 'relatorios']]],
   ['Gestão do time', ['admin', 'gestor'].includes(state.user?.role), [['time/organograma', 'Organograma', 'organograma', 'time'], ['time/squad', 'Dashboard', 'painel', 'time'], ['time/bi', 'BI', 'relatorios', 'time'], ['entrada', 'Distribuição de leads', 'leads', 'distribuicao']]],
   ['Financeiro', allowed('financeiro'), finLinks()],
+  ['Contemplada', true, [
+    ['contemplada/painel', 'Painel', 'painel', 'contemplada'],
+    ['contemplada/ranking', 'Ranking', 'metas', 'contemplada'],
+    ['contemplada/simulador', 'Simulador', 'simulador', 'contemplada'],
+    ...(['admin', 'gestor'].includes(state.user?.role) ? [['contemplada/parceiros', 'Parceiros e coleta', 'link', 'contemplada']] : []),
+    ['contemplada/compras', 'Compras', 'entrada', 'contemplada_compras'],
+    ...(state.user?.role === 'admin' ? [['contemplada/configuracoes', 'Configurações', 'configuracoes', 'contemplada']] : []),
+  ]],
   ['Consórcios', true, [['administradoras', 'Administradoras', 'administradoras', 'administradoras'], ['planos', 'Planos', 'planos', 'planos']]],
   ['Administração', true, [['integracoes', 'Integrações', 'link', null], ['colaboradores', 'Colaboradores', 'colaboradores', 'colaboradores'], ['documentos', 'Central de documentos', 'documentos', 'documentos'], ['usuarios', 'Usuários', 'usuarios', 'usuarios'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes']]],
 ];
@@ -139,13 +149,16 @@ function previewBackLink(show) {
 
 async function boot() {
   stopNotifications();
-  previewBackLink(/^#\/(ficha|nps)\//.test(location.hash));
+  previewBackLink(/^#\/(ficha|nps|indicar)\//.test(location.hash));
   // Link enviado ao cliente: página pública, sem login
   const pub = location.hash.match(/^#\/ficha\/([A-Za-z0-9_-]+)/);
   if (pub) return publicForm.show(app, pub[1]);
   // Pesquisa de satisfação enviada ao cliente: página pública, sem login
   const nps = location.hash.match(/^#\/nps\/([A-Za-z0-9_-]+)/);
   if (nps) return publicForm.showNps(app, nps[1]);
+  // Indicações (link do pós-venda enviado pelo WhatsApp): página pública, sem login
+  const ind = location.hash.match(/^#\/indicar\/([A-Za-z0-9_-]+)/);
+  if (ind) return publicForm.showReferral(app, ind[1]);
   // Proposta on-line enviada ao cliente (link rastreável): os links antigos (#/proposta/<código>) abrem a página nova
   const prop = location.hash.match(/^#\/proposta\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (prop) return location.replace(`${location.pathname.replace(/[^/]*$/, '')}proposta/${prop[1]}${prop[2] ? `?${prop[2]}` : ''}`);
@@ -486,7 +499,7 @@ function setupSearch() {
 
 let currentCleanup = null;
 async function route() {
-  if (/^#\/(ficha|nps|proposta)\//.test(location.hash)) return boot();
+  if (/^#\/(ficha|nps|indicar|proposta)\//.test(location.hash)) return boot();
   previewBackLink(false);
   if (!state.meta) return boot();
   if (!$('#view')) shell();
@@ -503,6 +516,8 @@ async function route() {
   if (key === 'financeiro') navKey = parts[1] ? `financeiro/${parts[1]}` : state.user.role === 'admin' && allowed('financeiro') ? 'financeiro' : 'financeiro/pagar';
   if (key === 'time') navKey = `time/${parts[1] || 'organograma'}`;
   if (key === 'comunicacao') navKey = `comunicacao/${parts[1] || 'inbox'}`;
+  // Cada página do módulo Contemplada tem o seu item no menu (o simulador também abre por Ferramentas)
+  if (key === 'contemplada') navKey = `contemplada/${['ranking', 'simulador', 'parceiros', 'compras', 'configuracoes'].includes(parts[1]) ? parts[1] : 'painel'}`;
   // Kit do especialista e manual da marca abrem pela tela Ferramentas; as etapas da integração, por Treinamentos
   if (key === 'integracao' && ['marca', 'kit'].includes(parts[1])) navKey = 'ferramentas';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));

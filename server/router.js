@@ -37,6 +37,9 @@ const notifications = require('./services/notifications');
 const postsale = require('./services/postsale');
 const treasury = require('./services/treasury');
 const meetings = require('./services/meetings');
+const contemp = require('./services/contemplated');
+const contColl = require('./services/contemplated-collect');
+const contBuy = require('./services/contemplated-buy');
 const academy = require('./services/academy');
 
 function createRouter(db) {
@@ -216,7 +219,9 @@ function createRouter(db) {
   add('POST', '/api/comissoes/pagar', ({ user, body }) => sales.payCommissions(db, user, body));
   add('GET', '/api/cancelamentos', ({ user, query }) => (perms.requireModule(user, 'comissoes'), sales.listCancellations(db, user, query)));
   add('GET', '/api/cancelamentos/indicadores', ({ user, query }) => (perms.requireModule(user, 'comissoes'), sales.cancellationIndicators(db, user, query)));
-  add('POST', '/api/publico/ficha/concluir', ({ body }) => record.publicComplete(db, body.token, body.key), { public: true });
+  add('POST', '/api/publico/ficha/concluir', ({ body }) => record.publicComplete(db, body.token, body.key, body.consents), { public: true });
+  add('POST', '/api/publico/ficha/rascunho', ({ body }) => record.publicDraft(db, body.token, body), { public: true, bodyLimit: 2e5 });
+  add('POST', '/api/publico/ficha/suporte', ({ body }) => record.publicSupport(db, body.token, body), { public: true });
   add('POST', '/api/publico/ficha/verificar', ({ body }) => record.publicVerify(db, body.token, body), { public: true });
 
   /* ---------- Metas ---------- */
@@ -315,7 +320,7 @@ function createRouter(db) {
   });
   add('POST', '/api/cadastros/:id/nps', ({ user, params, body }) => record.createNps(db, user, params.id, body));
   add('POST', '/api/nps/:id/cancelar', ({ user, params, body }) => (record.cancelNps(db, user, params.id, body), { ok: true }));
-  add('POST', '/api/contratos/:id/estrategia-lance', ({ user, params, body }) => (record.saveBidStrategy(db, user, params.id, body), { ok: true }));
+  add('POST', '/api/contratos/:id/estrategia-lance', ({ user, params, body }) => ({ ok: true, ...record.saveBidStrategy(db, user, params.id, body) }), { bodyLimit: 12e6 });
   add('POST', '/api/cadastros/:id/simulacao-rapida', ({ user, params, body }) => sims.registerQuick(db, user, { ...body, contact_id: params.id }));
   add('POST', '/api/cadastros/:id/simulador-proposta', ({ user, params, body }) => record.proposalSimulatorLink(db, user, params.id, body));
   // Simulador Vero (Ferramentas): a ponte do CRM manda o PDF gerado e o resumo da proposta, que entra em Propostas
@@ -365,6 +370,16 @@ function createRouter(db) {
   add('POST', '/api/pos-venda/nps/:id/tratativa', ({ user, params, body }) => (postsale.treatNps(db, user, params.id, body), { ok: true }));
   add('GET', '/api/pos-venda/lances', ({ user, query }) => (perms.requireModule(user, 'posvenda'), postsale.bidBoard(db, user, query)));
   add('GET', '/api/pos-venda/lances/:id/historico', ({ user, params }) => postsale.bidHistory(db, user, params.id));
+  // Topo da tela (Funil, NPS, Estratégia de lance, Inadimplência e Indicações), inadimplência e indicações
+  add('GET', '/api/pos-venda/resumo', ({ user, query }) => (perms.requireModule(user, 'posvenda'), postsale.dashboard(db, user, query)));
+  add('GET', '/api/pos-venda/parcelas', ({ user, query }) => (perms.requireModule(user, 'posvenda'), require('./services/delinquency').board(db, user, query)));
+  add('POST', '/api/pos-venda/parcelas/:id/acao', ({ user, params, body }) => require('./services/delinquency').action(db, user, params.id, body), { bodyLimit: 12e6 });
+  add('GET', '/api/pos-venda/parcelas/:id/historico', ({ user, params }) => require('./services/delinquency').history(db, user, params.id));
+  add('GET', '/api/pos-venda/indicacoes', ({ user, query }) => (perms.requireModule(user, 'posvenda'), require('./services/referral-collect').board(db, user, query)));
+  add('POST', '/api/pos-venda/indicacoes/:id/link', ({ user, params, body }) => require('./services/referral-collect').createLink(db, user, params.id, body));
+  add('POST', '/api/pos-venda/indicacoes/:id/status', ({ user, params, body }) => (require('./services/referral-collect').setStatus(db, user, params.id, body), { ok: true }));
+  add('GET', '/api/publico/indicacoes', ({ query }) => require('./services/referral-collect').publicForm(db, query.token), { public: true });
+  add('POST', '/api/publico/indicacoes', ({ body }) => require('./services/referral-collect').publicSubmit(db, body.token, body), { public: true });
   add('POST', '/api/pos-venda/:id/responsavel', ({ user, params, body }) => (postsale.setOwner(db, user, params.id, body), { ok: true }));
   add('POST', '/api/cadastros/:id/pos-venda', ({ user, params, body }) => (record.togglePostSale(db, user, params.id, body), { ok: true }));
   add('GET', '/api/publico/ficha', ({ query, req }) => record.publicForm(db, query.token, req.headers['x-ficha-key'] || query.key), { public: true });
@@ -534,6 +549,66 @@ function createRouter(db) {
   add('POST', '/api/publico/proposta/avancar', ({ req, res, body }) => (proposalCors(req, res), proposals.publicAdvance(db, body.token, body, { origin: reqOrigin(req) })), { public: true, integration: true, bodyLimit: 20e3 });
   add('POST', '/api/publico/proposta/duvida', ({ req, res, body }) => (proposalCors(req, res), proposals.publicQuestion(db, body.token, body)), { public: true, integration: true, bodyLimit: 20e3 });
   add('POST', '/api/propostas/:id/nova-versao', ({ user, params, body }) => proposals.newVersion(db, user, params.id, body));
+  /* ---------- Contemplada: estoque de cartas, junção, ranking, comunidade, parceiros (coleta) e compras ---------- */
+  add('GET', '/api/contempladas', ({ user, query }) => contemp.list(db, user, query));
+  add('POST', '/api/contempladas', ({ user, body }) => contemp.createLetter(db, user, body));
+  add('GET', '/api/contempladas/config', ({ user }) => contemp.uiConfig(db, user));
+  add('PUT', '/api/contempladas/config', ({ user, body }) => contemp.saveConfig(db, user, body));
+  add('GET', '/api/contempladas/destaques', ({ user, query }) => contemp.highlights(db, user, query));
+  add('GET', '/api/contempladas/ranking', ({ user, query }) => contemp.ranking(db, user, query));
+  add('POST', '/api/contempladas/juncao', ({ user, body }) => contemp.combine(db, user, body));
+  add('POST', '/api/contempladas/juncao/automatica', ({ user, body }) => contemp.autoCombine(db, user, body));
+  add('POST', '/api/contempladas/sugestoes', ({ user, body }) => contemp.suggest(db, user, body));
+  add('POST', '/api/contempladas/proposta', ({ user, body }) => contemp.toProposal(db, user, body));
+  add('POST', '/api/contempladas/comunidade/texto', ({ user, body }) => contemp.communityText(db, user, body));
+  add('POST', '/api/contempladas/comunidade/enviar', ({ user, body }) => contemp.sendCommunity(db, user, body));
+  add('GET', '/api/contempladas/comunidade/grupos', ({ user, query }) => contemp.communityGroups(db, user, query.instancia));
+  add('POST', '/api/contempladas/comunidade/convite', ({ user, body }) => contemp.communityFromLink(db, user, body));
+  add('GET', '/api/contempladas/parceiros', ({ user }) => contColl.overview(db, user));
+  add('POST', '/api/contempladas/parceiros', ({ user, body }) => contColl.savePartner(db, user, null, body));
+  add('POST', '/api/contempladas/parceiros/testar-acesso', ({ user, body }) => contColl.testAccess(db, user, body));
+  add('PATCH', '/api/contempladas/parceiros/:id', ({ user, params, body }) => contColl.savePartner(db, user, params.id, body));
+  add('DELETE', '/api/contempladas/parceiros/:id', ({ user, params }) => contColl.removePartner(db, user, params.id));
+  // Configuração de coleta: o HTML da página pode vir anexado (até 3 MB, dentro do limite de 4,5 MB da Vercel)
+  add('POST', '/api/contempladas/parceiros/:id/fontes', ({ user, params, body }) => contColl.saveSource(db, user, params.id, null, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/fontes/testar', ({ user, body }) => contColl.testSource(db, user, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/fontes/reconhecer', ({ user, body }) => contColl.recognizeSource(db, user, body), { bodyLimit: 4.4e6 });
+  add('PATCH', '/api/contempladas/fontes/:id', ({ user, params, body }) => contColl.saveSource(db, user, null, params.id, body), { bodyLimit: 4.4e6 });
+  add('DELETE', '/api/contempladas/fontes/:id', ({ user, params }) => contColl.removeSource(db, user, params.id));
+  add('POST', '/api/contempladas/fontes/:id/ativar', ({ user, params }) => contColl.activateSource(db, user, params.id));
+  add('POST', '/api/contempladas/fontes/:id/coletar', ({ user, params }) => contColl.collectNow(db, user, { sourceId: params.id }));
+  add('POST', '/api/contempladas/coletar', ({ user, body }) => (body.continuar ? contColl.continueNow(db, user) : contColl.collectNow(db, user)));
+  add('GET', '/api/contempladas/coletas', ({ user, query }) => contColl.listRuns(db, user, query));
+  add('GET', '/api/contempladas/termos', ({ user }) => contColl.termsOverview(db, user));
+  add('POST', '/api/contempladas/termos', ({ user, body }) => contColl.saveTerm(db, user, null, body));
+  add('POST', '/api/contempladas/termos/aplicar', ({ user }) => contColl.applyTermsNow(db, user));
+  add('PATCH', '/api/contempladas/termos/:id', ({ user, params, body }) => contColl.saveTerm(db, user, params.id, body));
+  add('DELETE', '/api/contempladas/termos/:id', ({ user, params }) => contColl.removeTerm(db, user, params.id));
+  add('GET', '/api/contempladas/compras', ({ user, query }) => contBuy.list(db, user, query));
+  add('POST', '/api/contempladas/compras', ({ user, body }) => contBuy.create(db, user, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/compras/aviso-teste', ({ user, body }) => contBuy.noticeTest(db, user, body));
+  add('GET', '/api/contempladas/compras/:id', ({ user, params, req }) => contBuy.get(db, user, params.id, { req }));
+  add('PATCH', '/api/contempladas/compras/:id', ({ user, params, body }) => contBuy.update(db, user, params.id, body), { bodyLimit: 4.4e6 });
+  add('POST', '/api/contempladas/compras/:id/etapa', ({ user, params, body }) => contBuy.setStage(db, user, params.id, body));
+  add('POST', '/api/contempladas/compras/:id/decisao', ({ user, params, body }) => contBuy.decide(db, user, params.id, body));
+  add('POST', '/api/contempladas/compras/:id/link', ({ user, params, body, req }) => contBuy.ensureLink(db, user, params.id, { renew: !!body.renovar, req }));
+  add('GET', '/api/contempladas/compras/:id/extrato', ({ user, params, res }) => {
+    const f = contBuy.extractFile(db, user, params.id);
+    return sendBinary(res, f.name, f.mime, f.buffer);
+  });
+  add('POST', '/api/contempladas/extrato', ({ user, body }) => contBuy.readExtract(db, user, body), { bodyLimit: 4.4e6 });
+  add('GET', '/api/contempladas/:id', ({ user, params, query }) => contemp.getLetter(db, user, params.id, query));
+  add('PATCH', '/api/contempladas/:id', ({ user, params, body }) => contemp.updateLetter(db, user, params.id, body));
+  // LP de compra (outro domínio, via CORS), aprovação pelo e-mail e proposta de compra (páginas do próprio CRM)
+  add('OPTIONS', '/api/publico/compra-contemplada', preflight, { integration: true });
+  add('POST', '/api/publico/compra-contemplada', ({ req, res, body }) => {
+    cors(req, res);
+    return contBuy.lpIntake(db, body, { ip: clientIp(req), req });
+  }, { integration: true, bodyLimit: 4.4e6 });
+  add('GET', '/api/publico/compra-contemplada/decisao', ({ query }) => contBuy.decisionInfo(db, query.token), { public: true });
+  add('POST', '/api/publico/compra-contemplada/decisao', ({ body }) => contBuy.decideByToken(db, body), { public: true, bodyLimit: 10e3 });
+  add('GET', '/api/publico/compra', ({ query }) => contBuy.publicOffer(db, query.token, { team: query.equipe === '1' }), { public: true });
+  add('POST', '/api/publico/compra/aceite', ({ body }) => contBuy.acceptOffer(db, body), { public: true, bodyLimit: 10e3 });
   add('GET', '/api/clientes', ({ user, query }) => (perms.requireModule(user, 'clientes'), clients.listClients(db, user, query)));
   add('GET', '/api/contratos', ({ user, query }) => clients.listContracts(db, user, query));
   add('POST', '/api/contratos', ({ user, body }) => clients.createContract(db, user, body));
@@ -909,7 +984,17 @@ function createRouter(db) {
     }
   }
 
-  return { dispatch, sweep, queueSweep, meetSweep };
+  /** Coleta das cartas contempladas: começa a do dia (agendamento das 05h) e continua a fila pendente. */
+  async function contSweep(opts = {}) {
+    try {
+      return await contColl.cronTick(db, opts);
+    } catch (e) {
+      console.error('Falha na coleta das contempladas:', e.message);
+      return { error: e.message };
+    }
+  }
+
+  return { dispatch, sweep, queueSweep, meetSweep, contSweep };
 }
 
 module.exports = { createRouter };

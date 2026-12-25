@@ -144,6 +144,7 @@ export async function show(view, { id, sub }) {
   draw();
 }
 
+const PAY_ITEMS = [{ value: 'pix', label: 'Pix' }, { value: 'boleto', label: 'Boleto' }, { value: 'cartao', label: 'Cartão de crédito' }];
 const FIELD_LABELS = {
   phone1: 'telefone principal', email: 'e-mail', city: 'cidade', state: 'UF', origin: 'origem', pref_channel: 'canal preferido',
   legal_name: 'razão social', doc: 'CPF/CNPJ', company_contact: 'contato da empresa', birth_date: 'data de nascimento', profession: 'profissão',
@@ -255,7 +256,7 @@ const TAB_RENDER = {
             ${F('main_activity', { label: 'Atividade / CNAE' })}${F('segment', { label: 'Segmento', type: 'select', options: opts('segmento') })}
             ${F('company_size', { label: 'Porte', type: 'select', options: opts('porte') })}${F('revenue_range', { label: 'Faturamento anual', type: 'select', options: opts('faixa_faturamento') })}
             ${F('website', { label: 'Site', type: 'url' })}`
-          : html`${F('name', { label: 'Nome completo', required: true })}${F('doc', { label: 'CPF' })}${F('rg', { label: 'RG' })}
+          : html`${F('name', { label: 'Nome completo', required: true })}${F('doc', { label: 'CPF' })}${F('rg', { label: 'RG' })}${F('rg_issuer', { label: 'Órgão emissor do RG', placeholder: 'Ex.: SSP/SP' })}
             ${F('birth_date', { label: 'Data de nascimento', type: 'date' })}${F('sex', { label: 'Sexo', type: 'select', options: opts('sexo') })}
             ${F('marital_status', { label: 'Estado civil', type: 'select', options: opts('estado_civil') })}
             <div class="regime-wrap" ${married ? '' : raw('hidden')}>${F('property_regime', { label: 'Regime de bens', type: 'select', options: opts('regime_bens') })}</div>
@@ -264,6 +265,10 @@ const TAB_RENDER = {
             ${F('income_range', { label: 'Renda mensal', type: 'select', options: opts('faixa_renda') })}${F('net_worth_range', { label: 'Patrimônio estimado', type: 'select', options: opts('faixa_patrimonio') })}`}
         ${F('phone1', { label: 'Telefone 1', type: 'tel' })}${F('phone2', { label: 'Telefone 2', type: 'tel' })}
         ${F('whatsapp', { label: 'WhatsApp', type: 'tel' })}${F('email', { label: 'E-mail', type: 'email' })}
+        <h4 class="full">Dados bancários, pagamento e ligação de confirmação <small class="muted">(também preenchidos pelo cliente na ficha)</small></h4>
+        ${F('bank_name', { label: 'Banco' })}${F('bank_agency', { label: 'Agência', placeholder: 'Ex.: 1234' })}${F('bank_account', { label: 'Conta com dígito', placeholder: 'Ex.: 12345-6' })}
+        ${F('pay_first_method', { label: 'Pagamento da 1ª parcela', type: 'select', options: PAY_ITEMS })}${F('pay_method', { label: 'Pagamento das demais parcelas', type: 'select', options: PAY_ITEMS })}
+        ${F('confirm_call_at', { label: 'Ligação de confirmação (agendada pelo cliente)', type: 'datetime' })}
         ${field({ name: 'relationship', label: 'Tipo de registro', type: 'select', options: toItems(state.meta.constants.relationships), value: c.relationship, allowEmpty: false })}
         ${field({ name: 'lead_status', label: 'Status do lead', type: 'select', options: toItems(state.meta.constants.lead_status), value: c.lead_status, allowEmpty: false })}
         <div class="field full"><label>Documentos e arquivos</label><p class="small">${c.attachments.length} arquivo(s) anexado(s). <a href="#/leads/${c.id}/documentos" data-tab="documentos">Anexar documento de identificação, comprovantes e outros arquivos</a>.</p></div>
