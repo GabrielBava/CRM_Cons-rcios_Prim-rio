@@ -70,10 +70,11 @@ function base(db) {
     pub AS (SELECT m.contact_id, COUNT(*) AS com FROM ev_messages m WHERE m.contact_id IS NOT NULL AND ${mOut('comentario')} GROUP BY m.contact_id),
     social AS (SELECT p.contact_id, MIN(p.username) AS username, MIN(p.source) AS source FROM ev_profiles p WHERE p.contact_id IS NOT NULL GROUP BY p.contact_id),
     falas AS (SELECT m.profile_id, SUM(CASE WHEN ${mOut('direct')} THEN 1 ELSE 0 END) AS dm, SUM(CASE WHEN ${mOut('whatsapp')} THEN 1 ELSE 0 END) AS wa, SUM(CASE WHEN ${mOut('comentario')} THEN 1 ELSE 0 END) AS com,
-        SUM(CASE WHEN m.channel = 'direct' AND m.reply_at IS NOT NULL THEN 1 ELSE 0 END) AS dm_in, SUM(CASE WHEN m.channel = 'whatsapp' AND m.reply_at IS NOT NULL THEN 1 ELSE 0 END) AS wa_in,
+        SUM(CASE WHEN m.channel = 'direct' AND m.reply_at IS NOT NULL AND m.reply_ref IS NULL THEN 1 ELSE 0 END) AS dm_in, SUM(CASE WHEN m.channel = 'whatsapp' AND m.reply_at IS NOT NULL THEN 1 ELSE 0 END) AS wa_in,
         MAX(CASE WHEN ${mOut('direct')} THEN m.sent_at END) AS dm_ult, MAX(CASE WHEN ${mOut('whatsapp')} THEN m.sent_at END) AS wa_ult, MAX(m.sent_at) AS ult_saida, MAX(m.reply_at) AS ult_retorno, MAX(CASE WHEN m.sent_at IS NOT NULL AND m.channel <> 'comentario' THEN m.id END) AS msg_id
       FROM ev_messages m WHERE m.profile_id IS NOT NULL AND m.contact_id IS NULL GROUP BY m.profile_id),
-    chegou AS (SELECT e.profile_id, SUM(CASE WHEN e.kind = 'dm' THEN 1 ELSE 0 END) AS dm_in, MAX(CASE WHEN e.kind = 'dm' THEN e.occurred_at END) AS ult, MIN(CASE WHEN e.stage = 'novo' THEN e.occurred_at END) AS desde FROM ev_events e WHERE e.profile_id IS NOT NULL AND e.stage <> 'ignorado' GROUP BY e.profile_id),
+    chegou AS (SELECT e.profile_id, SUM(CASE WHEN e.kind = 'dm' THEN 1 ELSE 0 END + COALESCE(x.n, 0)) AS dm_in, MAX(COALESCE(x.ult, CASE WHEN e.kind = 'dm' THEN e.occurred_at END)) AS ult, MIN(CASE WHEN e.stage = 'novo' THEN e.occurred_at WHEN e.stage IN ('respondido', 'em_triagem', 'qualificado') THEN e.waiting_since END) AS desde FROM ev_events e
+      LEFT JOIN (SELECT d.event_id, COUNT(*) AS n, MAX(d.occurred_at) AS ult FROM ev_dms d GROUP BY d.event_id) x ON x.event_id = e.id WHERE e.profile_id IS NOT NULL AND e.stage <> 'ignorado' GROUP BY e.profile_id),
     linhas AS (
       SELECT 'cadastro' AS tipo, c.id, c.name AS nome, s.username, COALESCE(c.whatsapp, c.phone1, c.phone2) AS telefone, c.email, c.origin AS origem_valor, c.relationship AS relacao, c.created_at AS entrou, CASE WHEN c.optouts LIKE '%todos%' THEN 1 ELSE 0 END AS saiu,
         CASE WHEN s.source = 'interacao' OR c.origin IN (${originsOf('inbound')}) THEN 'inbound' WHEN s.source = 'garimpo' OR c.origin IN (${originsOf('outbound')}) THEN 'outbound' WHEN c.origin IN (${originsOf('indicacao')}) THEN 'indicacao' ELSE 'outras' END AS frente,
@@ -87,7 +88,7 @@ function base(db) {
       WHERE c.merged_into_id IS NULL AND c.anonymized_at IS NULL
       UNION ALL
       SELECT 'perfil', p.id, COALESCE(p.name, p.username), p.username, p.phone, p.email, p.source, 'perfil', p.created_at, CASE WHEN p.opted_out_at IS NULL THEN 0 ELSE 1 END, CASE WHEN p.source = 'interacao' THEN 'inbound' ELSE 'outbound' END, 'P3',
-        0, 0, NULL, COALESCE(f.wa, 0), COALESCE(f.wa_in, 0), f.wa_ult, COALESCE(f.dm, 0), COALESCE(f.dm_in, 0) + COALESCE(g.dm_in, 0), f.dm_ult, 0, 0, 0, COALESCE(f.com, 0), f.ult_saida, COALESCE(f.ult_retorno, g.ult), g.desde,
+        0, 0, NULL, COALESCE(f.wa, 0), COALESCE(f.wa_in, 0), f.wa_ult, COALESCE(f.dm, 0), COALESCE(f.dm_in, 0) + COALESCE(g.dm_in, 0), f.dm_ult, 0, 0, 0, COALESCE(f.com, 0), f.ult_saida, CASE WHEN COALESCE(g.ult, '') > COALESCE(f.ult_retorno, '') THEN g.ult ELSE f.ult_retorno END, g.desde,
         CASE WHEN f.msg_id IS NULL THEN NULL WHEN pm.persona = 'ana' THEN 'Ana' ELSE COALESCE(pu.name, 'Equipe') END, NULL
       FROM ev_profiles p LEFT JOIN falas f ON f.profile_id = p.id LEFT JOIN chegou g ON g.profile_id = p.id LEFT JOIN ev_messages pm ON pm.id = f.msg_id LEFT JOIN users pu ON pu.id = pm.sent_by
       WHERE p.contact_id IS NULL AND (p.status IN ('na_fila', 'abordado', 'respondeu') OR (p.source = 'interacao' AND p.status = 'novo') OR (p.opted_out_at IS NOT NULL AND f.msg_id IS NOT NULL AND p.username NOT LIKE 'apagado%'))),
@@ -226,17 +227,18 @@ function detail(db, user, tipo, id) {
       const [canal, titulo] = KIND[a.type] || ['dm', a.direction ? 'Direct' : 'Comentário no Instagram'];
       const out = a.direction === 'saida' || ['ligacao_realizada', 'tentativa_sem_atendimento'].includes(a.type) || /^Resposta pública/.test(a.notes || '');
       return {
-        canal: a.type.startsWith('mensagem') && a.channel === 'direct' ? 'dm' : canal, titulo, saida: out, texto: a.notes, em: a.occurred_at, quem: out ? (a.ai || a.persona === 'ana' ? 'Ana' : a.user_name || a.sent_name || a.inst_owner || 'Equipe') : null, agente: a.ev_agent || (a.ai ? 'P2' : null),
+        canal: a.type.startsWith('mensagem') && a.channel === 'direct' ? 'dm' : canal, titulo, saida: out, texto: a.notes, em: a.occurred_at, quem: out ? (a.ai || a.persona === 'ana' ? 'Ana' : a.user_name || a.sent_name || a.inst_owner || 'Equipe') : null, agente: (a.ev_agent !== 'equipe' && a.ev_agent) || (a.ai ? 'P2' : null),
         resultado: label.get(a.result) || null, segundos: n(a.duration_seconds) || null, situacao: a.wa_status || null, numero: a.wa_channel ? (a.wa_channel === 'oficial' ? 'Número oficial' : [a.inst_name, a.inst_phone].filter(Boolean).join(' · ')) : null,
       };
     });
   } else {
     const names = { direct: ['dm', 'DM enviada'], whatsapp: ['whatsapp', 'Mensagem enviada'], comentario: ['dm', 'Resposta pública'] };
     for (const m of db.prepare('SELECT m.*, u.name AS sent_name FROM ev_messages m LEFT JOIN users u ON u.id = m.sent_by WHERE m.profile_id = ? AND m.sent_at IS NOT NULL').all(r.id)) {
-      hist.push({ canal: names[m.channel][0], titulo: names[m.channel][1], saida: true, texto: m.body, em: m.sent_at, quem: m.persona === 'ana' ? 'Ana' : m.sent_name || 'Equipe', agente: m.agent });
-      if (m.reply_at) hist.push({ canal: names[m.channel][0], titulo: 'Resposta', saida: false, texto: m.reply_body || 'Respondeu (texto não registrado).', em: m.reply_at });
+      hist.push({ canal: names[m.channel][0], titulo: names[m.channel][1], saida: true, texto: m.body, em: m.sent_at, quem: m.persona === 'ana' ? 'Ana' : m.sent_name || 'Equipe', agente: m.agent === 'equipe' ? null : m.agent });
+      if (m.reply_at && !m.reply_ref) hist.push({ canal: names[m.channel][0], titulo: 'Resposta', saida: false, texto: m.reply_body || 'Respondeu (texto não registrado).', em: m.reply_at });
     }
     for (const e of db.prepare("SELECT * FROM ev_events WHERE profile_id = ? AND stage <> 'ignorado'").all(r.id)) hist.push({ canal: 'dm', titulo: e.kind === 'dm' ? 'DM recebida' : 'Comentou no nosso post', saida: false, texto: e.body, em: e.occurred_at });
+    for (const d of db.prepare('SELECT d.body, d.occurred_at FROM ev_dms d JOIN ev_events e ON e.id = d.event_id WHERE e.profile_id = ?').all(r.id)) hist.push({ canal: 'dm', titulo: 'DM recebida', saida: false, texto: d.body, em: d.occurred_at });
     hist.sort((x, y) => y.em.localeCompare(x.em));
   }
   // Quais agentes mexeram com esta pessoa: só esses podem ser conferidos

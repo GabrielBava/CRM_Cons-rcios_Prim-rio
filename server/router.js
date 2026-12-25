@@ -43,6 +43,7 @@ const contBuy = require('./services/contemplated-buy');
 const engenharia = require('./services/engenharia');
 const engRadar = require('./services/engenharia-radar');
 const engSocial = require('./services/engenharia-social');
+const instagram = require('./services/instagram');
 const academy = require('./services/academy');
 
 function createRouter(db) {
@@ -800,11 +801,18 @@ function createRouter(db) {
   add('POST', '/api/engenharia/interacao/importar', ({ user, body }) => engSocial.importEvents(db, user, body), { bodyLimit: 4e6 });
   add('GET', '/api/engenharia/interacao/eventos/:id', ({ user, params }) => engSocial.event(db, user, params.id));
   add('POST', '/api/engenharia/interacao/eventos/:id/:acao', ({ user, params, body }) => engSocial.eventAction(db, user, params.id, params.acao, body));
+  // Instagram conectado (API oficial da Meta): o código de acesso entra por aqui e nunca volta para a tela
+  add('GET', '/api/engenharia/instagram', ({ user }) => instagram.view(db, user));
+  add('POST', '/api/engenharia/instagram/conectar', ({ user, body }) => instagram.connect(db, user, body));
+  add('POST', '/api/engenharia/instagram/desconectar', ({ user }) => instagram.disconnect(db, user));
+  add('PATCH', '/api/engenharia/instagram', ({ user, body }) => instagram.saveOptions(db, user, body));
+  add('POST', '/api/engenharia/instagram/buscar', ({ user, body }) => instagram.syncNow(db, user, body));
   add('POST', '/api/integracoes/n8n/instagram', ({ req, body }) => engSocial.receive(db, req, body), { integration: true });
   // Caçador Outbound (P4) e as mensagens das duas filas
   add('GET', '/api/engenharia/outbound', ({ user, query }) => engSocial.outbound(db, user, query));
   add('POST', '/api/engenharia/outbound/leads', ({ user, body }) => engSocial.pullLeads(db, user, body));
   add('PUT', '/api/engenharia/outbound/regras', ({ user, body }) => engSocial.saveOutboundRules(db, user, body));
+  add('POST', '/api/engenharia/mensagens/:id/enviar', ({ user, params }) => instagram.send(db, user, params.id));
   add('POST', '/api/engenharia/mensagens/:id/:acao', ({ user, params, body }) => engSocial.messageAction(db, user, params.id, params.acao, body));
   add('GET', '/api/time/bi', ({ user, query }) => require('./services/bi').teamDashboard(db, user, query));
 
@@ -1023,9 +1031,9 @@ function createRouter(db) {
     }
   }
 
-  /** Presença na R1 pelo Google Meet: a cada 5 minutos confere as reuniões em andamento. Também envia os avisos por WhatsApp da fila. */
+  /** Presença na R1 pelo Google Meet: a cada 5 minutos confere as reuniões em andamento. Também envia os avisos por WhatsApp da fila e busca o que chegou no Instagram. */
   async function meetSweep() {
-    await waauto.flush(db).catch((e) => console.error('Falha ao enviar os avisos por WhatsApp:', e.message));
+    await Promise.all([waauto.flush(db).catch((e) => console.error('Falha ao enviar os avisos por WhatsApp:', e.message)), instagram.tick(db)]);
     try {
       return await meetings.attendanceSweep(db);
     } catch (e) {

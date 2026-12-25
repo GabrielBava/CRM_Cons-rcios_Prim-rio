@@ -1016,8 +1016,10 @@ Cinco etapas, com origem e trilha de cada pessoa. Regras em `engenharia-regras.j
 
 Comentários nos nossos posts e DMs. Quatro etapas ligadas e desligadas **separadamente** (começam desligadas): captura pela integração, resposta automática, triagem e encaminhamento ao CRM. Gatilhos por palavra e por post preparam a resposta pública (com variações) e a DM; a mensagem fica para aprovar. Entrada à mão, por planilha ou por `POST /api/integracoes/n8n/instagram` (token do n8n), que só registra com a captura ligada. O mesmo evento não entra duas vezes.
 
+**Instagram conectado** (`docs/INTEGRACOES.md` §24): os comentários e as DMs entram sozinhos e a mensagem aprovada sai pelo botão **Enviar pelo Instagram**, dentro dos limites da Meta (uma DM por comentário em até 7 dias; conversa aberta por 24 horas). A resposta da pessoa continua a mesma conversa.
+
 ### 28.4 Caçador Outbound (P4)
 
 Fila própria do contato frio, separada da Interação. Cada mensagem é escrita para a pessoa, cita o gatilho real e não repete as últimas 90. Aprovar exige passar nas travas: até 3 linhas, uma pergunta, no máximo um emoji, sem promessa de contemplação, sem "aporte" nem "CET", Ana identificada como assistente virtual. Ritmo por canal: 20 por dia, 2 a 6 minutos entre envios, segunda a sexta das 8h às 20h e sábado das 9h às 13h no fuso do lead. Resposta com interesse cria o lead com a origem e a conversa.
 
-**Vale para os três:** nada é enviado sozinho (aprovar, enviar e marcar são de uma pessoa); quem pede para sair sai de todas as filas e não volta por outra planilha; mesclar cadastros leva a captação junto e anonimizar apaga os dados. Tabelas `ev_posts`, `ev_patterns`, `ev_profiles`, `ev_comments`, `ev_triggers`, `ev_events`, `ev_messages`, `ev_reviews` e `ev_log`. Testes em `test/engenharia-social.test.js`.
+**Vale para os três:** nada é enviado sozinho (aprovar e mandar enviar são de uma pessoa); quem pede para sair sai de todas as filas e não volta por outra planilha; mesclar cadastros leva a captação junto e anonimizar apaga os dados. Tabelas `ev_posts`, `ev_patterns`, `ev_profiles`, `ev_comments`, `ev_triggers`, `ev_events`, `ev_dms`, `ev_messages`, `ev_reviews` e `ev_log`. Testes em `test/engenharia-social.test.js` e `test/instagram.test.js`.

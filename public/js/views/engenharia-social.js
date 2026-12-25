@@ -1,5 +1,6 @@
 // Engenharia de Vendas › Garimpo Social (P3), Interação do Perfil (P3) e Caçador Outbound (P4). O filtro, os rascunhos e as travas são do
-// servidor (server/services/engenharia-social.js). Nada é enviado daqui: o agente escreve, uma pessoa aprova, envia e marca.
+// servidor (server/services/engenharia-social.js). Nada sai sozinho: o agente escreve e uma pessoa aprova. Com o Instagram conectado, a
+// resposta aprovada da Interação sai pelo botão Enviar; no Caçador, a pessoa envia pelo aplicativo e marca.
 import { get, post, patch, put, del } from '../api.js';
 import { html, render, $, $$, on, modal, field, confirmDialog, toast, toastError, fmtDateTime, fmtNum, fmtPhone, relTime, selectOptions, empty, badge, pager } from '../ui.js';
 import { icon } from '../icons.js';
@@ -7,6 +8,7 @@ import { fileToText, csvObjects } from '../xlsx.js';
 import { openLeadDrawer } from '../drawer.js';
 import { tabs } from './engenharia-tabs.js';
 import { originTpl, trailList } from './engenharia-radar.js';
+import { instagramDialog, fetchNow, stripTpl } from './instagram.js';
 
 const API = '/api/engenharia';
 const TEMP = { quente: ['Quente', 'temp-quente'], morno: ['Morno', 'temp-morno'], revisar: ['Em dúvida', 'muted'], ruido: ['Ruído', 'muted'] };
@@ -89,15 +91,20 @@ const OUTCOME = { interesse: 'Tem interesse', conversa: 'Respondeu, ainda em con
 const messageTpl = (m) => {
   const [label, ic] = CH[m.channel];
   const open = m.channel === 'whatsapp' ? (m.pessoa.telefone ? html`<a class="btn small" href="https://wa.me/55${m.pessoa.telefone}" target="_blank" rel="noopener">Abrir no WhatsApp</a>` : '') : m.pessoa.username ? html`<a class="btn small" href="${profileUrl(m.pessoa.username)}" target="_blank" rel="noopener">Abrir o perfil</a>` : '';
+  const v = m.envio || {};
+  // Na Interação, a resposta que chegou pelo Instagram já aparece na conversa, logo abaixo
+  const quote = m.reply_at && !(m.reply_ref && m.flow === 'interacao');
   return html`<article class="ev-msg" data-msg="${m.id}"><header>${icon(ic, 15)}<strong>${label}</strong><span class="muted">${m.persona === 'ana' ? 'Ana' : 'Equipe'}</span>${badge(...ST[m.status])}${m.editada ? html`<small class="muted">editada</small>` : ''}</header>
     <p class="ev-texto">${m.body}</p>
     ${m.erros.length ? html`<p class="small warn-text">${m.erros.join(' ')}</p>` : ''}
-    ${m.reply_at ? html`<blockquote class="ev-fala"><p>${m.reply_body || 'Resposta sem texto registrado.'}</p><footer>${OUTCOME[m.outcome]}, ${fmtDateTime(m.reply_at)}</footer></blockquote>` : ''}
+    ${quote ? html`<blockquote class="ev-fala"><p>${m.reply_body || 'Resposta sem texto registrado.'}</p><footer>${OUTCOME[m.outcome] || 'Falta classificar'}, ${fmtDateTime(m.reply_at)}</footer></blockquote>` : ''}
+    ${v.enviando ? html`<p class="small warn-text">${v.duvida ? v.erro || 'O Instagram não confirmou o envio. Abra a conversa e confira se a mensagem está lá.' : 'Enviando…'}</p>` : v.erro ? html`<p class="small warn-text">${v.erro}</p>` : v.motivo ? html`<p class="small muted">${v.motivo}</p>` : ''}
     ${m.status === 'enviada' || m.status === 'respondida' ? html`<small class="muted">Enviada em ${fmtDateTime(m.sent_at)}</small>` : ''}${m.status === 'recusada' ? html`<small class="muted">Motivo: ${m.refuse_reason}</small>` : ''}
     <div class="inline-actions">
       ${m.status === 'rascunho' ? html`<button type="button" class="btn small primary" data-m="aprovar">Aprovar</button><button type="button" class="btn small" data-m="editar">Editar</button>${m.flow === 'outbound' ? html`<button type="button" class="btn small" data-m="refazer">Escrever outra</button>` : ''}<button type="button" class="btn small ghost" data-m="recusar">Recusar</button>` : ''}
-      ${m.status === 'aprovada' ? html`<button type="button" class="btn small primary" data-m="copiar">${icon('copiar', 14)} Copiar o texto</button>${open}<button type="button" class="btn small" data-m="enviada">Já enviei</button><button type="button" class="btn small ghost" data-m="editar">Editar</button><button type="button" class="btn small ghost" data-m="recusar">Recusar</button>` : ''}
-      ${m.status === 'enviada' && m.channel !== 'comentario' ? html`<button type="button" class="btn small" data-m="resposta">Registrar a resposta</button>` : ''}</div></article>`;
+      ${v.duvida ? html`${open}<button type="button" class="btn small" data-m="enviada">Está lá, saiu</button><button type="button" class="btn small" data-m="nao_saiu">Não saiu, liberar</button>` : ''}
+      ${m.status === 'aprovada' && !v.enviando ? html`${v.pode ? html`<button type="button" class="btn small primary" data-m="enviar">Enviar pelo Instagram</button>` : ''}<button type="button" class="btn small ${v.pode ? 'ghost' : 'primary'}" data-m="copiar">${icon('copiar', 14)} Copiar o texto</button>${v.pode ? '' : open}<button type="button" class="btn small ${v.pode ? 'ghost' : ''}" data-m="enviada">Já enviei</button><button type="button" class="btn small ghost" data-m="editar">Editar</button><button type="button" class="btn small ghost" data-m="recusar">Recusar</button>` : ''}
+      ${m.status === 'enviada' && m.channel !== 'comentario' ? html`<button type="button" class="btn small" data-m="resposta">${m.reply_at ? 'Classificar a resposta' : 'Registrar a resposta'}</button>` : ''}</div></article>`;
 };
 
 /** Botões dos cartões de mensagem. `find(id)` devolve a mensagem da tela; `refuse`, os motivos de recusa. */
@@ -115,11 +122,14 @@ function bindMessages(view, find, refuse, reload) {
     } else if (a === 'resposta') {
       r = await modal({
         title: 'O que a pessoa respondeu?', submitLabel: 'Registrar',
-        body: html`<div class="grid">${field({ name: 'desfecho', label: 'Resultado', type: 'select', options: items(OUTCOME), required: true, full: true })}${field({ name: 'texto', label: 'Resposta dela', type: 'textarea', rows: 3, full: true })}</div>`,
+        body: html`<div class="grid">${field({ name: 'desfecho', label: 'Resultado', type: 'select', options: items(OUTCOME), required: true, full: true })}${field({ name: 'texto', label: 'Resposta dela', type: 'textarea', rows: 3, value: m.reply_body, full: true })}</div>`,
         onSubmit: (d) => post(url('resposta'), d),
       });
       if (r?.lead) toast(r.lead.existente ? 'Já existia um cadastro com este contato: liguei os dois.' : 'Lead criado no CRM, com toda a conversa.');
-    } else r = await act(b, () => post(url(a)), { aprovar: 'Aprovada. Copie o texto e envie.', enviada: 'Envio registrado.', refazer: null }[a]);
+    } else {
+      r = await act(b, () => post(url(a)), { aprovar: (x) => (x.envio?.pode ? 'Aprovada. Agora é só enviar.' : 'Aprovada. Copie o texto e envie.'), enviar: 'Enviada pelo Instagram.', enviada: 'Envio registrado.', nao_saiu: 'Liberada. Pode enviar de novo.' }[a]);
+      if (a === 'enviar') r = true; // com erro, o cartão mostra o que aconteceu
+    }
     if (r) reload();
     return undefined;
   });
@@ -324,12 +334,16 @@ async function enrich(p, fronts) {
 
 const STAGE_KIND = { novo: 'warn', respondido: '', em_triagem: '', qualificado: 'ok', no_crm: 'ok', sem_interesse: 'muted', ignorado: 'muted' };
 
+/** A conversa em ordem: o que chegou e o que já foi enviado, e no fim o que falta aprovar ou enviar. */
+const threadTpl = (e) => [...e.chegaram.map((d) => [d.em, html`<blockquote class="ev-fala"><p>${d.texto || '[removido]'}</p><footer>DM, ${relTime(d.em)}</footer></blockquote>`]), ...e.mensagens.map((m) => [m.sent_at || (m.status === 'recusada' ? m.created_at : '9'), messageTpl(m)])]
+  .sort((a, b) => a[0].localeCompare(b[0])).map(([, t]) => t);
+
 const eventTpl = (e) => {
   const open = !['no_crm', 'sem_interesse', 'ignorado'].includes(e.etapa);
   return html`<article class="ev-gente" data-ev="${e.id}"><header><div><strong>${e.nome || at(e.username)}</strong>${e.nome ? html`<small>${at(e.username)}</small>` : ''}</div><span class="badges">${temp(e.sinal)}${e.frente ? badge(e.frente) : ''}${badge(e.etapa_nome, STAGE_KIND[e.etapa])}</span></header>
     <blockquote class="ev-fala"><p>${e.texto || '[removido]'}</p><footer>${e.kind === 'dm' ? 'DM' : 'Comentário'}, ${relTime(e.em)}${e.gatilho ? ` · gatilho: ${e.gatilho}` : ''}${e.post ? html` · <a href="${e.post}" target="_blank" rel="noopener">Ver o post</a>` : ''}</footer></blockquote>
+    ${threadTpl(e)}
     ${e.atrasado ? html`<p class="small ev-motivo">Esperando a nossa resposta há mais de 15 minutos.</p>` : ''}
-    ${e.mensagens.map(messageTpl)}
     <div class="inline-actions">${open ? html`<button type="button" class="btn small" data-e="responder">Escrever resposta</button>${e.etapa === 'qualificado' ? html`<button type="button" class="btn small primary" data-e="crm">Levar ao CRM</button>` : html`<button type="button" class="btn small" data-e="qualificar">Qualificar</button>`}
       <button type="button" class="btn small ghost" data-e="sem_interesse">Sem interesse</button><button type="button" class="btn small ghost" data-e="ignorar">Ignorar</button><button type="button" class="btn small ghost" data-e="sair">Pediu para sair</button>` : ''}
       ${e.contact_id ? html`<button type="button" class="btn small" data-e="ficha">Abrir o cadastro</button>` : ''}${['ignorado', 'sem_interesse'].includes(e.etapa) ? html`<button type="button" class="btn small" data-e="reabrir">Reabrir</button>` : ''}<button type="button" class="btn small ghost" data-e="trilha">Trilha</button></div></article>`;
@@ -342,12 +356,14 @@ export function interacao(view, params) {
   render(view, html`<div class="page wide ev-page">${tabs('interacao')}
     <div class="page-head"><div><h1>Interação do Perfil</h1><p class="muted">Quem comenta nos nossos posts ou manda DM. Cada etapa liga e desliga sozinha.</p></div>
       <div class="actions"><button type="button" class="btn" data-imp>Trazer comentários</button><button type="button" class="btn primary" data-new-ev>${icon('adicionar', 15)} Registrar interação</button></div></div>
+    <div data-ig-box></div>
     <div data-stages class="ev-etapas"></div>
     <nav class="ev-sub"><a href="#/engenharia/interacao" class="${pane === 'eventos' ? 'active' : ''}">Interações</a><a href="#/engenharia/interacao?aba=gatilhos" class="${pane === 'gatilhos' ? 'active' : ''}">Gatilhos</a></nav>
     <div data-box><div class="loading">Carregando…</div></div></div>`);
   const box = $('[data-box]', view);
   const load = loadStep(box, () => `${API}/interacao?${new URLSearchParams(f)}`, (d) => {
     data = d;
+    render($('[data-ig-box]', view), stripTpl(d.instagram));
     render($('[data-stages]', view), d.etapas.map((s, i) => html`<section class="card ${s.ligada ? 'on' : ''}"><header><b>${i + 1}</b><h3>${s.nome}</h3></header><p class="small muted">${s.faz}</p><p><strong>${fmtNum(s.numero)}</strong> <small class="muted">${s.rotulo}</small></p>
       <button type="button" role="switch" aria-checked="${s.ligada}" class="ev-switch" data-stage="${s.chave}" aria-label="${s.nome}"><i></i><span>${s.ligada ? 'Ligada' : 'Desligada'}</span></button></section>`));
     if (pane === 'gatilhos') {
@@ -363,8 +379,10 @@ export function interacao(view, params) {
     const total = Object.entries(d.contagem).reduce((a, [k, v]) => a + (k === 'ignorado' ? 0 : v), 0);
     render(box, html`<section class="card"><div class="ev-barra" data-filters>${[['', 'Todas', total], ...Object.entries(d.nomes).map(([k, l]) => [k, l, d.contagem[k] || 0])].filter(([k, , c]) => !k || c || k === f.etapa).map(([k, l, c]) => html`<button type="button" class="chip ${f.etapa === k ? 'active' : ''}" data-etapa="${k}">${l}<strong>${fmtNum(c)}</strong></button>`)}
         <select data-tipo aria-label="Tipo">${selectOptions([{ value: 'comentario', label: 'Comentários' }, { value: 'dm', label: 'DMs' }], f.tipo, { placeholder: 'Comentários e DMs' })}</select></div>
-      ${d.rows.length ? html`<div class="ev-cards">${d.rows.map(eventTpl)}</div>${pager(d.total, d.page, d.limit)}` : empty(f.etapa || f.tipo ? 'Nenhuma interação com esse filtro.' : 'Nenhuma interação registrada. Enquanto o Instagram não está conectado, registre à mão ou traga a planilha de comentários.')}</section>`);
+      ${d.rows.length ? html`<div class="ev-cards">${d.rows.map(eventTpl)}</div>${pager(d.total, d.page, d.limit)}` : empty(f.etapa || f.tipo ? 'Nenhuma interação com esse filtro.' : d.instagram.conectado ? 'Nenhuma interação ainda. Os comentários e as DMs aparecem aqui assim que a busca trouxer.' : 'Nenhuma interação registrada. Conecte o Instagram, registre à mão ou traga a planilha de comentários.')}</section>`);
   });
+  on(view, 'click', '[data-ig-abrir]', () => instagramDialog(load));
+  on(view, 'click', '[data-ig-buscar]', async (e, b) => (await fetchNow(b)) && load());
   on(view, 'click', '[data-stage]', async (e, b) => (await act(b, () => put(`${API}/interacao/etapas`, { [b.dataset.stage]: b.getAttribute('aria-checked') !== 'true' }))) && load());
   on(view, 'click', '[data-etapa]', (e, b) => {
     f.etapa = b.dataset.etapa;
@@ -431,7 +449,18 @@ export function interacao(view, params) {
     if (r) load();
   });
   bindMessages(view, (id) => data.rows.flatMap((r) => r.mensagens).find((m) => m.id === id), () => data.motivos_recusa, load);
-  load();
+  // Com a tela aberta, busca em silêncio a cada 2 minutos (o servidor ignora se acabou de buscar) e só redesenha se algo mudou
+  const quiet = async () => {
+    const ig = data?.instagram;
+    if (!ig?.conectado || ig.reconectar || !ig.captura || document.hidden) return;
+    const r = await post(`${API}/instagram/buscar`, { quieta: true }).catch(() => null);
+    if (!r || !view.contains(box)) return;
+    if (r.comentarios || r.dms || r.instagram.reconectar || pane === 'gatilhos') load();
+    else render($('[data-ig-box]', view), stripTpl(data.instagram = r.instagram));
+  };
+  load().then(quiet);
+  const timer = setInterval(quiet, 125000);
+  return () => clearInterval(timer);
 }
 
 /* ------------------------- Caçador Outbound ------------------------- */

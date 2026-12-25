@@ -23,7 +23,8 @@ Situação nesta versão:
 | WhatsApp Lite (QR Code) | **Número do próprio especialista (Business ou pessoal) lido por QR Code** num servidor compatível com a Evolution API v2 (seção 18). Precisa do servidor configurado pelo administrador; sem ele, há o modo de teste. |
 | Sites parceiros de cartas contempladas | **Coletor implementado** (seção 22): cada parceiro é cadastrado em Contemplada › Parceiros (login, endereço e caminhos XPath/JSON). Nenhum site é assumido: sem parceiro cadastrado, não há coleta. |
 | LP de compra de cartas contempladas | Endpoint implementado (seção 22). **A LP em si (formulário no site da Vero) ainda precisa ser publicada** apontando para o endpoint. |
-| Instagram, LinkedIn, Google Ads, LinkedIn Ads | Aparecem na tela Integrações como **Em breve**. |
+| Instagram | Comentários dos nossos posts e DMs entram na Engenharia de Vendas › Interação do Perfil, e as respostas aprovadas saem de lá. Só o administrador (seção 24). |
+| LinkedIn, Google Ads, LinkedIn Ads | Aparecem na tela Integrações como **Em breve**. |
 | API de entrada de leads | Implementada (endpoint próprio do CRM). |
 | Qualificação pela R1 (transcrição) | Endpoint implementado no CRM. **O modelo que lê a transcrição da reunião ainda não existe: integração futura.** |
 
@@ -326,7 +327,7 @@ Cartões por categoria, com a situação de cada conexão e o botão Conectar/Ge
 
 | Categoria | Integrações | Quem vê |
 |---|---|---|
-| Mensageria | WhatsApp Lite, WhatsApp Business (API oficial), Instagram (em breve), LinkedIn (em breve) | WhatsApp Lite, Instagram e LinkedIn: todos (cada usuário conecta o seu). API oficial: líder e administrador |
+| Mensageria | WhatsApp Lite, WhatsApp Business (API oficial), Instagram, LinkedIn (em breve) | WhatsApp Lite e LinkedIn: todos (cada usuário conecta o seu). API oficial: líder e administrador. Instagram: só o administrador |
 | Voz | Discadora | Líder e administrador |
 | Marketing | Meta Ads, Google Ads (em breve), LinkedIn Ads (em breve) | Líder e administrador |
 | Produtividade | Google Agenda | Todos (cada usuário conecta a sua) |
@@ -597,3 +598,43 @@ Sem essas variáveis, o item Treinamentos continua abrindo os materiais internos
 - O destino depois do login é sempre um caminho dentro do Academy, sem redirecionamento para outros sites.
 - Contas desligadas no Academy continuam bloqueadas.
 - Cada entrada fica registrada na auditoria do Academy.
+
+## 24. Instagram conectado (Engenharia de Vendas)
+
+Liga a conta profissional da empresa ao CRM pela API oficial da Meta (`graph.instagram.com`, login do Instagram), sem custo. Só o administrador conecta, por **Integrações › Instagram** ou por **Engenharia de Vendas › Interação do Perfil › Conectar o Instagram**.
+
+### 24.1 Como conectar
+
+1. **Conta:** profissional (Empresa ou Criador de conteúdo) e pública. No aplicativo do Instagram: Configurações › Mensagens e respostas ao story › Controles de mensagem › Ferramentas conectadas › ligar "Permitir acesso às mensagens".
+2. **Aplicativo da Meta:** em `developers.facebook.com`, criar o aplicativo com o caso de uso "Gerenciar mensagens e conteúdo no Instagram".
+3. **Permissões:** Casos de uso › Personalizar › "Configuração da API com login do Instagram" › "Adicionar todas as permissões necessárias". São três: `instagram_business_basic`, `instagram_business_manage_messages` e `instagram_business_manage_comments`.
+4. **Código:** na mesma tela, em "Gerar tokens de acesso", adicionar a conta e copiar o código.
+5. **No CRM:** colar o código. Ele é conferido na Meta antes de ser guardado, fica cifrado (`CRM_SECRET_KEY`) e nunca volta para a tela. Conectar liga a etapa 1 (Captura) da Interação.
+
+Como a conta é da própria empresa, não há login de terceiros nem análise do aplicativo pela Meta. O código vale 60 dias e o CRM renova sozinho, uma vez por semana. Se a Meta encerrar o acesso, os administradores recebem um aviso e a tela pede para reconectar; a mesma conta continua de onde parou.
+
+### 24.2 O que entra
+
+- **Quando:** a cada 5 minutos com o CRM em uso, ao abrir a Interação e em **Buscar agora**. Na Vercel não há rotina com o CRM parado: o que chegou nesse tempo entra na próxima busca.
+- **Comentários** dos 50 posts mais recentes, com as respostas dentro deles, e **DMs**. A primeira busca traz os últimos 7 dias; as seguintes, desde a última completa.
+- Passam pelas mesmas regras de gatilho, triagem e pedido para sair (`docs/ESPECIFICACAO.md` §28.3). O mesmo comentário ou DM não entra duas vezes, nem se já tinha sido registrado à mão.
+- A resposta da pessoa continua a mesma conversa e volta a contar os 15 minutos. O que a equipe responde pelo aplicativo também é reconhecido e tira da fila o rascunho que sobrou.
+
+### 24.3 O que sai
+
+Só a mensagem **aprovada**, quando alguém clica em **Enviar pelo Instagram**. Regras da Meta, conferidas antes do envio:
+
+| Envio | Limite |
+|---|---|
+| Resposta pública | Sem prazo, no próprio comentário |
+| Primeira DM a quem comentou | Uma por comentário, até 7 dias depois dele |
+| DM em conversa aberta | Até 24 horas depois da última mensagem da pessoa |
+| DM para quem nunca nos procurou | Não é permitida: Garimpo e Caçador continuam pelo aplicativo |
+
+Se a Meta não confirma o envio, a mensagem fica parada e a tela pergunta se ela saiu, para não mandar duas vezes. A busca resolve sozinha quando a mensagem aparece na conversa.
+
+### 24.4 Rotas, dados e testes
+
+`GET/PATCH /api/engenharia/instagram`, `POST /api/engenharia/instagram/{conectar,desconectar,buscar}` e `POST /api/engenharia/mensagens/:id/enviar`. Código em `server/services/instagram.js` e `public/js/views/instagram.js`; as DMs que continuam uma conversa ficam em `ev_dms`. A entrada pelo n8n (`POST /api/integracoes/n8n/instagram`) continua valendo e não duplica. Testes com a Meta simulada em `test/instagram.test.js`.
+
+**Se os posts têm comentários e a tela avisa que a Meta não entregou nenhum:** o aplicativo pode estar em modo de desenvolvimento. Publique-o no painel da Meta e busque de novo.

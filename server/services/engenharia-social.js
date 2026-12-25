@@ -3,8 +3,9 @@
  * Engenharia de Vendas › captação social (só o administrador): Garimpo Social (P3), Interação do Perfil (P3) e Caçador Outbound (P4).
  *
  * O que este arquivo garante:
- *  - Nada é enviado daqui: o CRM ainda não tem ligação com o Instagram. O agente escreve o rascunho, uma pessoa aprova, envia e
- *    marca como enviado; a resposta também é registrada. Quando houver a ligação oficial, ela entra no lugar do "marcar como enviado".
+ *  - Nada é enviado sozinho: o agente escreve o rascunho e uma pessoa aprova. Com o Instagram conectado (instagram.js), o que foi
+ *    aprovado na Interação sai pelo botão "Enviar"; sem ele, e sempre no Caçador, a pessoa envia pelo aplicativo e marca como enviado.
+ *  - O que foi enviado ou respondido direto no aplicativo do Instagram é reconhecido na busca e entra na mesma conversa.
  *  - Contato frio (Caçador) e quem nos procurou (Interação) têm filas separadas (ev_messages.flow) e regras próprias.
  *  - O ruído (elogio, marcação, vendedor, recusa) não é guardado: só fica o dado de quem mostrou interesse ou ficou em dúvida.
  *  - Uma pessoa é uma linha em ev_profiles (pelo @). Vira cadastro do CRM quando responde com interesse ou por decisão do administrador,
@@ -25,7 +26,7 @@ const HEAT = { quente: 3, morno: 2, revisar: 1 };
 const DISCARD = { vendedor: 'É vendedor ou concorrente', sem_interesse: 'Não tem interesse', fora_do_tema: 'Fora do tema', repetido: 'Já é nosso contato', pediu_para_sair: 'Pediu para sair', ignorado: 'Interação ignorada', outro: 'Outro motivo' };
 const REFUSE = { tom: 'Tom errado', repetitiva: 'Repetitiva', informacao: 'Informação errada', pessoa: 'Não é a pessoa certa', outro: 'Outro motivo' };
 const STAGES = {
-  captura: ['Captura', 'Registra comentários em posts próprios e DMs que chegarem pela integração.'],
+  captura: ['Captura', 'Traz os comentários dos nossos posts e as DMs do Instagram conectado.'],
   resposta: ['Resposta automática', 'Quando um gatilho combina, prepara a resposta pública e a DM para você aprovar.'],
   triagem: ['Triagem', 'Classifica o interesse e separa o que é ruído.'],
   encaminhamento: ['Encaminhamento', 'Assim que a pessoa é qualificada, cria o lead no CRM.'],
@@ -99,7 +100,20 @@ const load = (db, table, id, label) => {
 };
 /** O @ de quem teve os dados apagados fica só como código: a pessoa não volta por outra planilha. */
 const hidden = (u) => `apagado_${sha256(u).slice(0, 20)}`;
-const findProfile = (db, u) => db.prepare('SELECT * FROM ev_profiles WHERE username IN (?, ?)').get(u, hidden(u));
+/** Procura primeiro pelo código da pessoa no Instagram, que não muda quando ela troca o @. */
+function findProfile(db, u, igId = null) {
+  const p = igId ? db.prepare('SELECT * FROM ev_profiles WHERE ig_id IN (?, ?) ORDER BY id LIMIT 1').get(igId, hidden(igId)) : null;
+  return p || db.prepare('SELECT * FROM ev_profiles WHERE username IN (?, ?)').get(u, hidden(u));
+}
+const isBlocked = (p) => !!p && (!!p.opted_out_at || p.username.startsWith('apagado_'));
+/** Código externo: os das DMs passam de 100 letras e só mudam no fim, por isso entram resumidos, nunca cortados. */
+const extId = (v) => {
+  const s = clean(v);
+  return s && String(s).length > 80 ? sha256(String(s)) : s;
+};
+/** Códigos da Meta são só números: qualquer outra coisa é descartada, porque eles entram no endereço do envio. */
+const metaId = (v) => (/^\d{3,40}$/.test(String(v ?? '')) ? String(v) : null);
+const sameText = (a, b) => R.flat(a).replace(/\s+/g, ' ').trim() === R.flat(b).replace(/\s+/g, ' ').trim();
 
 const enrichmentOf = (p) => ((p.phone_norm || p.email_norm) && p.name && p.front ? 'completo' : p.name || p.phone_norm || p.email_norm || p.city || p.bio ? 'parcial' : 'pendente');
 
@@ -219,7 +233,7 @@ function importComments(db, user, rows) {
       continue;
     }
     let p = findProfile(db, u);
-    if (p?.opted_out_at || p?.username.startsWith('apagado_')) {
+    if (isBlocked(p)) {
       out.bloqueados++;
       continue;
     }
@@ -242,7 +256,7 @@ function importProfiles(db, user, rows) {
     const u = R.username(r.username);
     const p = u && findProfile(db, u);
     if (!p) out.fora_do_garimpo++;
-    else if (p.opted_out_at || p.username.startsWith('apagado_')) out.bloqueados++;
+    else if (isBlocked(p)) out.bloqueados++;
     else {
       // Só completa o que está vazio: o que uma pessoa digitou não é trocado pela planilha
       const found = R.contactFromBio(r.bio, r.link);
@@ -567,7 +581,7 @@ function messageView(db, m) {
   const rec = pending && m.flow === 'outbound' ? db.prepare("SELECT skeleton FROM ev_messages WHERE flow = 'outbound' AND status <> 'recusada' AND id < ? ORDER BY id DESC LIMIT 90").all(m.id).map((r) => r.skeleton) : [];
   return {
     id: m.id, flow: m.flow, channel: m.channel, agent: m.agent, persona: m.persona, status: m.status, body: m.body, editada: m.body !== m.body_original, refuse_reason: REFUSE[m.refuse_reason] || m.refuse_reason, approved_at: m.approved_at, sent_at: m.sent_at,
-    reply_body: m.reply_body, reply_at: m.reply_at, outcome: m.outcome, created_at: m.created_at, erros: pending ? R.checkMessage(m.body, { name: R.firstName(name), recent: rec, kind }).map((e) => R.ERRORS[e]) : [],
+    reply_body: m.reply_body, reply_at: m.reply_at, reply_ref: !!m.reply_ref, outcome: m.outcome, created_at: m.created_at, envio: m.status === 'aprovada' ? require('./instagram').sendInfo(db, m) : null, erros: pending ? R.checkMessage(m.body, { name: R.firstName(name), recent: rec, kind }).map((e) => R.ERRORS[e]) : [],
     pessoa: { profile_id: p?.id || null, contact_id: c?.id || p?.contact_id || null, username: p?.username || null, nome: name || null, telefone: phone, frente: R.FRONTS[p?.front] || null, temperatura: p?.temperature || null },
     origem: p ? originOf(db, p.id) : null, janela_aberta: m.channel === 'whatsapp' ? windowOf(phone) : windowOf(null),
   };
@@ -593,12 +607,17 @@ function mirror(db, user, m) {
   };
   if (m.channel === 'comentario') put('observacao', null, `Resposta pública no Instagram: ${m.body}`, m.sent_at, `ev:${m.id}:out`);
   else put(m.channel === 'direct' ? 'direct_enviado' : 'mensagem_enviada', 'saida', m.body, m.sent_at, `ev:${m.id}:out`);
-  if (m.reply_at) put(m.channel === 'whatsapp' ? 'mensagem_recebida' : 'direct_recebido', 'entrada', m.reply_body || 'Respondeu (texto não registrado).', m.reply_at, `ev:${m.id}:in`);
+  // Resposta que chegou pela busca do Instagram já entra como DM recebida (mirrorEvent)
+  if (m.reply_at && !m.reply_ref) put(m.channel === 'whatsapp' ? 'mensagem_recebida' : 'direct_recebido', 'entrada', m.reply_body || 'Respondeu (texto não registrado).', m.reply_at, `ev:${m.id}:in`);
 }
 function mirrorEvent(db, e) {
-  if (!e.contact_id || db.prepare("SELECT 1 FROM activities WHERE source = 'engenharia' AND external_id = ?").get(`ev-evento:${e.id}`)) return;
-  insertActivity(db, { contact_id: e.contact_id, type: e.kind === 'dm' ? 'direct_recebido' : 'observacao', channel: e.kind === 'dm' ? 'direct' : null, direction: e.kind === 'dm' ? 'entrada' : null, notes: e.kind === 'dm' ? e.body : `Comentou no nosso Instagram: ${e.body || ''}`,
-    occurred_at: e.occurred_at, source: 'engenharia', external_id: `ev-evento:${e.id}`, ref_type: 'ev_event', ref_id: e.id });
+  if (!e.contact_id) return;
+  const put = (dm, notes, at, ext) => {
+    if (db.prepare("SELECT 1 FROM activities WHERE source = 'engenharia' AND external_id = ?").get(ext)) return;
+    insertActivity(db, { contact_id: e.contact_id, type: dm ? 'direct_recebido' : 'observacao', channel: dm ? 'direct' : null, direction: dm ? 'entrada' : null, notes, occurred_at: at, source: 'engenharia', external_id: ext, ref_type: 'ev_event', ref_id: e.id });
+  };
+  put(e.kind === 'dm', e.kind === 'dm' ? e.body : `Comentou no nosso Instagram: ${e.body || ''}`, e.occurred_at, `ev-evento:${e.id}`);
+  for (const d of db.prepare('SELECT * FROM ev_dms WHERE event_id = ? ORDER BY occurred_at, id').all(e.id)) put(true, d.body, d.occurred_at, `ev-dm:${d.id}`);
 }
 /** A pessoa virou (ou já era) cadastro: tudo o que ela trocou conosco vai para o histórico dele. */
 function mirrorProfile(db, user, profileId, contactId) {
@@ -632,7 +651,7 @@ function createLead(db, user, profileId) {
       }, { skipDuplicateCheck: true, source: 'engenharia', sourceLabel: details.campaign_name, sourceRef: details.source_ref }).id;
     }
     setRow(db, 'ev_profiles', p.id, { status: 'no_crm', contact_id: id });
-    db.prepare("UPDATE ev_events SET stage = 'no_crm', closed_at = ?, updated_at = ? WHERE profile_id = ? AND stage NOT IN ('ignorado', 'sem_interesse')").run(nowIso(), nowIso(), p.id);
+    db.prepare("UPDATE ev_events SET stage = 'no_crm', waiting_since = NULL, closed_at = ?, updated_at = ? WHERE profile_id = ? AND stage NOT IN ('ignorado', 'sem_interesse')").run(nowIso(), nowIso(), p.id);
     mirrorProfile(db, user, p.id, id);
     log(db, user, { profile: p.id }, 'no_crm', match.length ? 'Ligado ao cadastro que já existia' : 'Lead criado no CRM');
     audit(db, user, 'contact', id, 'engenharia_lead', { origem: details.campaign_name, usuario: p.username }, id);
@@ -647,7 +666,7 @@ function optOut(db, user, { profile = null, contactId = null }) {
   if (profile) {
     setRow(db, 'ev_profiles', profile.id, { status: profile.contact_id ? 'no_crm' : 'descartado', discard_reason: 'pediu_para_sair', opted_out_at: now });
     cancelPending(db, 'profile_id = ?', [profile.id], 'Pediu para sair');
-    db.prepare("UPDATE ev_events SET stage = 'sem_interesse', closed_at = ?, updated_at = ? WHERE profile_id = ? AND stage NOT IN ('ignorado', 'no_crm')").run(now, now, profile.id);
+    db.prepare("UPDATE ev_events SET stage = 'sem_interesse', waiting_since = NULL, closed_at = ?, updated_at = ? WHERE profile_id = ? AND stage NOT IN ('ignorado', 'no_crm')").run(now, now, profile.id);
     log(db, user, { profile: profile.id }, 'pediu_para_sair');
   }
   if (contact) {
@@ -656,8 +675,23 @@ function optOut(db, user, { profile = null, contactId = null }) {
   }
 }
 
+const SENT_AS = { direct: 'DM', whatsapp: 'WhatsApp', comentario: 'Resposta pública' };
+/** A mensagem saiu: pelo botão Enviar, marcada à mão ou reconhecida na busca do Instagram (sem usuário). */
+function markSent(db, user, m, { at = nowIso(), ext = null, via = null } = {}) {
+  setRow(db, 'ev_messages', m.id, { status: 'enviada', sent_by: user?.id ?? null, sent_at: at, external_id: ext ? extId(ext) : m.external_id, sending_at: null, send_error: null });
+  if (m.flow === 'outbound' && m.profile_id) db.prepare("UPDATE ev_profiles SET status = 'abordado', updated_at = ? WHERE id = ?").run(nowIso(), m.profile_id);
+  if (m.event_id) answered(db, m.event_id, m.channel);
+  log(db, user, { profile: m.profile_id, event: m.event_id }, 'mensagem_enviada', [SENT_AS[m.channel], via].filter(Boolean).join(', '));
+  mirror(db, user, load(db, 'ev_messages', m.id, 'Mensagem'));
+}
+/** Respondemos: sai de "Chegou" e, se foi DM, a pessoa deixa de estar esperando. */
+function answered(db, eventId, channel) {
+  db.prepare("UPDATE ev_events SET stage = 'respondido', updated_at = ? WHERE id = ? AND stage = 'novo'").run(nowIso(), eventId);
+  if (channel !== 'comentario') db.prepare('UPDATE ev_events SET waiting_since = NULL WHERE id = ?').run(eventId);
+}
+
 const OUTCOMES = ['interesse', 'conversa', 'sem_interesse', 'sair'];
-/** aprovar, editar, refazer, recusar, enviada ou resposta. Devolve a mensagem atualizada. */
+/** aprovar, editar, refazer, recusar, enviada, nao_saiu ou resposta. Devolve a mensagem atualizada. */
 function messageAction(db, user, id, action, body = {}) {
   guard(user);
   return tx(db, () => {
@@ -671,11 +705,16 @@ function messageAction(db, user, id, action, body = {}) {
     const blocked = () => {
       if (optedOut(db, { profile, contactId: m.contact_id })) throw badRequest('Esta pessoa pediu para sair. A mensagem não pode ser usada.');
     };
+    // Envio sem confirmação do Instagram: primeiro alguém confere se saiu, para a pessoa não receber duas vezes
+    const settled = () => {
+      if (m.sending_at) throw conflict('Confira antes no Instagram se esta mensagem saiu.');
+    };
     const judgeAgent = (verdict, note) => outboundFlow && review(db, user, 'P4', 'mensagem', m.id, verdict, note);
     const save = (fields) => setRow(db, 'ev_messages', m.id, fields);
     const track = (a, detail) => log(db, user, { profile: m.profile_id, event: m.event_id }, a, detail);
     if (action === 'editar') {
       need('rascunho', 'aprovada');
+      settled();
       const t = text(body.body, 1000);
       if (!t) throw badRequest(R.ERRORS.vazia);
       save({ body: t, skeleton: R.skeleton(t, name), status: 'rascunho', approved_by: null, approved_at: null });
@@ -696,6 +735,7 @@ function messageAction(db, user, id, action, body = {}) {
       track('mensagem_aprovada');
     } else if (action === 'recusar') {
       need('rascunho', 'aprovada');
+      settled();
       if (!REFUSE[body.motivo]) throw badRequest('Escolha o motivo da recusa.');
       save({ status: 'recusada', refuse_reason: body.motivo });
       judgeAgent('errado', REFUSE[body.motivo]);
@@ -704,15 +744,18 @@ function messageAction(db, user, id, action, body = {}) {
       if (outboundFlow && profile?.status === 'na_fila') setRow(db, 'ev_profiles', profile.id, { status: 'separado' });
     } else if (action === 'enviada') {
       need('aprovada');
-      blocked();
-      save({ status: 'enviada', sent_by: user.id, sent_at: nowIso() });
-      if (outboundFlow && profile) setRow(db, 'ev_profiles', profile.id, { status: 'abordado' });
-      if (m.event_id) db.prepare("UPDATE ev_events SET stage = 'respondido', updated_at = ? WHERE id = ? AND stage = 'novo'").run(nowIso(), m.event_id);
-      track('mensagem_enviada', { direct: 'DM', whatsapp: 'WhatsApp', comentario: 'Resposta pública' }[m.channel]);
+      if (!m.sending_at) blocked();
+      markSent(db, user, m, { at: m.sending_at || nowIso() });
+    } else if (action === 'nao_saiu') {
+      need('aprovada');
+      if (!m.sending_at) throw conflict('Esta mensagem já mudou de situação. Atualize a tela.');
+      if (Date.now() - Date.parse(m.sending_at) < MIN) throw conflict('O envio acabou de começar. Espere um minuto e confira de novo.');
+      save({ sending_at: null, send_error: null });
+      track('envio_liberado', 'Conferido no Instagram: não saiu');
     } else if (action === 'resposta') {
       need('enviada');
       if (!OUTCOMES.includes(body.desfecho)) throw badRequest('Diga como a pessoa respondeu.');
-      save({ status: 'respondida', reply_body: text(body.texto, 1000), reply_at: nowIso(), outcome: body.desfecho });
+      save({ status: 'respondida', reply_body: text(body.texto, 1000) || m.reply_body, reply_at: m.reply_at || nowIso(), outcome: body.desfecho });
       track('respondeu', { interesse: 'Tem interesse', conversa: 'Respondeu, ainda em conversa', sem_interesse: 'Sem interesse', sair: 'Pediu para sair' }[body.desfecho]);
       if (m.event_id && body.desfecho !== 'sair') db.prepare("UPDATE ev_events SET stage = ?, updated_at = ? WHERE id = ? AND stage IN ('novo', 'respondido', 'em_triagem')").run({ interesse: 'qualificado', conversa: 'em_triagem', sem_interesse: 'sem_interesse' }[body.desfecho], nowIso(), m.event_id);
       if (profile && !profile.contact_id && body.desfecho !== 'sair') setRow(db, 'ev_profiles', profile.id, body.desfecho === 'sem_interesse' ? { status: 'descartado', discard_reason: 'sem_interesse' } : { status: 'respondeu' });
@@ -761,32 +804,49 @@ function ingest(db, user, data = {}, { auto = false } = {}) {
   const code = R.postCode(data.post);
   const at = R.isoOf(data.em) || nowIso();
   if (Date.parse(at) > Date.now() + 5 * MIN) throw badRequest('A data da interação está no futuro.');
-  const ext = `${kind}:${text(data.id, 80) || sha256(`${u}|${code || ''}|${R.flat(body)}|${at.slice(0, 10)}`).slice(0, 32)}`;
+  const ig = metaId(data.ig_id);
+  const ext = `${kind}:${extId(data.id) || sha256(`${u}|${code || ''}|${R.flat(body)}|${at.slice(0, 10)}`).slice(0, 32)}`;
   const again = db.prepare('SELECT id FROM ev_events WHERE external_id = ?').get(ext);
   if (again) return { registrado: false, motivo: 'repetido', id: again.id };
+  // O que já tinha sido registrado à mão ou por planilha recebe o código do Instagram, em vez de entrar duas vezes
+  const known = auto && data.id && db.prepare("SELECT id, body, profile_id FROM ev_events WHERE kind = ? AND username = ? AND source <> 'integracao' AND occurred_at >= ? AND occurred_at <= ?")
+    .all(kind, u, new Date(Date.parse(at) - DAY).toISOString(), new Date(Date.parse(at) + 7 * DAY).toISOString()).find((e) => sameText(e.body, body));
+  if (known) {
+    return tx(db, () => {
+      setRow(db, 'ev_events', known.id, { external_id: ext, ig_id: kind === 'comentario' ? metaId(data.comentario_id) : null, source: 'integracao', occurred_at: at });
+      const p = known.profile_id && load(db, 'ev_profiles', known.profile_id, 'Perfil');
+      if (p && !isBlocked(p)) renamed(db, p, u, ig, data.nome);
+      return { registrado: false, motivo: 'repetido', id: known.id };
+    });
+  }
   return tx(db, () => {
     const now = nowIso();
-    let p = findProfile(db, u);
-    if (p?.opted_out_at || p?.username.startsWith('apagado_')) return { registrado: false, motivo: 'pediu_para_sair' };
-    const trigger = triggerFor(db.prepare('SELECT * FROM ev_triggers WHERE active = 1').all(), kind, code, body);
+    let p = findProfile(db, u, ig);
+    if (isBlocked(p)) return { registrado: false, motivo: 'pediu_para_sair' };
+    // Quem está respondendo a uma mensagem nossa não recebe a apresentação do gatilho
+    const trigger = data.resposta ? null : triggerFor(db.prepare('SELECT * FROM ev_triggers WHERE active = 1').all(), kind, code, body);
     const sig = cfg.triagem ? R.signalOf(body) : { signal: null, reason: null };
     const noise = cfg.triagem && sig.signal === 'ruido' && (!trigger || R.HARD_NOISE.has(sig.reason)) && kind === 'comentario';
     const signal = trigger && ['ruido', 'revisar'].includes(sig.signal) && !noise ? 'morno' : sig.signal;
     const front = trigger?.front || R.detectFront(body) || p?.front || null;
     if (!noise) {
       if (!p) {
-        p = { id: insert(db, 'ev_profiles', { username: u, source: 'interacao', name: text(data.nome, 120), front, temperature: ['quente', 'morno'].includes(signal) ? signal : null, created_at: now, updated_at: now }) };
+        p = { id: insert(db, 'ev_profiles', { username: u, ig_id: ig, source: 'interacao', name: text(data.nome, 120), front, temperature: ['quente', 'morno'].includes(signal) ? signal : null, created_at: now, updated_at: now }) };
         log(db, user, { profile: p.id }, 'chegou', kind === 'dm' ? 'Mandou DM' : 'Comentou em post próprio');
+      } else if (p.source === 'garimpo' && !p.contact_id && db.prepare("SELECT 1 FROM ev_messages WHERE profile_id = ? AND flow = 'outbound' AND sent_at IS NOT NULL").get(p.id)) {
+        // Resposta ao contato frio: continua sendo resultado do Caçador
+        setRow(db, 'ev_profiles', p.id, { status: 'respondeu', discard_reason: null, front });
       } else if (p.source === 'garimpo' && !p.contact_id) {
         // Quem nos procurou deixa de ser contato frio: a fila do Caçador para e a Interação assume
         cancelPending(db, "flow = 'outbound' AND profile_id = ?", [p.id], 'A pessoa nos procurou');
         setRow(db, 'ev_profiles', p.id, { source: 'interacao', status: 'novo', discard_reason: null, front });
         log(db, user, { profile: p.id }, 'passou_para_interacao', 'Nos procurou no perfil');
       } else if (p.status === 'descartado') setRow(db, 'ev_profiles', p.id, { status: 'novo', discard_reason: null });
-      p = findProfile(db, u);
+      p = findProfile(db, u, ig);
+      renamed(db, p, u, ig, data.nome);
     }
     const id = insert(db, 'ev_events', {
-      external_id: ext, kind, username: u, profile_id: noise ? null : p.id, contact_id: noise ? null : p.contact_id, trigger_id: trigger?.id, post_code: code, body, signal: noise ? 'ruido' : signal, reason: trigger && !noise && sig.reason && !['intencao_direta', 'duvida_ou_comparacao'].includes(sig.reason) ? 'gatilho' : sig.reason,
+      external_id: ext, ig_id: kind === 'comentario' ? metaId(data.comentario_id) : null, kind, username: u, profile_id: noise ? null : p.id, contact_id: noise ? null : p.contact_id, trigger_id: trigger?.id, post_code: code, body, signal: noise ? 'ruido' : signal, reason: trigger && !noise && sig.reason && !['intencao_direta', 'duvida_ou_comparacao'].includes(sig.reason) ? 'gatilho' : sig.reason,
       front, stage: noise ? 'ignorado' : 'novo', source: auto ? 'integracao' : data.origem === 'planilha' ? 'planilha' : 'manual', occurred_at: at, closed_at: noise ? now : null, created_at: now, updated_at: now,
     });
     log(db, user, { event: id }, 'registrado', { integracao: 'Pela integração', planilha: 'Pela planilha', manual: 'À mão' }[auto ? 'integracao' : data.origem === 'planilha' ? 'planilha' : 'manual']);
@@ -797,7 +857,103 @@ function ingest(db, user, data = {}, { auto = false } = {}) {
     return { registrado: true, id, etapa: ev.stage, gatilho: trigger?.name || null, rascunhos: drafts };
   });
 }
-const addEvent = (db, user, body) => (guard(user), ingest(db, user, body));
+const addEvent = (db, user, body) => (guard(user), ingest(db, user, { ...body, ig_id: null, comentario_id: null, resposta: false }));
+
+/* ------------------------- Conversas vindas do Instagram conectado ------------------------- */
+
+/** Guarda o código da pessoa e acompanha a troca de @ (se o @ novo já não for de outra). */
+function renamed(db, p, u, ig, name) {
+  const f = {};
+  if (ig && !p.ig_id) f.ig_id = ig;
+  if (p.username !== u && !db.prepare('SELECT 1 FROM ev_profiles WHERE username = ?').get(u)) f.username = u;
+  if (!p.name && clean(name)) f.name = text(name, 120);
+  if (Object.keys(f).length) setRow(db, 'ev_profiles', p.id, f);
+}
+const OPEN = "('novo', 'respondido', 'em_triagem', 'qualificado')";
+/** Conversa em andamento com a pessoa: a DM aberta ou o comentário que já respondemos por DM. */
+const openThread = (db, profileId) => db.prepare(`SELECT * FROM ev_events e WHERE e.profile_id = ? AND e.stage IN ${OPEN} AND (e.kind = 'dm' OR EXISTS (SELECT 1 FROM ev_messages m WHERE m.event_id = e.id AND m.channel = 'direct' AND m.sent_at IS NOT NULL))
+  ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1`).get(profileId);
+
+/** DM que chegou. Continua a conversa aberta ou abre uma interação nova. */
+function receiveDm(db, d) {
+  const ext = `dm:${extId(d.id)}`;
+  if (db.prepare('SELECT 1 FROM ev_events WHERE external_id = ? UNION ALL SELECT 1 FROM ev_dms WHERE external_id = ?').get(ext, ext)) return { registrado: false, motivo: 'repetido' };
+  const u = R.username(d.usuario);
+  if (!u) return { registrado: false, motivo: 'sem_usuario' };
+  return tx(db, () => {
+    let p = findProfile(db, u, d.ig_id);
+    if (isBlocked(p)) return { registrado: false, motivo: 'pediu_para_sair' };
+    const body = text(d.texto, 1000);
+    // A última mensagem nossa que esperava resposta: a resposta fica anotada nela, e uma pessoa diz se há interesse (a hora da Meta não tem milésimos)
+    const sent = p && db.prepare("SELECT * FROM ev_messages WHERE profile_id = ? AND channel = 'direct' AND status = 'enviada' AND reply_at IS NULL AND sent_at <= ? ORDER BY sent_at DESC, id DESC LIMIT 1").get(p.id, new Date(Date.parse(d.em) + 2000).toISOString());
+    const e = p && openThread(db, p.id);
+    let out;
+    if (e) {
+      insert(db, 'ev_dms', { external_id: ext, event_id: e.id, body, occurred_at: d.em, created_at: nowIso() });
+      renamed(db, p, u, d.ig_id, d.nome);
+      const cfg = settings(db).etapas;
+      const sig = cfg.triagem ? R.signalOf(body) : {};
+      const better = n(HEAT[sig.signal]) > n(HEAT[e.signal]);
+      // A primeira DM costuma ser só um "oi": o gatilho e o interesse valem também para o que vem logo depois
+      const trigger = e.stage === 'novo' && !e.trigger_id && !sent ? triggerFor(db.prepare('SELECT * FROM ev_triggers WHERE active = 1').all(), 'dm', null, body) : null;
+      const front = e.front || trigger?.front || R.detectFront(body) || null;
+      setRow(db, 'ev_events', e.id, { stage: e.stage === 'respondido' ? 'em_triagem' : e.stage, waiting_since: e.stage === 'novo' ? null : e.waiting_since || d.em, front, trigger_id: e.trigger_id || trigger?.id, signal: better ? sig.signal : e.signal, reason: better ? sig.reason : e.reason });
+      setRow(db, 'ev_profiles', p.id, { front: p.front || front, temperature: better && sig.signal !== 'revisar' ? sig.signal : p.temperature });
+      log(db, null, { event: e.id }, 'registrado', 'Nova DM na conversa');
+      const now = load(db, 'ev_events', e.id, 'Interação');
+      p = load(db, 'ev_profiles', p.id, 'Perfil');
+      if (trigger && cfg.resposta && !optedOut(db, { profile: p }) && draftReplies(db, null, now, trigger, p)) log(db, null, { event: e.id }, 'resposta_preparada', `Gatilho: ${trigger.name}`);
+      mirrorEvent(db, now);
+      out = { registrado: true, id: e.id, continua: true };
+    } else out = ingest(db, null, { id: d.id, tipo: 'dm', usuario: u, ig_id: d.ig_id, nome: d.nome, texto: body, em: d.em, resposta: !!sent }, { auto: true });
+    if (sent && out.registrado) {
+      setRow(db, 'ev_messages', sent.id, { reply_body: body, reply_at: d.em, reply_ref: ext });
+      if (p.status === 'abordado') setRow(db, 'ev_profiles', p.id, { status: 'respondeu' });
+      log(db, null, { profile: p.id, event: sent.event_id }, 'respondeu', 'Pelo Instagram, falta classificar');
+    }
+    return out;
+  });
+}
+
+/**
+ * Mensagem ou resposta pública nossa vista no Instagram. Se é um texto aprovado aqui, ele vira "enviado"; se foi escrita direto no
+ * aplicativo, entra na conversa como da equipe. Nos dois casos ninguém precisa marcar nada, e o rascunho que sobrou sai da fila.
+ */
+function sawOurs(db, { canal, id, texto, em, profileId = null, eventId = null }) {
+  const ext = extId(id);
+  if (db.prepare('SELECT 1 FROM ev_messages WHERE external_id = ?').get(ext)) return false;
+  return tx(db, () => {
+    const list = db.prepare(`SELECT * FROM ev_messages WHERE channel = ? AND ${eventId ? 'event_id' : 'profile_id'} = ? AND status IN ('aprovada', 'enviada', 'respondida') ORDER BY id DESC LIMIT 40`).all(canal, eventId || profileId).filter((m) => sameText(m.body, texto));
+    const done = list.find((m) => m.status !== 'aprovada' && Math.abs(Date.parse(m.sent_at) - Date.parse(em)) < DAY);
+    if (done) {
+      if (!done.external_id) db.prepare('UPDATE ev_messages SET external_id = ? WHERE id = ?').run(ext, done.id);
+      return false;
+    }
+    const ready = list.find((m) => m.status === 'aprovada' && Date.parse(m.created_at) <= Date.parse(em) + MIN);
+    if (ready) {
+      markSent(db, null, ready, { at: em, ext: id, via: 'vista no Instagram' });
+      return true;
+    }
+    const e = eventId ? load(db, 'ev_events', eventId, 'Interação') : openThread(db, profileId) || db.prepare(`SELECT * FROM ev_events WHERE profile_id = ? AND stage IN ${OPEN} ORDER BY occurred_at DESC, id DESC LIMIT 1`).get(profileId);
+    const p = db.prepare('SELECT * FROM ev_profiles WHERE id = ?').get(profileId || e?.profile_id || 0);
+    if (!p || isBlocked(p)) return false;
+    const msg = newMessage(db, null, { flow: 'interacao', channel: canal, agent: 'equipe', persona: 'pessoa', profile_id: p.id, contact_id: p.contact_id, event_id: e?.id, body: text(texto, 1000), status: 'aprovada' });
+    if (e) cancelPending(db, 'event_id = ? AND channel = ? AND id <> ? AND sending_at IS NULL AND (created_by IS NULL OR created_at <= ?)', [e.id, canal, msg, em], 'Respondida pelo aplicativo do Instagram');
+    markSent(db, null, load(db, 'ev_messages', msg, 'Mensagem'), { at: em, ext: id, via: 'escrita no aplicativo' });
+    return true;
+  });
+}
+/** Confirmação do botão Enviar: guarda o código da mensagem e o da pessoa (vem na resposta privada a um comentário). */
+function confirmSent(db, user, id, { ext, igId }) {
+  return tx(db, () => {
+    const m = load(db, 'ev_messages', id, 'Mensagem');
+    // A busca pode ter visto a mensagem antes desta confirmação
+    if (m.status === 'aprovada') markSent(db, user, m, { ext, via: 'pelo CRM' });
+    else if (!m.sent_by) db.prepare('UPDATE ev_messages SET sent_by = ? WHERE id = ?').run(user.id, m.id);
+    if (metaId(igId) && m.profile_id) db.prepare('UPDATE ev_profiles SET ig_id = ? WHERE id = ? AND ig_id IS NULL').run(metaId(igId), m.profile_id);
+    return messageView(db, load(db, 'ev_messages', id, 'Mensagem'));
+  });
+}
 function importEvents(db, user, body = {}) {
   guard(user);
   const rows = Array.isArray(body.linhas) ? body.linhas.slice(0, LIMIT_ROWS + 1) : [];
@@ -825,7 +981,7 @@ function receive(db, req, body = {}) {
   const list = Array.isArray(body.eventos) ? body.eventos.slice(0, 200) : [body];
   return { resultados: list.map((e) => {
     try {
-      return ingest(db, null, e || {}, { auto: true });
+      return ingest(db, null, { ...e, resposta: false }, { auto: true });
     } catch (err) {
       if (!err.status || err.status >= 500) throw err;
       return { registrado: false, motivo: err.message };
@@ -836,7 +992,8 @@ function receive(db, req, body = {}) {
 const eventView = (db, e, triggers) => ({
   id: e.id, kind: e.kind, username: e.username, profile_id: e.profile_id, contact_id: e.contact_id, nome: e.profile_id ? db.prepare('SELECT name FROM ev_profiles WHERE id = ?').get(e.profile_id)?.name || null : null, post: e.post_code ? `https://www.instagram.com/p/${e.post_code}/` : null,
   texto: e.body, sinal: e.signal, motivo: R.REASONS[e.reason] || null, frente: R.FRONTS[e.front] || null, front: e.front, etapa: e.stage, etapa_nome: EVENT_STAGES[e.stage], gatilho: triggers.get(e.trigger_id) || null, origem: e.source, em: e.occurred_at,
-  atrasado: e.stage === 'novo' && Date.now() - Date.parse(e.occurred_at) > 15 * MIN,
+  atrasado: Date.now() - Date.parse((e.stage === 'novo' ? e.occurred_at : ['respondido', 'em_triagem', 'qualificado'].includes(e.stage) && e.waiting_since) || nowIso()) > 15 * MIN,
+  chegaram: db.prepare('SELECT id, body AS texto, occurred_at AS em FROM ev_dms WHERE event_id = ? ORDER BY occurred_at, id').all(e.id),
   mensagens: db.prepare('SELECT * FROM ev_messages WHERE event_id = ? ORDER BY id').all(e.id).map((m) => messageView(db, m)),
 });
 function interaction(db, user, q = {}) {
@@ -852,14 +1009,14 @@ function interaction(db, user, q = {}) {
   if (q.busca) (where.push('(username LIKE ? OR body LIKE ?)'), params.push(`%${String(q.busca).replace(/^@/, '')}%`, `%${q.busca}%`));
   const total = n(db.prepare(`SELECT COUNT(*) AS n FROM ev_events WHERE ${where.join(' AND ')}`).get(...params).n);
   const page = Math.max(1, parseInt(q.page, 10) || 1);
-  const rows = db.prepare(`SELECT * FROM ev_events WHERE ${where.join(' AND ')} ORDER BY CASE stage WHEN 'novo' THEN 0 WHEN 'qualificado' THEN 1 WHEN 'em_triagem' THEN 2 ELSE 3 END, occurred_at DESC, id DESC LIMIT ? OFFSET ?`).all(...params, PAGE, (page - 1) * PAGE);
+  const rows = db.prepare(`SELECT * FROM ev_events WHERE ${where.join(' AND ')} ORDER BY CASE WHEN stage = 'novo' OR waiting_since IS NOT NULL THEN 0 WHEN stage = 'qualificado' THEN 1 WHEN stage = 'em_triagem' THEN 2 ELSE 3 END, COALESCE(waiting_since, occurred_at) DESC, id DESC LIMIT ? OFFSET ?`).all(...params, PAGE, (page - 1) * PAGE);
   const cfg = settings(db).etapas;
   const drafts = n(db.prepare("SELECT COUNT(*) AS n FROM ev_messages WHERE flow = 'interacao' AND status IN ('rascunho', 'aprovada')").get().n);
   const done = (...s) => s.reduce((a, k) => a + n(counts[k]), 0);
   const numbers = { captura: [done(...Object.keys(EVENT_STAGES)), 'interações registradas'], resposta: [drafts, 'respostas para aprovar ou enviar'], triagem: [done('em_triagem', 'qualificado'), 'em triagem ou qualificadas'], encaminhamento: [done('no_crm'), 'levadas ao CRM'] };
   return {
     etapas: Object.entries(STAGES).map(([k, [nome, faz]]) => ({ chave: k, nome, faz, ligada: cfg[k], numero: numbers[k][0], rotulo: numbers[k][1] })), contagem: counts, nomes: EVENT_STAGES,
-    total, page, limit: PAGE, rows: rows.map((e) => eventView(db, e, names)), gatilhos: triggers, frentes: R.FRONTS, motivos_recusa: REFUSE,
+    total, page, limit: PAGE, rows: rows.map((e) => eventView(db, e, names)), gatilhos: triggers, frentes: R.FRONTS, motivos_recusa: REFUSE, instagram: require('./instagram').status(db),
   };
 }
 function eventAction(db, user, id, action, body = {}) {
@@ -867,7 +1024,7 @@ function eventAction(db, user, id, action, body = {}) {
   return tx(db, () => {
     const e = load(db, 'ev_events', id, 'Interação');
     let p = e.profile_id ? load(db, 'ev_profiles', e.profile_id, 'Perfil') : null;
-    const stage = (s, closed = false) => setRow(db, 'ev_events', e.id, { stage: s, closed_at: closed ? nowIso() : null });
+    const stage = (s, closed = false) => setRow(db, 'ev_events', e.id, { stage: s, waiting_since: null, closed_at: closed ? nowIso() : null });
     const track = (a, d) => log(db, user, { event: e.id, profile: p?.id }, a, d);
     if (e.stage === 'no_crm') throw conflict('Esta interação já está no CRM.');
     if (action === 'responder') {
@@ -961,10 +1118,11 @@ function removeTrigger(db, user, id) {
 /** Apaga os dados da pessoa e guarda só um código do @, para ela não voltar por outra planilha. */
 function erase(db, p) {
   const now = nowIso();
-  if (!p.username.startsWith('apagado_')) db.prepare('UPDATE ev_profiles SET username = ? WHERE id = ?').run(hidden(p.username), p.id);
+  if (!p.username.startsWith('apagado_')) db.prepare('UPDATE ev_profiles SET username = ?, ig_id = ? WHERE id = ?').run(hidden(p.username), p.ig_id ? hidden(p.ig_id) : null, p.id);
   setRow(db, 'ev_profiles', p.id, { status: 'descartado', discard_reason: 'pediu_para_sair', opted_out_at: p.opted_out_at || now, name: null, bio: null, link: null, phone: null, phone_norm: null, email: null, email_norm: null, city: null, notes: null });
   cancelPending(db, 'profile_id = ?', [p.id], 'Dados apagados');
   db.prepare('DELETE FROM ev_comments WHERE profile_id = ?').run(p.id);
+  db.prepare('DELETE FROM ev_dms WHERE event_id IN (SELECT id FROM ev_events WHERE profile_id = ?)').run(p.id);
   db.prepare("UPDATE ev_events SET username = 'apagado', body = NULL, updated_at = ? WHERE profile_id = ?").run(now, p.id);
   db.prepare("UPDATE ev_messages SET body = '[conteúdo removido]', body_original = NULL, reply_body = NULL, updated_at = ? WHERE profile_id = ?").run(now, p.id);
   db.prepare('UPDATE ev_log SET detail = NULL WHERE profile_id = ?').run(p.id);
@@ -983,10 +1141,11 @@ function anonymize(db, contactId) {
   for (const p of db.prepare('SELECT * FROM ev_profiles WHERE contact_id = ?').all(contactId)) erase(db, p);
   cancelPending(db, 'contact_id = ?', [contactId], 'Dados apagados');
   db.prepare("UPDATE ev_messages SET body = '[conteúdo removido]', body_original = NULL, reply_body = NULL WHERE contact_id = ?").run(contactId);
+  db.prepare('DELETE FROM ev_dms WHERE event_id IN (SELECT id FROM ev_events WHERE contact_id = ?)').run(contactId);
   db.prepare("UPDATE ev_events SET username = 'apagado', body = NULL WHERE contact_id = ?").run(contactId);
 }
 
 module.exports = {
   settings, saveStages, saveOutboundRules, importRows, hashtags, patterns, savePattern, readyPatterns, removePattern, testComment, people, decide, savePerson, person, enqueue, pullLeads, createLead, erasePerson,
-  outbound, messageAction, interaction, addEvent, importEvents, receive, event, eventAction, saveTrigger, removeTrigger, anonymize, review, originOf, trail, windowOf, rhythm, STAGES, EVENT_STAGES, DISCARD,
+  outbound, messageAction, interaction, addEvent, importEvents, receive, event, eventAction, saveTrigger, removeTrigger, anonymize, review, originOf, trail, receiveDm, sawOurs, confirmSent, ingest, optedOut, windowOf, rhythm, STAGES, EVENT_STAGES, DISCARD,
 };

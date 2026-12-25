@@ -1,9 +1,10 @@
 // Integrações: cards por categoria (Mensageria, Voz, Marketing, Produtividade e Sistema). O especialista vê as de uso
-// pessoal (WhatsApp Lite, Instagram, LinkedIn e Google Agenda); o líder e o administrador veem todas. O WhatsApp Lite
+// pessoal (WhatsApp Lite, LinkedIn e Google Agenda); o líder e o administrador veem todas, e o Instagram é só do administrador. O WhatsApp Lite
 // abre a janela própria: números conectados por QR Code, nova instância, QR e acesso dos membros.
 import { get, post, put, patch, del } from '../api.js';
 import { html, render, on, state, toast, toastError, confirmDialog, modal, relTime, fmtPhone, $ } from '../ui.js';
 import { icon } from '../icons.js';
+import { instagramDialog } from './instagram.js';
 
 const TONE = { ativo: 'ok', teste: 'warn', aguardando: 'warn', disponivel: 'idle', nao_configurado: 'off', erro: 'err', em_breve: 'off' };
 const BRAND = { sino: 'wa', whatsapp: 'wa', instagram: 'ig', linkedin: 'li', meta: 'meta', google: 'gg', calendario: 'gcal', telefone: 'voz', email: 'mail', ia: 'ia', link: 'api', relatorios: 'bi' };
@@ -31,6 +32,7 @@ export async function show(view) {
     if (!c || c.status === 'em_breve') return;
     if (key === 'whatsapp_lite') return liteManager(() => show(view));
     if (key === 'google_agenda') return googleDialog(c, () => show(view));
+    if (key === 'instagram') return instagramDialog(() => show(view));
     if (key === 'wa_agent') return agentDialog(() => show(view));
     if (key === 'wa_avisos') return noticesDialog(() => show(view));
     if (state.user.role === 'admin') {
@@ -46,7 +48,7 @@ export async function show(view) {
 
 /* ------------------------- Janela própria (painel sobre a tela) ------------------------- */
 
-function sheet(onClose) {
+export function sheet(onClose) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = '<div class="modal wide int-sheet" role="dialog" aria-modal="true"></div>';

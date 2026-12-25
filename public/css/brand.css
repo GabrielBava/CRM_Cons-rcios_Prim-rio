@@ -2930,6 +2930,17 @@ td.center, th.center { text-align: center; }
 .ev-switch[aria-checked=true] i::after { transform: translateX(14px); }
 .ev-switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 10px; }
 .ev-sub { display: flex; gap: 6px; margin-bottom: 12px; }
+.ig-faixa { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--border-soft); border-radius: 14px; background: var(--bg-card); }
+.ig-faixa.erro { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.ig-faixa .integ-logo { width: 38px; height: 38px; flex: none; }
+.ig-faixa > div { flex: 1 1 14rem; min-width: 0; }
+.ig-faixa small { display: block; color: var(--text-muted); }
+.ig-faixa p { flex-basis: 100%; margin: 0; }
+.ig-passos { margin: 10px 0; padding-left: 20px; display: grid; gap: 8px; }
+.ig-passos code { overflow-wrap: anywhere; }
+.ig-como summary { cursor: pointer; font-weight: 600; }
+.ig-como ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.ig-traz { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .ev-sub a { padding: 7px 14px; border-radius: 10px; color: var(--text-muted); }
 .ev-sub a:hover { text-decoration: none; color: var(--text); }
 .ev-sub a.active { background: var(--pill-active); color: var(--text); font-weight: 600; }

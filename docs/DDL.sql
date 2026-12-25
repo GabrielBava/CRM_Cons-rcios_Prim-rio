@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Vero Consórcios (ERP/CRM) — DDL completo do banco (SQLite)
 -- Gerado por scripts/ddl.js a partir de um banco novo, com todas as migrações aplicadas.
--- 111 tabelas · 299 chaves estrangeiras declaradas · 99 índices
+-- 112 tabelas · 300 chaves estrangeiras declaradas · 103 índices
 --
 -- Observações
 --  - O SQLite verifica as chaves estrangeiras na gravação (PRAGMA foreign_keys = ON), não na criação:
@@ -2099,6 +2099,16 @@ CREATE TABLE IF NOT EXISTS ev_comments (
 CREATE INDEX IF NOT EXISTS idx_ev_comments_post ON ev_comments(post_id);
 CREATE INDEX IF NOT EXISTS idx_ev_comments_profile ON ev_comments(profile_id);
 
+CREATE TABLE IF NOT EXISTS ev_dms (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  event_id INTEGER NOT NULL REFERENCES ev_events(id) ON DELETE CASCADE,
+  body TEXT,
+  occurred_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_dms_event ON ev_dms(event_id, occurred_at);
+
 CREATE TABLE IF NOT EXISTS ev_events (
   id INTEGER PRIMARY KEY,
   external_id TEXT NOT NULL UNIQUE,
@@ -2117,7 +2127,9 @@ CREATE TABLE IF NOT EXISTS ev_events (
   occurred_at TEXT NOT NULL,
   closed_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  ig_id TEXT,
+  waiting_since TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ev_events_contact ON ev_events(contact_id);
 CREATE INDEX IF NOT EXISTS idx_ev_events_profile ON ev_events(profile_id);
@@ -2158,9 +2170,15 @@ CREATE TABLE IF NOT EXISTS ev_messages (
   outcome TEXT,
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  external_id TEXT,
+  reply_ref TEXT,
+  sending_at TEXT,
+  send_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ev_messages_contact ON ev_messages(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_event ON ev_messages(event_id);
+CREATE INDEX IF NOT EXISTS idx_ev_messages_ext ON ev_messages(external_id);
 CREATE INDEX IF NOT EXISTS idx_ev_messages_profile ON ev_messages(profile_id);
 CREATE INDEX IF NOT EXISTS idx_ev_messages_status ON ev_messages(flow, status);
 
@@ -2223,9 +2241,11 @@ CREATE TABLE IF NOT EXISTS ev_profiles (
   contact_id INTEGER REFERENCES contacts(id),
   enriched_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  ig_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ev_profiles_contact ON ev_profiles(contact_id);
+CREATE INDEX IF NOT EXISTS idx_ev_profiles_ig ON ev_profiles(ig_id);
 CREATE INDEX IF NOT EXISTS idx_ev_profiles_status ON ev_profiles(source, status);
 
 CREATE TABLE IF NOT EXISTS ev_reviews (

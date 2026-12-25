@@ -3590,7 +3590,7 @@ test('WhatsApp Lite (QR Code): instância no servidor Evolution, conexão, mensa
     // Tela Integrações: especialista vê as de uso pessoal; administrador vê todas
     const pc = await call('c1', 'GET', '/api/integracoes/painel');
     const keys = pc.data.groups.flatMap((g) => g.cards.map((c) => c.key));
-    assert.deepEqual(keys.sort(), ['google_agenda', 'instagram', 'linkedin', 'whatsapp_lite']);
+    assert.deepEqual(keys.sort(), ['google_agenda', 'linkedin', 'whatsapp_lite'], 'o Instagram é da empresa: só o administrador');
     assert.equal(pc.data.groups.find((g) => g.key === 'mensageria').cards.find((c) => c.key === 'whatsapp_lite').status, 'ativo');
     const pa = await call('admin', 'GET', '/api/integracoes/painel');
     assert.deepEqual(pa.data.groups.map((g) => g.key), ['mensageria', 'voz', 'marketing', 'produtividade', 'sistema']);

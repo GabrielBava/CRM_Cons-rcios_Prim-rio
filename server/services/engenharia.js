@@ -421,6 +421,7 @@ function agents(db, user, q = {}) {
   const hits = require('./engenharia-radar').accuracy(db, { from: period.from, to: until });
   const stages = require('./engenharia-social').settings(db).etapas;
   const on = Object.values(stages).filter(Boolean).length;
+  const ig = require('./instagram').status(db);
   const ev = (table, col, where = '') => count(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} >= ? AND ${col} < ? ${where}`);
   return {
     period,
@@ -430,7 +431,7 @@ function agents(db, user, q = {}) {
       { codigo: 'P2', nome: 'Atendimento WhatsApp', faz: 'Conduz a conversa, tira dúvidas, agenda a R1 e passa para o especialista.', situacao: aiState, motor: 'IA Vero, no número central do WhatsApp',
         gera: [['Conversas atendidas', n(log.respondeu?.conversas)], ['R1 agendadas', n(log.agendou_r1?.n)], ['Passadas ao especialista', n(log.transferiu?.n)]], onde: [aiLink, { href: '#/comunicacao/whatsapp', texto: 'Ver conversas' }] },
       { codigo: 'P3', nome: 'Radar Social', faz: 'Garimpa comentários de posts de terceiros e cuida de quem comenta ou manda DM no nosso perfil.', situacao: 'assistido',
-        motor: `Regras do CRM, sem IA. Instagram ainda não conectado: a coleta entra por planilha e o envio é feito por você. Etapas da Interação ligadas: ${on} de 4.`,
+        motor: `Regras do CRM, sem IA. ${ig.conectado && !ig.reconectar ? `Instagram conectado (@${ig.conta.usuario}): comentários e DMs chegam sozinhos e você envia o que aprovar. O Garimpo entra por planilha.` : ig.reconectar ? 'O Instagram perdeu a conexão: conecte de novo na Interação do Perfil.' : 'Instagram ainda não conectado: a coleta entra por planilha e o envio é feito por você.'} Etapas da Interação ligadas: ${on} de 4.`,
         gera: [['Pessoas separadas no Garimpo', ev('ev_log', 'created_at', "AND action = 'separado'")], ['Interações registradas', ev('ev_events', 'occurred_at', "AND stage <> 'ignorado'")], ['Levadas ao CRM', ev('ev_log', 'created_at', "AND action = 'no_crm'")]],
         onde: [{ href: '#/engenharia/garimpo', texto: 'Garimpo Social' }, { href: '#/engenharia/interacao', texto: 'Interação do Perfil' }] },
       { codigo: 'P4', nome: 'Caçador Outbound', faz: 'Escreve a primeira mensagem do contato frio, diferente para cada pessoa.', situacao: 'assistido', motor: 'Regras do CRM, sem IA. Ele escreve, você aprova e envia.',

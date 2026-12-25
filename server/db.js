@@ -1508,6 +1508,12 @@ const ADDED_COLUMNS = {
     ['ai_resume_at', 'TEXT'],
     // Endereçamento novo do WhatsApp (LID): identificador do cliente que às vezes vem no lugar do número
     ['lid', 'TEXT']],
+  // Engenharia de Vendas › Instagram conectado. ig_id é o código da pessoa (ev_profiles) ou do comentário (ev_events) na Meta;
+  // waiting_since: chegou mensagem nova dela e ainda não respondemos
+  ev_profiles: [['ig_id', 'TEXT']],
+  ev_events: [['ig_id', 'TEXT'], ['waiting_since', 'TEXT']],
+  // external_id: código da mensagem no Instagram; reply_ref: DM que trouxe a resposta; sending_at: envio em andamento ou sem confirmação
+  ev_messages: [['external_id', 'TEXT'], ['reply_ref', 'TEXT'], ['sending_at', 'TEXT'], ['send_error', 'TEXT']],
   wa_messages: [['media_store_id', 'INTEGER REFERENCES wa_media(id)'], ['duration', 'INTEGER'], ['ai', 'INTEGER NOT NULL DEFAULT 0']],
   // WhatsApp Lite: mensagens que não entraram no CRM (motivo e quando) para o administrador conferir
   wa_instances: [['ignored_count', 'INTEGER NOT NULL DEFAULT 0'], ['ignored_at', 'TEXT'], ['ignored_reason', 'TEXT'], ['ignored_peer', 'TEXT'],
@@ -3032,6 +3038,16 @@ CREATE TABLE IF NOT EXISTS ev_log (
 );
 CREATE INDEX IF NOT EXISTS idx_ev_log_profile ON ev_log(profile_id);
 CREATE INDEX IF NOT EXISTS idx_ev_log_event ON ev_log(event_id);
+-- DMs que chegaram pelo Instagram depois da primeira (a primeira é o próprio evento). As nossas ficam em ev_messages
+CREATE TABLE IF NOT EXISTS ev_dms (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT NOT NULL UNIQUE,
+  event_id INTEGER NOT NULL REFERENCES ev_events(id) ON DELETE CASCADE,
+  body TEXT,
+  occurred_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ev_dms_event ON ev_dms(event_id, occurred_at);
 `;
 
 /**
@@ -3075,6 +3091,9 @@ function migrate(db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_instance ON wa_conversations(instance_id, last_message_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_peer ON wa_conversations(peer)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_wa_conv_lid ON wa_conversations(lid)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_profiles_ig ON ev_profiles(ig_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_messages_event ON ev_messages(event_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ev_messages_ext ON ev_messages(external_id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_proposals_public_token ON proposals(public_token) WHERE public_token IS NOT NULL');
   // Estratégias de lance anteriores ao histórico: registra a situação atual como o primeiro item do histórico
   db.exec(`INSERT INTO bid_strategy_history (contract_id, contact_id, will_bid, bid_type, bid_pct, use_embedded, use_fgts, notes, created_by, created_at)
