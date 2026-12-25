@@ -1,7 +1,8 @@
 // Contemplada › Parceiros e coleta: cadastro dos sites parceiros (com o login, quando o site pede), as configurações de
 // coleta de cada um (uma por página ou segmento: endereço, paginação, XPath ou caminho JSON de cada campo), o teste da
-// configuração, a coleta manual, a base de termos (padroniza administradora e segmento), o histórico das execuções e a
-// configuração do módulo (administrador).
+// configuração, a coleta manual, o filtro dos parceiros (nome ou endereço, ativo/inativo, coleta mais recente ou mais
+// antiga), a base de termos (padroniza administradora e segmento) e o histórico das execuções. A configuração do
+// módulo fica na página Configurações (contemplated-config.js).
 import { get, post, patch, put, del } from '../api.js';
 import { html, render, $, $$, on, modal, field, toast, toastError, fmtDateTime, relTime, selectOptions, empty, badge, confirmDialog, formData } from '../ui.js';
 import { icon } from '../icons.js';
@@ -12,6 +13,30 @@ const AUTH = { none: 'Sem login', form: 'Login pelo formulário do site', json: 
 const RUN_STATUS = { rodando: ['Rodando', 'warn'], ok: ['OK', 'ok'], alerta: ['Alerta', 'warn'], erro: ['Erro', 'danger'] };
 const TRIGGER = { manual: 'manual', agendada: 'agendada (05h)' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Filtro da lista de parceiros (fica guardado enquanto o CRM estiver aberto)
+const PF_DEFAULT = { q: '', status: '', ordem: 'recente' };
+const pf = { ...PF_DEFAULT };
+const ORDER = [{ value: 'recente', label: 'Coleta mais recente' }, { value: 'antiga', label: 'Coleta mais antiga' }, { value: 'nome', label: 'Nome (A–Z)' }];
+const fold = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// Última coleta do parceiro: a mais recente entre as configurações dele
+const lastRun = (p) => p.sources.reduce((m, x) => (x.last_run_at && (!m || x.last_run_at > m) ? x.last_run_at : m), null);
+function filterPartners(list) {
+  const q = fold(pf.q.trim());
+  const rows = list.filter((p) => (pf.status !== 'ativo' || p.active) && (pf.status !== 'inativo' || !p.active)
+    && (!q || [p.name, p.site, ...p.sources.flatMap((x) => [x.name, x.url])].some((v) => fold(v).includes(q))));
+  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
+  if (pf.ordem === 'nome') return rows.sort(byName);
+  // Mais recente: quem nunca coletou fica no fim; mais antiga: fica no começo (é o dado mais velho)
+  const old = pf.ordem === 'antiga';
+  return rows.sort((a, b) => {
+    const x = lastRun(a);
+    const y = lastRun(b);
+    if (x === y) return byName(a, b);
+    if (!x) return old ? -1 : 1;
+    if (!y) return old ? 1 : -1;
+    return (x < y ? -1 : 1) * (old ? 1 : -1);
+  });
+}
 
 export async function show(view, { cfg }) {
   if (!cfg.can_manage) {
@@ -27,6 +52,12 @@ export async function show(view, { cfg }) {
       </div></div>
     ${tabs(cfg, 'parceiros')}
     <div data-status></div>
+    <form class="filters ct-filters ct-pf" data-pf novalidate hidden>
+      <label class="grow">Buscar<input type="search" name="q" value="${pf.q}" placeholder="Nome do parceiro ou endereço (site ou página da coleta)" autocomplete="off"></label>
+      <label>Situação<select name="status">${selectOptions([{ value: 'ativo', label: 'Ativos' }, { value: 'inativo', label: 'Inativos' }], pf.status, { placeholder: 'Todos' })}</select></label>
+      <label>Ordenar por<select name="ordem">${selectOptions(ORDER, pf.ordem)}</select></label>
+      <span class="small muted ct-pf-count" data-pf-count></span>
+    </form>
     <div data-partners><div class="loading">Carregando…</div></div>
     <section class="card ct-terms" data-terms-card>
       <header class="section-head"><div><h2>Base de termos</h2><small class="muted">Cada parceiro escreve de um jeito ("Consórcio Magalu", "Magazine Luiza", "bens móveis"). Aqui fica o padrão do CRM, para a junção e os filtros juntarem tudo. A palavra "Consórcio" no começo ou no fim do nome já sai sozinha.</small></div>
@@ -34,7 +65,6 @@ export async function show(view, { cfg }) {
       <div data-terms><div class="loading">Carregando…</div></div>
     </section>
     <section class="card"><header class="section-head"><h2>Histórico das coletas</h2></header><div data-runs></div></section>
-    ${cfg.is_admin ? html`<section class="card" data-config-card><header class="section-head"><h2>Configuração do módulo</h2><small class="muted">Comissão padrão da régua, coleta automática e alerta de queda, aprovadores das compras e comunidade no WhatsApp.</small></header><div data-config></div></section>` : ''}
   </div>`);
   let data = null;
   let termsData = null;
@@ -148,14 +178,22 @@ export async function show(view, { cfg }) {
 
   const drawPartners = () => {
     const box = $('[data-partners]', view);
+    $('[data-pf]', view).hidden = !data.partners.length;
     if (!data.partners.length) {
       render(box, html`<div class="card">${empty('Nenhum parceiro cadastrado. Comece pelo "Novo parceiro": o site (ex.: LDCRED, Conségui), o login se o site pedir, e depois a configuração da lista de cartas com o XPath de cada campo.')}</div>`);
       return;
     }
-    render(box, html`${data.partners.map((p) => html`<article class="card ct-partner ${p.active ? '' : 'off'}">
+    const list = filterPartners(data.partners);
+    const filtered = pf.q.trim() || pf.status;
+    render($('[data-pf-count]', view), filtered ? html`${list.length} de ${data.partners.length} parceiro(s) <button type="button" class="btn small ghost" data-pf-clear>Limpar filtro</button>` : `${data.partners.length} parceiro(s)`);
+    if (!list.length) {
+      render(box, html`<div class="card">${empty('Nenhum parceiro com esse filtro.')}<p class="ct-pf-none"><button type="button" class="btn small" data-pf-clear>Limpar filtro</button></p></div>`);
+      return;
+    }
+    render(box, html`${list.map((p) => html`<article class="card ct-partner ${p.active ? '' : 'off'}">
       <header class="ct-partner-head">
         <div><h2>${p.name}</h2>
-          <div class="badges">${p.active ? badge('ativo', 'ok') : badge('inativo', 'muted')}${badge(p.auth_mode === 'none' ? 'sem autenticação' : `tem autenticação · ${p.auth_mode === 'json' ? 'API' : 'formulário'}`, p.auth_mode === 'none' ? '' : 'warn')}${p.site ? html`<a class="small" href="${p.site}" target="_blank" rel="noopener noreferrer">${p.site} ${icon('externo', 11)}</a>` : ''}</div>
+          <div class="badges">${p.active ? badge('ativo', 'ok') : badge('inativo', 'muted')}${badge(p.auth_mode === 'none' ? 'sem autenticação' : `tem autenticação · ${p.auth_mode === 'json' ? 'API' : 'formulário'}`, p.auth_mode === 'none' ? '' : 'warn')}${p.site ? html`<a class="small" href="${p.site}" target="_blank" rel="noopener noreferrer">${p.site} ${icon('externo', 11)}</a>` : ''}<span class="small muted">${lastRun(p) ? `última coleta ${fmtDateTime(lastRun(p))}` : 'nunca coletado'}</span></div>
           ${p.contact_name || p.contact_phone || p.notes ? html`<p class="small muted">${[p.contact_name, p.contact_phone].filter(Boolean).join(' · ')}${p.notes ? ` · ${p.notes}` : ''}</p>` : ''}
         </div>
         <div class="actions"><button type="button" class="btn small" data-new-src="${p.id}">${icon('adicionar', 14)} Configuração</button><button type="button" class="btn small ghost" data-edit-partner="${p.id}">Editar</button><button type="button" class="btn small ghost" data-del-partner="${p.id}" aria-label="Remover ${p.name}">${icon('lixeira', 14)}</button></div>
@@ -204,6 +242,24 @@ export async function show(view, { cfg }) {
       await load();
     }
   };
+
+  /* ----- Filtro dos parceiros ----- */
+  on(view, 'submit', '[data-pf]', (e) => e.preventDefault());
+  on(view, 'input', '[data-pf] input[name=q]', (e, el) => {
+    pf.q = el.value;
+    drawPartners();
+  });
+  on(view, 'change', '[data-pf] select', (e, el) => {
+    pf[el.name] = el.value;
+    drawPartners();
+  });
+  on(view, 'click', '[data-pf-clear]', () => {
+    Object.assign(pf, { ...PF_DEFAULT, ordem: pf.ordem });
+    const f = $('[data-pf]', view);
+    f.q.value = '';
+    f.status.value = '';
+    drawPartners();
+  });
 
   /* ----- Ações ----- */
   const partnerById = (id) => data.partners.find((p) => p.id === Number(id));
@@ -311,7 +367,6 @@ export async function show(view, { cfg }) {
     load();
   });
 
-  if (cfg.is_admin) configSection($('[data-config]', view), cfg);
   await load();
   return undefined;
 }
@@ -438,7 +493,6 @@ const WHERE = {
   coluna: 'coluna', linha: 'na linha (fora das colunas)', grupo: 'linha de grupo acima da carta', fora: 'fora da linha da carta', página: 'página (o mesmo em todas)',
   carta: 'dentro da carta', 'valor fixo': 'valor fixo', 'texto da carta': 'texto da carta (termo fixo)', json: 'item da API',
 };
-const HOW_COL = { nome: 'pelo nome', formato: 'pelo formato dos valores', grupo: 'linha de grupo' };
 const NAV = {
   nenhuma: { icon: 'lista', title: 'Sem nenhuma ação (padrão)', desc: 'Todas as cotas estão na mesma página. Coleta só a página do endereço (ou as páginas da numeração, se informada).' },
   rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais").' },
@@ -568,23 +622,23 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         </details>
       </fieldset>
       <fieldset class="ct-fieldset ct-step" data-html-step><legend><span class="ct-step-n">3</span> HTML da página (opcional)</legend>
-        <p class="small muted">Anexe a página das cotas como o navegador mostra (já logado). Assim dá para testar e ajustar os caminhos sem depender do site, e conferir se o coletor acha todas as linhas da tabela.</p>
+        <p class="small muted">Anexe a página das cotas (já logado). Ao anexar, o CRM reconhece sozinho a tabela ou os cards e os campos, e mostra o teste dos campos no fim do formulário para você validar com a tela do site.</p>
         <div data-html-chip></div>
         <div class="ct-sum-actions">
           <label class="btn small ct-file-btn">${icon('anexo', 14)} Anexar arquivo .html<input type="file" accept=".html,.htm,text/html" data-html-file></label>
           <button type="button" class="btn small" data-html-paste>${icon('copiar', 14)} Colar HTML</button>
         </div>
         <div class="ct-paste" data-paste-box hidden>
-          <textarea rows="6" data-html-text aria-label="HTML da página" placeholder="Cole aqui o HTML da página (outerHTML)"></textarea>
+          <textarea rows="6" data-html-text aria-label="HTML da página" placeholder="Cole aqui o código-fonte da página (Ctrl+U › Ctrl+A › Ctrl+C)"></textarea>
           <div class="ct-sum-actions"><button type="button" class="btn small primary" data-html-use>Usar este HTML</button><button type="button" class="btn small ghost" data-html-cancel>Cancelar</button></div>
         </div>
         <details class="ct-adv"><summary>Como pegar o HTML da página</summary>
           <ol class="small ct-howto">
-            <li>Entre no portal do parceiro e abra a tela das cotas, com todas as linhas na tela.</li>
-            <li>Aperte F12 (ou botão direito › Inspecionar). Na aba Elements, clique com o botão direito na primeira linha (<code>&lt;html&gt;</code>) › Copiar › Copiar outerHTML.</li>
-            <li>Aqui, clique em "Colar HTML" e cole. Outra opção: Ctrl+S na página (Página da Web, somente HTML) e "Anexar arquivo .html".</li>
+            <li>Entre no portal do parceiro e abra a tela das cotas.</li>
+            <li><strong>Melhor: o código-fonte.</strong> Aperte Ctrl+U (abre o código-fonte da página), Ctrl+A e Ctrl+C. Aqui, clique em "Colar HTML" e cole. Ou Ctrl+S › "Página da Web, somente HTML" e "Anexar arquivo .html". O código-fonte traz todas as linhas que o site entrega, mesmo as que a tabela mostra por páginas ("Mostrando 1 a 100 de 450").</li>
+            <li>Se o código-fonte vier sem as cotas (a página monta a tabela por JavaScript): na tabela, escolha "Mostrar todos" (ou o maior número de linhas por página); aperte F12 › aba Elements › botão direito na primeira linha (<code>&lt;html&gt;</code>) › Copiar › Copiar outerHTML e cole aqui. O F12 guarda só as linhas que estão na tela.</li>
           </ol>
-          <p class="small muted">Scripts, estilos e imagens saem sozinhos (até 3 MB depois da limpeza). Os dados das cotas ficam guardados só nesta configuração.</p>
+          <p class="small muted">Quando a página diz que tem mais linhas do que as do HTML (ex.: "Mostrando 1 a 100 de 450 registros"), o CRM avisa no reconhecimento e no teste. Scripts, estilos e imagens saem sozinhos (até 3 MB depois da limpeza). Os dados das cotas ficam guardados só nesta configuração.</p>
         </details>
       </fieldset>
       <fieldset class="ct-fieldset ct-step"><legend><span class="ct-step-n">4</span> Onde estão as cartas</legend>
@@ -597,9 +651,8 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         <div data-item-field>${field({ name: 'item_path', label: ITEM_LABEL[s?.mode === 'json' ? 'json' : kind], value: s?.item_path, full: true, placeholder: ITEM_HINT[s?.mode === 'json' ? 'json' : kind] })}</div>
         <div class="ct-sum-actions ct-rec-bar" data-rec-bar>
           <button type="button" class="btn small primary" data-recognize>${icon('confirmar', 14)} Reconhecer campos</button>
-          <small class="muted">Acha a tabela das cotas (no HTML anexado ou no site) e liga cada coluna ao campo do CRM pelo modelo padrão. Depois use "Testar no site" e salve.</small>
+          <small class="muted">Descobre se a página é tabela ou listagem, acha as cartas (no HTML anexado ou no site) e liga cada campo pelo modelo padrão. O teste dos campos aparece no fim do formulário para você validar.</small>
         </div>
-        <div data-rec-res></div>
         <details class="ct-adv ct-model" data-model><summary>Modelo padrão de campos (os nomes de coluna que o CRM reconhece)</summary>
           <div class="table-wrap"><table class="compact ct-model-table"><thead><tr><th>Campo do CRM</th><th>Nomes reconhecidos na página</th></tr></thead>
             <tbody>${(data.model || []).map((m) => html`<tr><td data-label="Campo">${F[m.key] || m.key}${data.required.includes(m.key) ? html` <span class="req">*</span>` : ''}</td><td data-label="Nomes">${m.names.join(' · ')}</td></tr>`)}</tbody></table></div>
@@ -616,6 +669,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
             <li><strong>Expressão</strong> (avançado): uma expressão regular que recorta o texto, depois do termo. Ex.: <code>(\\d+)x</code>.</li>
           </ul>
         </details>
+        <div class="alert warn small ct-adjust-note" data-adjust-note hidden></div>
         <div class="table-wrap"><table class="compact ct-fields ${Object.values(f).some((x) => x?.regex) ? 'with-regex' : ''}" data-fields-table>
           <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Termo fixo <small class="muted">({valor} = o valor)</small></th><th class="ct-rx">Expressão</th><th>Valor fixo</th></tr></thead>
           <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req" data-req>*</span>` : ''}</td>
@@ -645,10 +699,12 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
       </fieldset>
     </div>
     <div class="ct-sum-actions ct-test-bar">
+      <button type="button" class="btn" data-recognize data-rec-end>${icon('selecionar', 15)} Reconhecer campos</button>
       <button type="button" class="btn" data-test-now>${icon('confirmar', 15)} Testar no site</button>
       <button type="button" class="btn" data-test-html>${icon('documentos', 15)} Testar no HTML anexado</button>
       <small class="muted">Mostra todas as cartas lidas, os ajustes dos caminhos e a navegação. Não grava nada.</small>
     </div>
+    <div data-rec-res></div>
     <div data-test-res></div>`,
     onMount(form) {
       const preview = () => {
@@ -681,9 +737,10 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         const lab = $('[data-item-field] label', form);
         if (lab) lab.textContent = ITEM_LABEL[json ? 'json' : k];
         form.item_path.placeholder = ITEM_HINT[json ? 'json' : k];
-        $('[data-rec-bar]', form).hidden = json || k !== 'tabela';
+        $('[data-rec-bar]', form).hidden = json;
+        $('[data-rec-end]', form).hidden = json;
         $('[data-model]', form).hidden = json || k !== 'tabela';
-        if (json || k !== 'tabela') render($('[data-rec-res]', form), '');
+        if (json) render($('[data-rec-res]', form), '');
         $$('[name="page_kind"]', form).forEach((i) => i.closest('.ct-nav-opt').classList.toggle('on', i.checked));
       };
       const syncMode = () => {
@@ -707,10 +764,10 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         h.pending = { html: clean, name, size };
         h.remove = false;
         drawHtml();
-        // Página em tabela: o CRM já procura a tabela e os campos no HTML (preenche sozinho se o formulário estiver vazio)
-        const table = form.mode.value !== 'json' && (formData(form).page_kind || 'tabela') === 'tabela';
-        toast(`HTML anexado (${kbText(size)}).${table ? ' Reconhecendo os campos…' : ' Use "Testar no HTML anexado".'}`);
-        if (table) recognize(null, { auto: true });
+        // Pré-reconhecimento: o CRM já procura a tabela (ou os cards) e os campos no HTML e mostra o teste no fim do formulário
+        const auto = form.mode.value !== 'json';
+        toast(`HTML anexado (${kbText(size)}).${auto ? ' Reconhecendo os campos: o teste aparece no fim do formulário.' : ' Use "Testar no HTML anexado".'}`);
+        if (auto) recognize(null, { auto: true });
         return true;
       };
       form.mode.addEventListener('change', syncMode);
@@ -833,36 +890,102 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
       });
       // Expressão avançada: a coluna aparece só quando pedida (ou já usada)
       on(form, 'change', '[data-show-regex]', (e, c) => $('[data-fields-table]', form).classList.toggle('with-regex', c.checked));
-      // Reconhecer campos: acha a tabela das cotas e liga cada coluna ao campo do CRM pelo modelo padrão
+      // Reconhecer campos: tabela ou listagem, de onde vem cada campo e o teste dos campos. Nada vai para o formulário sem o
+      // usuário validar: "Validar" aplica tudo; "Não validar" mantém só os campos marcados como fiéis e marca os outros na
+      // tabela dos campos para ajustar.
       let rec = null;
-      const formEmpty = () => !form.item_path.value.trim() && !Object.keys(F).some((k) => form.elements[`f_${k}_path`]?.value.trim());
-      const applyMap = (r, { quiet = false } = {}) => {
-        form.item_path.value = r.table_path;
-        const k = $('[name="page_kind"][value="tabela"]', form);
-        if (k && !k.checked) {
-          k.checked = true;
+      const recBox = () => $('[data-rec-res]', form);
+      const applyKind = (k) => {
+        const radio = $(`[name="page_kind"][value="${k}"]`, form);
+        if (radio && !radio.checked) {
+          radio.checked = true;
           syncKind();
         }
-        for (const [key, v] of Object.entries(r.fields || {})) {
-          const input = form.elements[`f_${key}_path`];
-          if (input) input.value = v.path;
-          const term = form.elements[`f_${key}_term`];
-          if (term && v.term) term.value = v.term;
+      };
+      const setField = (k, v = {}) => {
+        for (const part of ['path', 'term', 'regex', 'value']) {
+          const input = form.elements[`f_${k}_${part}`];
+          if (input) input.value = v[part] || '';
         }
-        if (!quiet) toast('Mapa aplicado no formulário. Agora use "Testar no site" e salve a configuração.');
+        const c = $('[data-show-regex]', form);
+        if (v.regex && c && !c.checked) {
+          c.checked = true;
+          $('[data-fields-table]', form).classList.add('with-regex');
+        }
+      };
+      const clearAdjust = () => {
+        $$('.ct-adjust', form).forEach((x) => x.classList.toggle('ct-adjust', false));
+        $$('input[data-was]', form).forEach((i) => {
+          i.placeholder = i.dataset.hint || '';
+          i.removeAttribute('data-was');
+          i.removeAttribute('data-hint');
+        });
+        $('[data-adjust-note]', form).hidden = true;
+      };
+      // Campo não fiel: fica vazio, marcado em amarelo, com o que o reconhecimento tinha achado como lembrete
+      const flag = (k, row) => {
+        const input = form.elements[`f_${k}_path`];
+        const tr = input?.closest('tr');
+        if (!tr) return;
+        tr.classList.add('ct-adjust');
+        const was = [row?.path, row?.term].filter(Boolean).join(' · ');
+        if (was) {
+          input.dataset.hint = input.placeholder || '';
+          input.dataset.was = '1';
+          input.placeholder = `não fiel: ${was}`;
+        }
+      };
+      const applyRec = (r, keep = null) => {
+        clearAdjust();
+        const all = !keep;
+        const adjust = [];
+        if (all || keep.has('item')) {
+          applyKind(r.kind);
+          form.item_path.value = r.item_path || '';
+        } else {
+          form.item_path.value = '';
+          $('[data-item-field]', form).classList.add('ct-adjust');
+          adjust.push(r.kind === 'tabela' ? 'XPath da tabela' : 'caminho dos cards');
+        }
+        const rows = Object.fromEntries((r.field_rows || []).map((x) => [x.key, x]));
+        for (const k of Object.keys(F)) {
+          const conf = r.config?.[k];
+          if (all) setField(k, conf);
+          else if (keep.has(k)) {
+            if (conf) setField(k, conf);
+          } else if (rows[k]) {
+            setField(k, {});
+            flag(k, rows[k]);
+            adjust.push(F[k]);
+          }
+        }
+        const kept = all ? [] : [...keep].filter((k) => k !== 'item').map((k) => F[k] || k);
+        if (adjust.length) {
+          const note = $('[data-adjust-note]', form);
+          note.hidden = false;
+          render(note, html`<strong>Ajuste os campos marcados em amarelo:</strong> ${adjust.join(', ')}. Eles não estavam fiéis no reconhecimento (o que ele achou aparece no campo, como lembrete). ${r.kind === 'listagem' ? 'Na listagem, informe o caminho ou o termo fixo: ele vale por cima do reconhecido no card. ' : ''}Depois use "Testar" e salve.`);
+        }
+        const box = $('[data-rec-box]', recBox());
+        if (box) {
+          box.classList.toggle('rejecting', false);
+          box.classList.add('decided');
+          render($('[data-rec-done]', box), all
+            ? html`<p class="small ok-text">${icon('confirmar', 13)} Validado: o tipo da página, o caminho das cartas e os campos foram para o formulário. Salve a configuração para usar na coleta.</p>`
+            : html`<p class="small">${kept.length ? html`<span class="ok-text">Mantidos: ${kept.join(', ')}.</span> ` : ''}${adjust.length ? html`<span class="warn-text">Para ajustar: ${adjust.join(', ')}.</span>` : ''}</p>`);
+        }
+        if (adjust.length) $('[data-fields-table]', form).scrollIntoView({ block: 'center', behavior: 'smooth' });
+        toast(all ? 'Reconhecimento validado: campos no formulário. Salve a configuração.' : `Campos fiéis mantidos${adjust.length ? `; ajuste os ${adjust.length} marcado(s) em amarelo` : ''}.`);
       };
       recognize = async (b = null, { auto = false } = {}) => {
-        const box = $('[data-rec-res]', form);
+        const box = recBox();
         const extra = h.pending ? { html: h.pending.html, html_name: h.pending.name } : h.saved && !h.remove && s?.id ? { use_html: true } : {};
         if (b) b.disabled = true;
-        render(box, html`<p class="muted small"><span class="ct-spin" aria-hidden="true"></span> ${extra.html || extra.use_html ? 'Procurando a tabela das cotas no HTML anexado…' : 'Abrindo a página no site e procurando a tabela das cotas…'}</p>`);
+        render(box, html`<p class="muted small"><span class="ct-spin" aria-hidden="true"></span> ${extra.html || extra.use_html ? 'Reconhecendo a tabela (ou os cards) e os campos no HTML anexado…' : 'Abrindo a página no site e reconhecendo a tabela (ou os cards) e os campos…'}</p>`);
         try {
           rec = await post('/api/contempladas/fontes/reconhecer', { partner_id: partner.id, source_id: s?.id, ...readSource(form, F), ...extra });
-          const applied = !!rec.ok && auto && formEmpty();
-          if (applied) applyMap(rec, { quiet: true });
-          render(box, recResult(rec, F, { applied }));
-          if (applied) toast('Campos reconhecidos no HTML e preenchidos. Agora use "Testar no site" e salve a configuração.');
-          if (!auto) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          render(box, recResult(rec, F));
+          if (rec.ok && !auto) toast('Confira o teste dos campos no fim do formulário e valide.');
+          box.scrollIntoView({ block: 'start', behavior: 'smooth' });
         } catch (err) {
           render(box, html`<div class="alert danger small">${err.message}</div>`);
         } finally {
@@ -870,10 +993,35 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         }
       };
       on(form, 'click', '[data-recognize]', (e, b) => recognize(b));
-      on(form, 'click', '[data-use-map]', (e, b) => {
+      on(form, 'click', '[data-rec-ok]', () => {
+        if (rec?.ok) applyRec(rec);
+      });
+      const rejecting = (yes) => {
+        const box = $('[data-rec-box]', recBox());
+        if (!box) return;
+        box.classList.toggle('rejecting', yes);
+        $('[data-rec-reject]', box).hidden = !yes;
+        $('[data-rec-decide]', box).hidden = yes;
+        if (yes) $('[data-rec-fields]', box).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      };
+      on(form, 'click', '[data-rec-no]', () => rejecting(true));
+      on(form, 'click', '[data-rec-back]', () => rejecting(false));
+      on(form, 'click', '[data-rec-all]', () => {
+        const boxes = $$('[data-fiel]', recBox());
+        const check = boxes.some((c) => !c.checked);
+        boxes.forEach((c) => {
+          c.checked = check;
+        });
+      });
+      on(form, 'click', '[data-rec-keep]', () => {
         if (!rec?.ok) return;
-        applyMap(rec);
-        b.replaceWith(Object.assign(document.createElement('span'), { className: 'small ok-text', textContent: 'Mapa aplicado no formulário.' }));
+        const keep = new Set($$('[data-fiel]', recBox()).filter((c) => c.checked).map((c) => c.dataset.fiel));
+        applyRec(rec, keep);
+      });
+      // Ao mexer num campo marcado para ajustar, sai a marcação
+      on(form, 'input', '[data-fields-table] input, [name="item_path"]', (e, input) => {
+        const box = input.closest('.ct-adjust');
+        if (box) box.classList.toggle('ct-adjust', false);
       });
       syncNav();
       syncMode();
@@ -918,38 +1066,81 @@ function cardsOverview(r, label) {
   </div>`;
 }
 
-/** Resultado do "Reconhecer campos": a tabela achada, o mapa coluna → campo, o que faltou e a prévia das cartas. */
-function recResult(r, F, { applied = false } = {}) {
+/** Tabela incompleta: a página diz que tem mais linhas (ou páginas) do que as lidas, com o que fazer. */
+function pagingBox(p) {
+  const a = p?.advice;
+  if (!a) return '';
+  return html`<div class="alert ${a.level === 'danger' ? 'danger' : 'warn'} small ct-paging"><strong>${a.title}</strong>
+    ${a.tips?.length ? html`<ul>${a.tips.map((t) => html`<li>${t}</li>`)}</ul>` : ''}</div>`;
+}
+
+/** De onde o reconhecimento leu cada campo, em palavras. */
+function recWhere(f) {
+  if (f.source === 'faltando') return html`<span class="warn-text">não achado na página</span>`;
+  if (f.where === 'coluna') return html`coluna ${f.column}${f.header ? html` <small class="muted">"${f.header}"</small>` : ''}`;
+  if (f.where === 'card') return 'no card';
+  return WHERE[f.where] || f.where || '—';
+}
+
+/**
+ * Resultado do "Reconhecer campos": o tipo da página (tabela ou listagem) e como leu, o aviso de tabela incompleta, de
+ * onde vem cada campo (com exemplos), o teste dos campos (as cartas lidas) e a decisão: "Validar" (tudo vai para o
+ * formulário) ou "Não validar" (marcar os campos fiéis, que ficam; os outros vão para a tabela dos campos para ajustar).
+ */
+function recResult(r, F) {
   const label = (k) => F[k] || k;
   if (!r.ok) {
-    return html`<div class="ct-test ct-rec"><div class="alert warn small">${r.error || 'Nenhuma tabela reconhecida nesta página.'}</div>
+    return html`<div class="ct-test ct-rec"><div class="alert warn small">${r.error || 'Nenhuma tabela ou listagem de cartas reconhecida nesta página.'}</div>
       ${r.notes?.length ? html`<ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul>` : ''}
       ${r.log?.length ? html`<details><summary>Registro do acesso</summary><pre class="ct-pre">${r.log.join('\n')}</pre></details>` : ''}</div>`;
   }
   const p = r.preview || {};
-  return html`<div class="ct-test ct-rec">
-    <p class="ok-text"><strong>${icon('confirmar', 14)} Tabela reconhecida ${r.origin === 'html' ? 'no HTML anexado' : 'no site'}</strong> <small class="muted">· ${r.rows} linha(s) com dados${r.groups ? ` · ${r.groups} linha(s) de grupo` : ''}${r.tables > 1 ? ` · ${r.tables} tabelas na página` : ''}</small></p>
-    <p class="small">XPath da tabela: <code>${r.table_path}</code> · ${r.header?.source ? html`nomes das colunas: ${r.header.source}` : html`<span class="warn-text">a tabela não tem nomes nas colunas</span>`}</p>
-    <div class="table-wrap"><table class="compact ct-map"><thead><tr><th>#</th><th>Nome na página</th><th>Campo do CRM</th><th>Como</th><th>Exemplo</th><th>Caminho</th></tr></thead><tbody>
-      ${r.columns.map((c) => {
-        const keys = [...new Set([c.key, ...Object.keys(c.terms || {}), c.link ? 'link' : null].filter(Boolean))];
-        return html`<tr class="${keys.length ? '' : 'free'}"><td data-label="#">${c.n}</td>
-        <td data-label="Nome na página">${c.header || html`<span class="muted">sem nome</span>`}</td>
-        <td data-label="Campo do CRM">${keys.length ? keys.map((k, i) => html`${i ? ' + ' : ''}<strong>${label(k)}</strong>`) : html`<span class="muted">${c.dup ? `nenhum (repete ${label(c.dup)})` : 'nenhum'}</span>`}</td>
-        <td data-label="Como">${[c.key ? HOW_COL[c.how] || c.how : '', c.terms ? 'termo fixo' : '', c.link ? 'link de cada linha' : ''].filter(Boolean).join(' · ')}</td>
-        <td data-label="Exemplo" class="ct-ex">${c.example || '—'}</td>
-        <td data-label="Caminho">${c.key || c.terms ? html`<code>${c.path}</code>` : ''}${Object.values(c.terms || {}).map((t) => html` · <code>${t}</code>`)}${c.link && r.fields.link ? html`${c.key || c.terms ? ' · ' : ''}<code>${r.fields.link.path}</code>` : ''}</td></tr>`;
-      })}
-      ${r.group ? html`<tr><td data-label="#">—</td><td data-label="Nome na página">Linha de grupo</td><td data-label="Campo do CRM"><strong>${label(r.group.key)}</strong></td><td data-label="Como">${HOW_COL.grupo}</td><td data-label="Exemplo" class="ct-ex">${(r.group.examples || []).join(', ')}</td><td data-label="Caminho"><code>${r.group.path}</code></td></tr>` : ''}
+  const table = r.kind === 'tabela';
+  const kindText = table ? 'Tabela' : 'Listagem (cards)';
+  const rows = r.field_rows || [];
+  const money = (v) => fmtCell(v, true);
+  return html`<div class="ct-test ct-rec" data-rec-box>
+    <p class="ok-text"><strong>${icon('confirmar', 14)} Reconhecido ${r.origin === 'html' ? 'no HTML anexado' : 'no site'}: ${kindText}</strong> <small class="muted">· ${table ? `${r.rows} linha(s) com dados${r.groups ? ` · ${r.groups} linha(s) de grupo` : ''}${r.tables > 1 ? ` · ${r.tables} tabelas na página` : ''}` : `${r.cards.count} card(s) · ${r.cards.links} com link`}</small></p>
+    ${pagingBox(r.paging)}
+    <div class="ct-rec-how small">
+      <p><strong>Como leu:</strong> ${table
+        ? html`pelo XPath da tabela <code>${r.table_path}</code>; cada linha com dados é uma carta; ${r.header?.source ? html`nomes das colunas: ${r.header.source}` : html`<span class="warn-text">a tabela não tem nomes nas colunas (campos ligados pelo formato dos valores)</span>`}.`
+        : html`pelos cards da listagem <code>${r.item_path}</code> (${HOW_CARDS[r.cards.how] || r.cards.how}); os campos pelos nomes escritos em cada card ("Crédito", "Entrada"…) e pelo formato dos valores.`}</p>
+      ${r.kind_changed ? html`<p class="warn-text">O formulário estava em "${r.kind_hint === 'tabela' ? 'Tabela' : 'Listagem'}": ao validar, o tipo da página passa a "${kindText}".</p>` : ''}
+    </div>
+    <div class="table-wrap"><table class="compact ct-map ct-rec-fields" data-rec-fields><thead><tr><th class="ct-fiel">Fiel?</th><th>Campo</th><th>De onde</th><th>Caminho · termo</th><th>Exemplos</th><th class="num">Com valor</th></tr></thead><tbody>
+      <tr class="ct-rec-item"><td class="ct-fiel" data-label="Fiel?"><input type="checkbox" data-fiel="item" aria-label="As cartas (${table ? 'linhas da tabela' : 'cards'}) estão fiéis"></td>
+        <td data-label="Campo"><strong>Cada carta</strong></td><td data-label="De onde">${table ? 'XPath da tabela (cada linha com dados)' : 'caminho dos cards'}</td>
+        <td data-label="Caminho · termo"><code>${r.item_path || '—'}</code></td><td data-label="Exemplos">${table ? `${r.rows} linha(s)` : `${r.cards.count} card(s)`}</td><td class="num" data-label="Com valor">${p.items != null ? `${p.ok}/${p.items} válida(s)` : '—'}</td></tr>
+      ${rows.map((f) => html`<tr class="${f.source === 'faltando' ? 'missing' : f.filled || f.value ? '' : 'empty'}"><td class="ct-fiel" data-label="Fiel?"><input type="checkbox" data-fiel="${f.key}" aria-label="${label(f.key)} está fiel"></td>
+        <td data-label="Campo">${label(f.key)}${f.source === 'formulário' ? html`<small class="ct-sub">já estava no formulário</small>` : ''}</td>
+        <td data-label="De onde">${recWhere(f)}${f.how ? html`<small class="ct-sub">${f.how}</small>` : ''}</td>
+        <td data-label="Caminho · termo">${f.path ? html`<code>${f.path}</code>` : ''}${f.term ? html`${f.path ? ' · ' : ''}<code>${f.term}</code>` : ''}${f.regex ? html` · <code>${f.regex}</code>` : ''}${f.value ? html`<small class="ct-sub">valor fixo: ${f.value}</small>` : ''}${!f.path && !f.term && !f.value ? html`<small class="muted">${f.source === 'automático' ? 'automático (lido em cada card)' : '—'}</small>` : ''}</td>
+        <td data-label="Exemplos" class="ct-ex">${f.examples?.length ? f.examples.join(' · ') : '—'}</td>
+        <td class="num" data-label="Com valor">${f.total ? `${f.filled}/${f.total}` : '—'}</td></tr>`)}
     </tbody></table></div>
-    ${r.missing?.length ? html`<p class="small warn-text">Sem coluna para: ${r.missing.map(label).join(', ')}. Se o dado está junto de outro texto, use o "Termo fixo"; se não está na página, o "Valor fixo".</p>` : ''}
-    ${r.notes?.length ? html`<div class="ct-notes"><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul></div>` : ''}
-    ${p.list?.length ? html`<details class="ct-all" open><summary>Prévia com este mapa: ${p.ok} de ${p.items} carta(s) válida(s)${p.items > p.list.length ? ` (mostrando ${p.list.length})` : ''}</summary>
-      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th></th></tr></thead><tbody>
-        ${p.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td data-label="">${i + 1}</td><td data-label="Administradora">${fmtCell(x.administradora)}</td><td data-label="Segmento">${fmtCell(x.segmento)}</td><td class="num" data-label="Crédito">${fmtCell(x.credito, true)}</td><td class="num" data-label="Entrada">${fmtCell(x.entrada, true)}</td><td class="num" data-label="Prazo">${fmtCell(x.prazo)}</td><td class="num" data-label="Parcela">${fmtCell(x.parcela, true)}</td><td data-label="">${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
+    ${table && r.missing?.length ? html`<p class="small warn-text">Sem coluna para: ${r.missing.map(label).join(', ')}. Se o dado está junto de outro texto, use o "Termo fixo"; se não está na página, o "Valor fixo".</p>` : ''}
+    ${!table && r.missing?.length ? html`<p class="small warn-text">Não achado nos cards: ${r.missing.map(label).join(', ')}. Informe o caminho ou o termo fixo desses campos (ou marque "Abrir a página de cada card").</p>` : ''}
+    ${r.notes?.length ? html`<details class="ct-notes"><summary class="small">O que o CRM fez para reconhecer (${r.notes.length})</summary><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul></details>` : ''}
+    ${p.list?.length ? html`<details class="ct-all" open><summary>Teste dos campos: ${p.ok} de ${p.items} carta(s) válida(s)${p.items > p.list.length ? ` (mostrando ${p.list.length})` : ''}</summary>
+      <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Código</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th class="num">Saldo</th><th>Grupo · cota</th><th></th></tr></thead><tbody>
+        ${p.list.map((x, i) => html`<tr class="${x.ok ? '' : 'rejected'}"><td data-label="">${i + 1}</td>
+          <td data-label="Código">${x.link ? html`<a href="${x.link}" target="_blank" rel="noopener noreferrer" title="${x.link}">${x.codigo || 'abrir'} ${icon('externo', 11)}</a>` : fmtCell(x.codigo)}</td>
+          <td data-label="Administradora">${fmtCell(x.administradora)}</td><td data-label="Segmento">${fmtCell(x.segmento)}</td>
+          <td class="num" data-label="Crédito">${money(x.credito)}</td><td class="num" data-label="Entrada">${money(x.entrada)}</td>
+          <td class="num" data-label="Prazo">${fmtCell(x.prazo)}</td><td class="num" data-label="Parcela">${money(x.parcela)}${x.parcelas ? html`<small class="ct-sub">${x.parcelas}</small>` : ''}</td>
+          <td class="num" data-label="Saldo">${money(x.saldo)}</td><td data-label="Grupo · cota">${[x.grupo, x.cota].filter(Boolean).join(' · ') || '—'}</td>
+          <td data-label="">${x.ok ? '' : html`<small class="danger-text">${x.reason}</small>`}</td></tr>`)}
       </tbody></table></div></details>` : p.error ? html`<div class="alert warn small">${p.error}</div>` : ''}
-    ${r.keep?.length ? html`<p class="small muted">Continuam com o termo ou o valor fixo do formulário: ${r.keep.map(label).join(', ')}.</p>` : ''}
-    <div class="ct-sum-actions">${applied ? html`<span class="small ok-text">${icon('confirmar', 13)} Mapa aplicado no formulário.</span>` : html`<button type="button" class="btn small primary" data-use-map>${icon('confirmar', 13)} Usar este mapa</button>`}<small class="muted">Depois use "Testar no site" para conferir na página de verdade e salve a configuração.</small></div>
+    <div class="ct-rec-decide" data-rec-decide>
+      <p class="small"><strong>Confira com a tela do site.</strong> Os campos e as cartas batem com o que o site mostra?</p>
+      <div class="ct-sum-actions"><button type="button" class="btn primary" data-rec-ok>${icon('curtir', 14)} Validar</button><button type="button" class="btn" data-rec-no>${icon('descurtir', 14)} Não validar</button><small class="muted">Validar leva o tipo da página, o caminho das cartas e os campos para o formulário.</small></div>
+    </div>
+    <div class="ct-rec-reject" data-rec-reject hidden>
+      <p class="small"><strong>Marque na coluna "Fiel?" o que bate com o site.</strong> O que estiver marcado fica no formulário; o resto vai para a tabela dos campos, marcado em amarelo, para você ajustar.</p>
+      <div class="ct-sum-actions"><button type="button" class="btn primary" data-rec-keep>${icon('confirmar', 14)} Manter os marcados</button><button type="button" class="btn small ghost" data-rec-all>Marcar ou desmarcar todos</button><button type="button" class="btn small ghost" data-rec-back>Voltar</button></div>
+    </div>
+    <div data-rec-done></div>
   </div>`;
 }
 
@@ -979,6 +1170,7 @@ function testResult(r, F, { apply = false } = {}) {
     <p class="${r.ok ? 'ok-text' : 'warn-text'}"><strong>${r.ok ? html`${icon('confirmar', 14)} ` : ''}${fromHtml ? 'HTML anexado' : r.status ? `HTTP ${r.status}` : 'Sem resposta'}${r.items_found != null ? ` · ${r.items_found} carta(s) encontrada(s) na página` : ''}${r.rejected ? ` · ${r.rejected} rejeitada(s)` : ''}</strong></p>
     ${r.error ? html`<div class="alert ${r.ok ? 'warn' : 'danger'} small">${r.error}</div>` : ''}
     ${r.hint ? html`<div class="alert warn small">${r.hint}</div>` : ''}
+    ${pagingBox(r.paging)}
     ${fromHtml ? '' : html`<p class="small muted">Página testada: ${r.url || '—'}</p>`}
     ${r.cards ? cardsOverview(r, label) : ''}
     ${r.notes?.length ? html`<div class="ct-notes"><p class="small"><strong>Ajustes automáticos dos caminhos</strong></p><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul>
@@ -998,195 +1190,6 @@ function testResult(r, F, { apply = false } = {}) {
     ${r.sample_html ? html`<details ${r.items_found ? '' : 'open'}><summary>Trecho da página (para ajustar os caminhos)</summary><pre class="ct-pre">${r.sample_html}</pre></details>` : ''}
     ${r.log?.length ? html`<details><summary>Registro do acesso</summary><pre class="ct-pre">${r.log.join('\n')}</pre></details>` : ''}
   </div>`;
-}
-
-/* ------------------------- Configuração do módulo (administrador) ------------------------- */
-
-function configSection(box, cfg) {
-  const s = cfg.settings;
-  const users = (cfg.users || []).map((u) => ({ value: u.id, label: u.name }));
-  const insts = (cfg.instances || []).map((i) => ({ value: i.id, label: `${i.name}${i.status === 'conectado' ? '' : ' (desconectado)'}` }));
-  const av = s.aviso_lp || {};
-  const avisoGroupText = (name) => (name ? html`Grupo que recebe os avisos: <strong>${name}</strong>` : html`<span class="muted">Nenhum grupo reconhecido ainda.</span>`);
-  render(box, html`<form class="ct-config" data-cfg-form novalidate>
-    <fieldset class="ct-fieldset"><legend>Comissão (régua do painel)</legend><div class="grid three">
-      ${field({ name: 'comissao_pct', label: 'Comissão padrão (%)', type: 'number', step: '0.1', min: 0, max: 10, value: s.comissao_pct, help: 'Onde a régua começa (de 0% a 10%, de 0,1 em 0,1). Cada pessoa ajusta a sua no canto da tela.' })}
-      ${field({ name: 'comissao_base', label: 'Calcular sobre', type: 'select', options: [{ value: 'entrada', label: 'a entrada' }, { value: 'credito', label: 'o crédito' }], value: s.comissao_base, allowEmpty: false, help: 'O valor é sempre somado à entrada.' })}
-    </div></fieldset>
-    <fieldset class="ct-fieldset"><legend>Coleta e alertas (no sino)</legend><div class="grid three">
-      ${field({ name: 'coleta_ativa', label: 'Coleta automática todo dia às 05h', type: 'checkbox', value: s.coleta_ativa })}
-      ${field({ name: 'queda_alerta_pct', label: 'Alerta de queda brusca (%)', type: 'number', min: 10, value: s.queda_alerta_pct, help: 'Se uma fonte trouxer esta porcentagem a menos que na última coleta, as cartas dela ficam como desatualizadas (não saem do painel) e os administradores recebem o aviso no sino. A coleta não manda e-mail.' })}
-    </div></fieldset>
-    <fieldset class="ct-fieldset"><legend>Compras (LP de compra)</legend><div class="grid three">
-      ${field({ name: 'aprovadores', label: 'Quem aprova as cartas da LP (e-mails)', value: (s.aprovadores || []).join(', '), help: 'Vazio: os administradores. Cada um recebe o e-mail com Aprovar e Recusar.' })}
-      ${field({ name: 'compras_responsavel', label: 'Responsável pelas compras aprovadas', type: 'select', options: users, value: s.compras_responsavel || '', placeholder: 'Quem aprovou' })}
-    </div></fieldset>
-    <fieldset class="ct-fieldset"><legend>Aviso das cartas da LP no WhatsApp</legend>
-      <p class="small muted">A cada carta oferecida pela LP de venda, o CRM manda um aviso no grupo (situação, administradora, valores, se veio o extrato e o link para aprovar), pelo número do WhatsApp Lite escolhido. O aviso não leva o telefone nem o e-mail do vendedor. Se o envio falhar, o CRM tenta de novo; cada envio aparece em Integrações › Avisos por WhatsApp.</p>
-      <div class="grid three ct-comm-cfg">
-        ${field({ name: 'aviso_ativo', label: 'Avisar no grupo a cada carta', type: 'checkbox', value: av.ativo !== false })}
-        ${field({ name: 'aviso_instance_id', label: 'Número (WhatsApp Lite)', type: 'select', options: insts, value: av.instance_id || '', placeholder: insts.length ? 'Escolha o número' : 'Nenhum número conectado' })}
-      </div>
-      <div class="grid three">
-        <div class="field ct-span2"><label for="ct-aviso-link">Link de convite do grupo</label>
-          <div class="ct-inline"><input id="ct-aviso-link" name="aviso_group_link" value="${av.group_link || ''}" placeholder="https://chat.whatsapp.com/…" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-aviso-invite>Reconhecer</button></div>
-          <small>No WhatsApp: abra o grupo (ex.: VERO Notificações) › Convidar via link › Copiar link. O número escolhido precisa participar do grupo.</small></div>
-      </div>
-      <div data-aviso-out></div>
-      <p class="small" data-aviso-group>${avisoGroupText(av.group_jid ? av.group_name || av.group_jid : '')}</p>
-      <input type="hidden" name="aviso_group_jid" value="${av.group_jid || ''}">
-      <input type="hidden" name="aviso_group_name" value="${av.group_name || ''}">
-      <input type="hidden" name="aviso_group_kind" value="${av.group_kind || ''}">
-      <div class="ct-sum-actions"><button type="button" class="btn small" data-aviso-test>Enviar mensagem de teste</button><small class="muted">Manda uma mensagem de teste no grupo reconhecido, pelo número escolhido (mesmo antes de salvar).</small></div>
-    </fieldset>
-    <fieldset class="ct-fieldset"><legend>Comunidade no WhatsApp</legend>
-      <p class="small muted">O disparo usa um número conectado no WhatsApp Lite (Integrações › WhatsApp Lite) e manda no grupo de avisos da comunidade. No grupo de avisos só os administradores mandam mensagem: o número precisa ser administrador da comunidade.</p>
-      <div class="grid three ct-comm-cfg">
-        ${field({ name: 'instance_id', label: 'Número (WhatsApp Lite)', type: 'select', options: insts, value: s.comunidade.instance_id || '', placeholder: insts.length ? 'Escolha o número' : 'Nenhum número conectado' })}
-        <div class="field ct-span2"><label for="ct-group-link">Link de convite da comunidade</label>
-          <div class="ct-inline"><input id="ct-group-link" name="group_link" value="${s.comunidade.group_link || ''}" placeholder="https://chat.whatsapp.com/…" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-invite>Reconhecer</button></div>
-          <small>No WhatsApp: abra a comunidade › Convidar via link › Copiar link. O CRM acha o grupo de avisos dela e confere o número.</small></div>
-      </div>
-      <div data-invite-out></div>
-      <div class="grid three">
-        <div class="field ct-span2"><label>Grupo que recebe as cartas</label><select name="group_jid" data-groups>${s.comunidade.group_jid ? html`<option value="${s.comunidade.group_jid}" data-kind="${s.comunidade.group_kind || ''}" selected>${s.comunidade.group_name || s.comunidade.group_jid}</option>` : html`<option value="">Reconheça pelo link ou escolha na lista</option>`}</select></div>
-        <div class="field"><label>&nbsp;</label><button type="button" class="btn ghost" data-load-groups>Escolher na lista</button></div>
-      </div>
-      <input type="hidden" name="group_name" value="${s.comunidade.group_name || ''}">
-      <input type="hidden" name="group_kind" value="${s.comunidade.group_kind || ''}">
-      <div class="grid">
-        ${field({ name: 'modelo', label: 'Modelo: uma carta', type: 'textarea', rows: 9, value: cfg.templates.modelo })}
-        ${field({ name: 'modelo_juncao', label: 'Modelo: junção', type: 'textarea', rows: 9, value: cfg.templates.modelo_juncao })}
-      </div>
-      <p class="small muted">Campos: {segmento} {administradora} {credito} {entrada} {entrada_pct} {parcelas} {parcela} {prazo} {saldo} {cet} {taxa_parcela} {codigo}; na junção também {fluxo} {cartas} {quantidade}. O parceiro nunca aparece.</p>
-    </fieldset>
-    <div class="form-actions"><button type="submit" class="btn primary">Salvar configuração</button></div>
-  </form>`);
-  const form = $('[data-cfg-form]', box);
-  const pickGroup = () => {
-    const o = form.group_jid.selectedOptions[0];
-    form.group_name.value = o?.value ? o.dataset.name || o.textContent.trim() : '';
-    form.group_kind.value = o?.value ? o.dataset.kind || '' : '';
-  };
-  const groupOption = (g, cur) => html`<option value="${g.id}" ${g.id === cur && g.sendable !== false ? 'selected' : ''} ${g.sendable === false ? 'disabled' : ''} data-name="${g.label}" data-kind="${g.kind}">${g.label}${g.kind === 'avisos' ? ' (grupo de avisos)' : g.kind === 'comunidade' ? ' · não recebe mensagens' : ''}${g.size ? ` · ${g.size} pessoas` : ''}</option>`;
-  on(form, 'click', '[data-load-groups]', async (e, b) => {
-    if (!form.instance_id.value) return toast('Escolha o número do WhatsApp Lite.', 'error');
-    b.disabled = true;
-    try {
-      const r = await get('/api/contempladas/comunidade/grupos', { instancia: form.instance_id.value });
-      // Configuração antiga apontando para a comunidade em si: já marca o grupo de avisos dela
-      const was = r.groups.find((g) => g.id === form.group_jid.value);
-      const fix = was?.kind === 'comunidade' ? r.groups.find((g) => g.kind === 'avisos' && g.community_name === was.community_name) : null;
-      const cur = fix ? fix.id : form.group_jid.value;
-      render($('[data-groups]', form), html`<option value="">Escolha o grupo</option>${r.groups.map((g) => groupOption(g, cur))}`);
-      pickGroup();
-      toast(`${r.groups.length} grupo(s) encontrado(s). Os grupos de avisos das comunidades vêm primeiro.`);
-    } catch (err) {
-      toastError(err);
-    } finally {
-      b.disabled = false;
-    }
-    return undefined;
-  });
-  form.group_jid.addEventListener('change', pickGroup);
-  // Link de convite: reconhece a comunidade e o grupo de avisos; se o número não participa, oferece entrar pelo link
-  const recognize = async (b, entrar = false) => {
-    if (!form.instance_id.value) return toast('Escolha o número do WhatsApp Lite.', 'error');
-    if (!form.group_link.value.trim()) return toast('Cole o link de convite da comunidade.', 'error');
-    const out = $('[data-invite-out]', form);
-    b.disabled = true;
-    try {
-      const r = await post('/api/contempladas/comunidade/convite', { instance_id: form.instance_id.value, link: form.group_link.value.trim(), entrar });
-      if (!r.ok) {
-        render(out, html`<div class="alert warn ct-invite-msg"><span>${r.message}</span><button type="button" class="btn small" data-join>Entrar com o número pelo link</button></div>`);
-        return undefined;
-      }
-      render($('[data-groups]', form), groupOption(r.group, r.group.id));
-      pickGroup();
-      render(out, html`<div class="alert ok-alert ct-invite-msg"><span>${r.link.community ? `Comunidade "${r.link.subject}" reconhecida: as cartas vão para o grupo de avisos dela` : `Grupo "${r.link.subject}" reconhecido`}${r.joined ? ' (o número entrou pelo link)' : ''}. Clique em Salvar configuração.</span></div>
-        ${r.warnings.map((w) => html`<div class="alert warn ct-invite-msg"><span>${w}</span></div>`)}`);
-    } catch (err) {
-      render(out, html`<div class="alert danger ct-invite-msg"><span>${err.message}</span></div>`);
-    } finally {
-      b.disabled = false;
-    }
-    return undefined;
-  };
-  on(form, 'click', '[data-invite]', (e, b) => recognize(b));
-  // Aviso das cartas da LP: reconhece o grupo pelo link (o número precisa participar) e manda a mensagem de teste
-  const avisoGroup = (g) => {
-    form.aviso_group_jid.value = g ? g.id : '';
-    form.aviso_group_name.value = g ? g.label : '';
-    form.aviso_group_kind.value = g ? g.kind || '' : '';
-    render($('[data-aviso-group]', form), avisoGroupText(g ? g.label : ''));
-  };
-  const recognizeAviso = async (b, entrar = false) => {
-    if (!form.aviso_instance_id.value) return toast('Escolha o número do WhatsApp Lite do aviso.', 'error');
-    if (!form.aviso_group_link.value.trim()) return toast('Cole o link de convite do grupo.', 'error');
-    const out = $('[data-aviso-out]', form);
-    b.disabled = true;
-    try {
-      const r = await post('/api/contempladas/comunidade/convite', { instance_id: form.aviso_instance_id.value, link: form.aviso_group_link.value.trim(), entrar, destino: 'aviso' });
-      if (!r.ok) {
-        render(out, html`<div class="alert warn ct-invite-msg"><span>${r.message}</span><button type="button" class="btn small" data-aviso-join>Entrar com o número pelo link</button></div>`);
-        return undefined;
-      }
-      avisoGroup(r.group);
-      render(out, html`<div class="alert ok-alert ct-invite-msg"><span>${r.link.community ? `Comunidade "${r.link.subject}" reconhecida: os avisos vão para o grupo de avisos dela` : `Grupo "${r.link.subject}" reconhecido`}${r.joined ? ' (o número entrou pelo link)' : ''}. Clique em Salvar configuração.</span></div>
-        ${r.warnings.map((w) => html`<div class="alert warn ct-invite-msg"><span>${w}</span></div>`)}`);
-    } catch (err) {
-      render(out, html`<div class="alert danger ct-invite-msg"><span>${err.message}</span></div>`);
-    } finally {
-      b.disabled = false;
-    }
-    return undefined;
-  };
-  on(form, 'click', '[data-aviso-invite]', (e, b) => recognizeAviso(b));
-  on(form, 'click', '[data-aviso-join]', async (e, b) => {
-    const num = form.aviso_instance_id.selectedOptions[0]?.textContent.trim() || 'escolhido';
-    if (!(await confirmDialog('Entrar pelo link', `O número ${num} vai entrar no grupo pelo link de convite (como qualquer pessoa que recebe o link).`, { confirmLabel: 'Entrar' }))) return;
-    recognizeAviso(b, true);
-  });
-  on(form, 'click', '[data-aviso-test]', async (e, b) => {
-    if (!form.aviso_instance_id.value) return toast('Escolha o número do WhatsApp Lite do aviso.', 'error');
-    if (!form.aviso_group_jid.value) return toast('Reconheça o grupo pelo link de convite antes de testar.', 'error');
-    b.disabled = true;
-    try {
-      const r = await post('/api/contempladas/compras/aviso-teste', { instance_id: form.aviso_instance_id.value, group_jid: form.aviso_group_jid.value, group_name: form.aviso_group_name.value });
-      toast(r.simulated ? 'Mensagem de teste enviada (modo de teste do WhatsApp Lite).' : 'Mensagem de teste enviada no grupo.');
-    } catch (err) {
-      toastError(err);
-    } finally {
-      b.disabled = false;
-    }
-    return undefined;
-  });
-  on(form, 'click', '[data-join]', async (e, b) => {
-    const num = form.instance_id.selectedOptions[0]?.textContent.trim() || 'escolhido';
-    if (!(await confirmDialog('Entrar pelo link', `O número ${num} vai entrar na comunidade pelo link de convite (como qualquer pessoa que recebe o link). Depois, um administrador da comunidade precisa torná-lo administrador para ele poder mandar no grupo de avisos.`, { confirmLabel: 'Entrar' }))) return;
-    recognize(b, true);
-  });
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const d = formData(form);
-    const btn = $('button[type=submit]', form);
-    btn.disabled = true;
-    try {
-      const r = await put('/api/contempladas/config', {
-        comissao_pct: d.comissao_pct, comissao_base: d.comissao_base, coleta_ativa: !!d.coleta_ativa, queda_alerta_pct: d.queda_alerta_pct,
-        aprovadores: d.aprovadores, compras_responsavel: d.compras_responsavel || null,
-        comunidade: { instance_id: d.instance_id || null, group_jid: d.group_jid || '', group_name: d.group_name || '', group_kind: d.group_kind || '', group_link: d.group_link || '', modelo: d.modelo, modelo_juncao: d.modelo_juncao },
-        aviso_lp: { ativo: !!d.aviso_ativo, instance_id: d.aviso_instance_id || null, group_jid: d.aviso_group_jid || '', group_name: d.aviso_group_name || '', group_kind: d.aviso_group_kind || '', group_link: d.aviso_group_link || '' },
-      });
-      Object.assign(cfg, r);
-      resetConfig();
-      toast('Configuração salva.');
-    } catch (err) {
-      toastError(err);
-    } finally {
-      btn.disabled = false;
-    }
-  });
 }
 
 export { relTime, selectOptions };

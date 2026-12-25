@@ -486,6 +486,17 @@ function columnOf(node, tr) {
   return null;
 }
 
+/** Até 3 valores diferentes do campo (para conferir com o site). */
+function examplesOf(items, k, max = 3) {
+  const out = [];
+  for (const it of items || []) {
+    const v = hx.squash(it?.[k]).slice(0, 80);
+    if (v && !out.includes(v)) out.push(v);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /**
  * De onde veio cada campo da configuração na primeira carta: a coluna da tabela (número e nome), a linha de grupo, a
  * página ou o valor fixo; quantas cartas vieram com o campo e um exemplo. Também as colunas da tabela que nenhum campo
@@ -502,7 +513,7 @@ function fieldMap(doc, nodes, plan, fields, items, { labels = {}, found = {} } =
     const pf = plan?.fields?.[k];
     const path = pf?.path || f.path || '';
     const withValue = (items || []).filter((it) => it[k]);
-    const e = { key: k, label: labels[k] || k, path, how: pf?.how || null, term: f.term || '', regex: f.regex || '', value: f.value || '', filled: withValue.length, total: (items || []).length, example: String(withValue[0]?.[k] || '').slice(0, 80) };
+    const e = { key: k, label: labels[k] || k, path, how: pf?.how || null, term: f.term || '', regex: f.regex || '', value: f.value || '', filled: withValue.length, total: (items || []).length, example: String(withValue[0]?.[k] || '').slice(0, 80), examples: examplesOf(withValue, k) };
     if (f.path && pf?.how === 'pagina') e.where = 'página';
     else if (f.path && row) {
       let res = null;
@@ -529,4 +540,119 @@ function fieldMap(doc, nodes, plan, fields, items, { labels = {}, found = {} } =
   return { fields: out, free_columns: free, header_source: head?.source || null, columns: info ? info.width : null };
 }
 
-module.exports = { MODEL, MAIN, headerField, recognize, fieldMap, tableRows, dataRows, rowsOf, columnOf };
+/* ------------------------- Tabela incompleta (paginação) ------------------------- */
+
+// Programas de tabela que mostram as linhas por páginas no navegador (o HTML copiado pelo F12 traz só a página da tela)
+// ou que carregam as linhas aos poucos. Reconhecidos pelas classes dos elementos.
+const TABLE_PLUGINS = [
+  ['DataTables', /\bdataTables_(?:wrapper|info|paginate|length|filter|scrollBody)\b|\bdt-(?:container|info|paging|length|search)\b|\bdataTable\b/i],
+  ['TablePress', /\btablepress\b/i],
+  ['wpDataTables', /\bwpDataTables?(?:Wrapper)?\b|\bwpdt-|\bwdt-/i],
+  ['Ninja Tables', /\bninja[_-]tables?\b|\bninja_footable\b|\bninja_table_wrapper\b/i],
+  ['FooTable', /\bfootable\b/i],
+  ['grade por JavaScript', /\bag-root\b|\btabulator\b|\bjsgrid\b/i],
+];
+// Botões de página (1, 2, 3, Próxima) dos programas de tabela e dos sites
+const PAGER_CLASS = /^(?:dataTables_paginate|dt-paging|paginate_button|pagination|page-numbers|pager|paginacao|paginate|wp-pagenavi|nav-links|page-link|footable-paging|load-more|carregar-mais)$/i;
+const NUM = '(\\d{1,3}(?:[.,]\\d{3})+|\\d+)';
+// "Mostrando 1 a 100 de 450 registros", "Mostrando de 1 até 100 de 450", "Exibindo 1 - 100 de 450", "Showing 1 to 100 of 450 entries"
+const RANGE_RE = new RegExp(`(?:mostrando|exibindo|showing|visualizando|apresentando|listando)\\s*(?:de\\s*)?(?:(?:registros?|resultados?|itens|cartas|cotas|linhas)\\s*)?${NUM}\\s*(?:a|ate|ao|to|-|–|—)\\s*${NUM}\\s*(?:de|of|do total de|dentre|em)\\s*(?:um total de\\s*)?${NUM}`);
+// "(filtrado de 450 registros no total)", "(filtered from 450 total entries)": a busca da tabela estava ativa
+const FILTER_RE = new RegExp(`(?:filtrad[oa]s?\\s*(?:de|dentre)|filtered from)\\s*(?:um total de\\s*)?${NUM}`);
+const PAGES_RE = new RegExp(`\\bpagina\\s*${NUM}\\s*(?:de|/)\\s*${NUM}\\b`);
+// "450 resultados encontrados", "Total: 450 cotas"
+const TOTAL_RE = new RegExp(`\\b${NUM}\\s*(?:registros|resultados|itens|cotas|cartas|ofertas|anuncios)\\s*(?:encontrad[oa]s|no total|disponiveis)|\\btotal(?:\\s*de)?\\s*:?\\s*${NUM}\\s*(?:registros|resultados|itens|cotas|cartas|ofertas|anuncios)`);
+const countOf = (s) => Number(String(s || '').replace(/[.,]/g, ''));
+/** Texto da página com um espaço entre os elementos ("Página 1 de 5" não cola no "1" do botão ao lado). */
+function spacedText(doc) {
+  const parts = [];
+  const walk = (x) => {
+    for (const c of x.children || []) {
+      if (c.type === 'text') parts.push(c.text);
+      else if (c.type === 'element' && c.tag !== 'script' && c.tag !== 'style') {
+        parts.push(' ');
+        walk(c);
+        parts.push(' ');
+      }
+    }
+  };
+  walk(doc);
+  return parts.join('');
+}
+
+/**
+ * Tabela (ou listagem) incompleta: o texto da página que diz quantas linhas existem ("Mostrando 1 a 100 de 450
+ * registros", "Página 1 de 5", "450 resultados encontrados"), os botões de página e o programa da tabela (DataTables,
+ * TablePress…). rows: as linhas (ou cards) lidas. Devolve null quando não há o que avisar, ou
+ * { rows, total, from, to, filtered, pages, controls, plugin, short } (short: a página diz que tem mais do que as lidas).
+ */
+function pagingOf(doc, { rows = 0 } = {}) {
+  if (!doc) return null;
+  const text = fold(spacedText(doc)).slice(0, 3e6);
+  const out = { rows, total: null, from: null, to: null, filtered: null, pages: null, controls: false, plugin: null, short: false };
+  let m = RANGE_RE.exec(text);
+  if (m && countOf(m[3]) >= countOf(m[2])) Object.assign(out, { from: countOf(m[1]), to: countOf(m[2]), total: countOf(m[3]) });
+  m = FILTER_RE.exec(text);
+  if (m) out.filtered = countOf(m[1]);
+  m = PAGES_RE.exec(text);
+  if (m && countOf(m[2]) > 1 && countOf(m[2]) <= 5000 && countOf(m[1]) <= countOf(m[2])) out.pages = { at: countOf(m[1]), of: countOf(m[2]) };
+  if (out.total == null) {
+    m = TOTAL_RE.exec(text);
+    if (m) out.total = countOf(m[1] || m[2]);
+  }
+  const names = [];
+  scrape._h.walkElements(doc, (el) => {
+    const cl = classes(el);
+    if (cl.length) names.push(cl.join(' '));
+    if (el.attrs?.id) names.push(el.attrs.id);
+    if (!out.controls && (cl.some((c) => PAGER_CLASS.test(c)) || (/^(?:a|link)$/.test(el.tag) && /(^|\s)next(\s|$)/i.test(el.attrs?.rel || '')))) out.controls = true;
+  });
+  const all = names.join(' ');
+  for (const [name, re] of TABLE_PLUGINS) {
+    if (re.test(all)) {
+      out.plugin = name;
+      break;
+    }
+  }
+  const most = Math.max(out.total || 0, out.filtered || 0);
+  out.short = most > rows;
+  if (!out.short && !out.pages && !(out.controls && out.plugin)) return null;
+  return out;
+}
+
+/**
+ * O aviso da tabela incompleta, conforme de onde veio a página: o HTML anexado (copiado do navegador) ou a página que o
+ * site entrega ao coletor. nav: a navegação já está configurada. unit: "linha(s)" (tabela) ou "carta(s)" (listagem).
+ * Devolve { level, title, tips } ou null.
+ */
+function pagingAdvice(p, { origin = 'html', nav = false, unit = 'linha(s)' } = {}) {
+  if (!p) return null;
+  const tips = [];
+  const fromHtml = origin === 'html';
+  const where = fromHtml ? 'este HTML traz' : 'a página que o site entrega ao coletor traz';
+  const plugin = p.plugin ? ` (a tabela usa ${p.plugin}, que mostra as linhas por páginas)` : '';
+  let title;
+  if (p.short) {
+    const most = Math.max(p.total || 0, p.filtered || 0);
+    title = `A página diz que tem ${most} ${unit}, mas ${where} só ${p.rows}.`;
+    if (p.filtered && p.filtered > (p.total || 0)) tips.push(`A busca da tabela estava ativa (${p.total} de ${p.filtered}): limpe o campo de busca da tabela antes de copiar.`);
+  } else if (p.pages) {
+    title = `A página mostra "Página ${p.pages.at} de ${p.pages.of}": as outras páginas não estão ${fromHtml ? 'neste HTML' : 'nesta página'} (${p.rows} ${unit} lida(s)).`;
+  } else {
+    title = `A tabela tem botões de página${plugin}: ${fromHtml ? 'no HTML copiado pelo F12 vem só a página que estava na tela' : 'confira se todas as linhas vêm na página'}. Confira se as ${p.rows} ${unit} batem com o total do site.`;
+  }
+  if (fromHtml) {
+    tips.push(`O F12 (Copiar outerHTML) e o "Salvar como › Página completa" guardam só a página da tabela que estava na tela${plugin}.`);
+    tips.push('Use o código-fonte da página: Ctrl+U › Ctrl+A › Ctrl+C e, aqui, "Colar HTML" (ou "Salvar como › Página da Web, somente HTML"). Ele costuma trazer todas as linhas.');
+    tips.push('Ou use "Testar no site": o coletor lê a página que o site entrega, com todas as linhas que vierem nela.');
+    tips.push('Se o código-fonte também vier com poucas linhas, o site carrega as linhas aos poucos: configure a navegação (etapa 5) ou use o modo API (JSON) com o endereço que a tabela chama (F12 › Rede › Fetch/XHR).');
+  } else if (nav) {
+    tips.push('A navegação configurada segue as próximas páginas na coleta: confira no teste quantas cartas cada página traz.');
+  } else {
+    tips.push('Configure a navegação (etapa 5): o botão "Próxima", a URL das páginas ou a numeração ({pagina}) no endereço.');
+    tips.push('Se a tabela carrega as linhas por JavaScript, use o modo API (JSON) com o endereço que ela chama (F12 › Rede › Fetch/XHR).');
+  }
+  return { level: p.short && !(nav && !fromHtml) ? 'danger' : 'warn', title, tips };
+}
+
+module.exports = { MODEL, MAIN, headerField, recognize, fieldMap, tableRows, dataRows, rowsOf, columnOf, examplesOf, pagingOf, pagingAdvice };

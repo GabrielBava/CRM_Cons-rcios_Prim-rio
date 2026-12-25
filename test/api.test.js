@@ -4112,7 +4112,10 @@ test('Central de agendas e tarefas: fila do especialista por urgência e ações
     assert.equal(k(`task:${t3.data.id}`).category, 'tarefa');
     const conf = k(`confirmacao:${m.data.id}`);
     assert.ok(conf, 'reunião a confirmar');
-    assert.match(conf.wa_text, /confirmar a nossa reunião amanhã/);
+    // Daqui a 20 h é "amanhã" no horário de Brasília, menos de madrugada (antes das 4h ainda é "hoje")
+    const dayKey = (x) => x.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const when = dayKey(new Date(Date.now() + 20 * H)) === dayKey(new Date()) ? 'hoje' : 'amanhã';
+    assert.match(conf.wa_text, new RegExp(`confirmar a nossa reunião ${when}`));
     assert.match(conf.wa_text, /meet\.google\.com\/aaa-bbbb-ccc/);
     // Ordem: atrasadas primeiro, da mais estourada para a menos; depois as próximas
     const order = d.items.map((i) => i.key);
@@ -5852,11 +5855,11 @@ async function cardsSite() {
   const http = require('node:http');
   const st = { hits: [] };
   const A = [
-    { id: 1001, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', old: '52.000,00', ent: '45.000,00', prazo: 79, parc: '3 x R$ 2.897,00 + 76 x R$ 2.059,30', cred: '147.000,00' },
-    { id: 1002, logo: 'embracon', adm: 'EMBRACON', seg: 'Bens móveis', ent: '12.000,00', prazo: 60, parc: 'R$ 750,00', cred: '40.000,00' },
-    { id: 1003, logo: 'itau', adm: 'ITAÚ', seg: 'Bens imóveis', ent: '90.000,00', prazo: 150, parc: 'R$ 1.900,00', cred: '300.000,00' },
-    { id: 1004, logo: 'magalu', adm: 'MAGALU', seg: 'Bens móveis', ent: '16.000,00', prazo: 70, parc: 'R$ 820,00', cred: '55.000,00' },
-    { id: 1005, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', ent: '70.000,00', prazo: 160, parc: 'R$ 1.250,00', cred: '210.000,00' },
+    { id: 1001, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', old: '52.000,00', ent: '45.000,00', prazo: 79, parc: '3 x R$ 2.897,00 + 76 x R$ 2.059,30', cred: '147.000,00', sal: '165.197,80' },
+    { id: 1002, logo: 'embracon', adm: 'EMBRACON', seg: 'Bens móveis', ent: '12.000,00', prazo: 60, parc: 'R$ 750,00', cred: '40.000,00', sal: '45.000,00' },
+    { id: 1003, logo: 'itau', adm: 'ITAÚ', seg: 'Bens imóveis', ent: '90.000,00', prazo: 150, parc: 'R$ 1.900,00', cred: '300.000,00', sal: '285.000,00' },
+    { id: 1004, logo: 'magalu', adm: 'MAGALU', seg: 'Bens móveis', ent: '16.000,00', prazo: 70, parc: 'R$ 820,00', cred: '55.000,00', sal: '57.400,00' },
+    { id: 1005, logo: 'porto', adm: 'PORTO', seg: 'Bens imóveis', ent: '70.000,00', prazo: 160, parc: 'R$ 1.250,00', cred: '210.000,00', sal: '200.000,00' },
   ];
   const cardA = (c) => `<div id="oferta-${c.id}"><div class="oferta-box flex borda">
     <div class="logo"><img src="/logos/${c.logo}.png"><label><input type="checkbox"> Junção manual</label></div>
@@ -5893,7 +5896,8 @@ async function cardsSite() {
     if (m && st.slow && m[1] === '1001') return setTimeout(() => send(200, page('<dl><dt>Grupo</dt><dd>3001</dd><dt>Cota</dt><dd>101</dd></dl>')), st.slow);
     if (m) {
       const i = Number(m[1]) - 1000;
-      return send(200, page(`<h1>Detalhes da oferta ${m[1]}</h1><dl><dt>Grupo</dt><dd>${3000 + i}</dd><dt>Cota</dt><dd>${100 + i}</dd><dt>Saldo devedor</dt><dd>R$ ${(150000 + i * 1000).toLocaleString('pt-BR')},00</dd></dl>`));
+      const sal = A.find((c) => c.id === Number(m[1]))?.sal || '150.000,00';
+      return send(200, page(`<h1>Detalhes da oferta ${m[1]}</h1><dl><dt>Grupo</dt><dd>${3000 + i}</dd><dt>Cota</dt><dd>${100 + i}</dd><dt>Saldo devedor</dt><dd>R$ ${sal}</dd></dl>`));
     }
     if (u.pathname === '/vitrine-b') return send(200, page(`<div class="grade">${B.map(cardB).join('')}</div>`));
     return send(404, 'nada');
@@ -6082,7 +6086,13 @@ async function tablesSite() {
   // Parcela e prazo na mesma célula e o grupo no meio do texto da linha: o termo fixo separa cada valor
   const termo = '<table id="ofertas"><tr><td>Rodobens</td><td>R$ 120.000,00</td><td>R$ 36.000,00</td><td>100x R$ 1.150,00 (reajuste anual)</td><td>Grupo 4321 · Cota 87</td></tr>'
     + '<tr><td>Embracon</td><td>R$ 90.000,00</td><td>R$ 27.000,00</td><td>80x R$ 1.020,00</td><td>Grupo 1234 · Cota 12</td></tr></table>';
-  const pages = { '/rs': rs, '/grupos': grupos, '/dt': dt, '/termo': termo, '/sem': '<p>Nenhuma tabela aqui.</p>' };
+  // DataTables com "Mostrar 100 registros": no HTML do navegador ficam só as 100 linhas da página da tela (de 450)
+  const dt450 = '<div class="dataTables_wrapper"><div class="dataTables_length"><label>Mostrar <select name="cotas450_length"><option value="100" selected>100</option></select> registros</label></div>'
+    + '<table id="cotas450" class="display dataTable"><thead><tr><th>Código</th><th>Administradora</th><th>Tipo</th><th>Crédito</th><th>Entrada</th><th>Prazo</th><th>Parcela</th></tr></thead><tbody>'
+    + Array.from({ length: 100 }, (_, i) => `<tr><td>Z-${1000 + i}</td><td>Administradora Alfa</td><td>Imóvel</td><td>R$ ${200 + i}.000,00</td><td>R$ ${60 + i}.000,00</td><td>${100 + i}</td><td>R$ 1.${300 + i},00</td></tr>`).join('')
+    + '</tbody></table><div class="dataTables_info" role="status">Mostrando de 1 até 100 de 450 registros</div>'
+    + '<div class="dataTables_paginate paging_simple_numbers"><a class="paginate_button previous disabled">Anterior</a><span><a class="paginate_button current">1</a><a class="paginate_button">2</a><a class="paginate_button">3</a></span><a class="paginate_button next">Próximo</a></div></div>';
+  const pages = { '/rs': rs, '/grupos': grupos, '/dt': dt, '/termo': termo, '/dt450': dt450, '/sem': '<p>Nenhuma tabela aqui.</p>' };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (pages[u.pathname]) {
@@ -6223,4 +6233,173 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
   } finally {
     site.close();
   }
+});
+
+test('Tela Contemplada: reconhecer ao anexar o HTML (tabela ou listagem), teste dos campos para validar e aviso de tabela incompleta', async () => {
+  const tables = require('../server/services/contemplated-tables');
+  const hx = require('../server/services/htmlxpath');
+  // Tabela incompleta: o texto da paginação, a busca da tabela ativa, "Página 1 de 5" e o programa da tabela
+  const pg = (h, rows) => tables.pagingOf(hx.parseHtml(h), { rows });
+  const p1 = pg('<div class="dataTables_wrapper"><div class="dataTables_info">Mostrando de <b>1</b> até <b>100</b> de <b>450</b> registros</div><div class="dataTables_paginate"><a class="paginate_button">2</a></div></div>', 100);
+  assert.deepEqual([p1.total, p1.from, p1.to, p1.short, p1.controls, p1.plugin], [450, 1, 100, true, true, 'DataTables']);
+  assert.deepEqual(pg('<p>Showing 1 to 25 of 1,234 entries (filtered from 2,000 total entries)</p>', 25).filtered, 2000);
+  assert.deepEqual(pg('<p>Página 1 de 5</p><ul class="pagination"><li>1</li><li>2</li></ul>', 20).pages, { at: 1, of: 5 });
+  assert.equal(pg('<p>Exibindo 1 - 12 de 87 cotas</p>', 12).total, 87);
+  assert.equal(pg('<p>Mostrando 1 a 450 de 450 registros</p>', 450), null, 'todas as linhas lidas: nada a avisar');
+  assert.equal(pg('<table class="tablepress"><tr><td>a</td></tr></table>', 1), null, 'sem paginação: nada a avisar');
+  const a1 = tables.pagingAdvice(p1, { origin: 'html' });
+  assert.equal(a1.level, 'danger');
+  assert.match(a1.title, /tem 450 linha\(s\), mas este HTML traz só 100/);
+  assert.ok(a1.tips.some((t) => /Ctrl\+U/.test(t)) && a1.tips.some((t) => /DataTables/.test(t)), a1.tips.join(' | '));
+  assert.ok(tables.pagingAdvice(p1, { origin: 'site' }).tips.some((t) => /etapa 5/.test(t)));
+  assert.equal(tables.pagingAdvice(p1, { origin: 'site', nav: true }).level, 'warn', 'com a navegação configurada, a coleta segue as páginas');
+
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const site = await tablesSite();
+  const cs = await cardsSite();
+  const S = site.url;
+  try {
+    const p = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Validação', site: S });
+    assert.equal(p.status, 200, JSON.stringify(p.data));
+    const rec = async (b) => (await call('gestor', 'POST', '/api/contempladas/fontes/reconhecer', { partner_id: p.data.id, name: 'Validar', segment: 'imovel', ...b })).data;
+
+    // HTML copiado pelo F12 de uma tabela do DataTables com "Mostrar 100 registros": 100 linhas de 450
+    const r1 = await rec({ url: `${S}/dt450`, html: site.page(site.pages['/dt450']), html_name: 'cotas.html' });
+    assert.equal(r1.ok, true, JSON.stringify(r1).slice(0, 600));
+    assert.deepEqual([r1.kind, r1.kind_changed, r1.item_path, r1.rows], ['tabela', false, '//table[@id="cotas450"]', 100]);
+    assert.deepEqual([r1.paging.total, r1.paging.rows, r1.paging.short, r1.paging.plugin, r1.paging.advice.level], [450, 100, true, 'DataTables', 'danger']);
+    assert.match(r1.paging.advice.title, /450 linha\(s\), mas este HTML traz só 100/);
+    // Validar leva tudo: o caminho de cada campo, inclusive o código do anúncio
+    assert.deepEqual(r1.config, {
+      codigo: { path: 'td[1]' }, administradora: { path: 'td[2]' }, segmento: { path: 'td[3]' }, credito: { path: 'td[4]' }, entrada: { path: 'td[5]' }, prazo: { path: 'td[6]' }, parcela: { path: 'td[7]' },
+    });
+    // Teste dos campos: de onde vem cada um, exemplos para conferir com o site e quantas cartas tiveram valor
+    const f1 = Object.fromEntries(r1.field_rows.map((f) => [f.key, f]));
+    assert.deepEqual([f1.credito.where, f1.credito.column, f1.credito.header, f1.credito.source, f1.credito.how, f1.credito.filled, f1.credito.total], ['coluna', 4, 'Crédito', 'reconhecido', 'pelo nome da coluna', 100, 100]);
+    assert.deepEqual(f1.codigo.examples, ['Z-1000', 'Z-1001', 'Z-1002']);
+    assert.deepEqual([r1.preview.items, r1.preview.ok, r1.preview.list.length], [100, 100, 100]);
+    assert.deepEqual(['codigo', 'administradora', 'segmento', 'credito', 'entrada', 'prazo', 'parcela'].map((k) => r1.preview.list[0][k]), ['Z-1000', 'Administradora Alfa', 'imovel', 200000, 60000, 100, 1300]);
+    // No site, o aviso fala da navegação; o teste também avisa
+    const r1s = await rec({ url: `${S}/dt450` });
+    assert.deepEqual([r1s.origin, r1s.paging.total, r1s.paging.advice.tips.some((t) => /etapa 5/.test(t))], ['site', 450, true]);
+    const t1 = (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, name: 'Validar', url: `${S}/dt450`, item_path: r1.item_path, fields: r1.config })).data;
+    assert.deepEqual([t1.items_found, t1.paging.total, t1.paging.short], [100, 450, true], JSON.stringify(t1.paging));
+
+    // Página de cards com o formulário em "Tabela": o reconhecimento vê que é listagem e o Validar troca o tipo
+    const r2 = await rec({ url: `${cs.url}/vitrine-b`, html: cs.page(`<div class="grade">${cs.B.map(cs.cardB).join('')}</div>`), page_kind: 'tabela' });
+    assert.equal(r2.ok, true, JSON.stringify(r2).slice(0, 600));
+    assert.deepEqual([r2.kind, r2.kind_hint, r2.kind_changed, r2.cards.count], ['listagem', 'tabela', true, 3]);
+    assert.match(r2.notes[0], /passa a "Listagem"/);
+    assert.deepEqual(r2.config, {}, 'na listagem os campos são lidos em cada card (automático)');
+    const f2 = Object.fromEntries(r2.field_rows.map((f) => [f.key, f]));
+    assert.deepEqual([f2.credito.source, f2.credito.how, f2.credito.filled, f2.credito.examples[0]], ['automático', 'pelo nome no card', 3, 'R$ 400.000,00']);
+    assert.equal(f2.codigo.how, 'pelo formato do valor');
+    assert.deepEqual(r2.preview.list.map((x) => [x.codigo, x.administradora, x.credito, x.prazo, x.parcela]), [['EMB-0001', 'Embracon', 400000, 120, 3100], ['MAG-0002', 'Magalu', 250000, 180, 1400], ['POR-0003', 'Porto', 320000, 150, 2050]]);
+    // Campo preenchido no formulário vale por cima na listagem e aparece como "do formulário"
+    const r2b = await rec({ url: `${cs.url}/vitrine-b`, html: cs.page(`<div class="grade">${cs.B.map(cs.cardB).join('')}</div>`), page_kind: 'listagem', fields: { status: { value: 'disponível' } } });
+    assert.deepEqual([r2b.kind, r2b.kind_changed, r2b.config], ['listagem', false, { status: { value: 'disponível' } }]);
+    assert.equal(r2b.field_rows.find((f) => f.key === 'status').source, 'formulário');
+
+    // Página em tabela com o formulário em "Listagem": volta para tabela; os caminhos do card ficam de fora (o valor fixo fica)
+    const r3 = await rec({ url: `${S}/rs`, page_kind: 'listagem', fields: { saldo: { path: './/span[@class="saldo"]' }, segmento: { value: 'imovel' } } });
+    assert.deepEqual([r3.kind, r3.kind_changed, r3.item_path], ['tabela', true, '//table[@id="cotas"]']);
+    assert.match(r3.notes[0], /passa a "Tabela"/);
+    assert.ok(r3.notes.some((n) => /\(Saldo devedor\) eram do outro tipo de página/.test(n)), r3.notes.join(' | '));
+    assert.deepEqual([r3.config.saldo, r3.config.segmento], [undefined, { path: 'td[3]', value: 'imovel' }]);
+    // Mesmo tipo: o que o formulário já tinha nos outros campos fica e aparece como "do formulário"
+    const r3b = await rec({ url: `${S}/rs`, page_kind: 'tabela', fields: { saldo: { path: 'td[9]' }, segmento: { value: 'imovel' }, parcela: { term: 'R$ {valor}' } } });
+    assert.equal(r3b.kind_changed, false);
+    assert.deepEqual([r3b.config.segmento, r3b.config.saldo, r3b.config.parcela, r3b.config.credito], [{ path: 'td[3]', value: 'imovel' }, { path: 'td[9]' }, { term: 'R$ {valor}' }, { path: 'td[4]' }]);
+    assert.deepEqual(r3b.keep.sort(), ['parcela', 'saldo']);
+    const f3 = Object.fromEntries(r3b.field_rows.map((f) => [f.key, f]));
+    assert.deepEqual([f3.saldo.source, f3.saldo.filled, f3.segmento.source], ['formulário', 0, 'reconhecido']);
+    // Listagem reconhecida com caminhos de tabela no formulário: os caminhos antigos saem (a listagem lê cada card)
+    const r2c = await rec({ url: `${cs.url}/vitrine-b`, html: cs.page(`<div class="grade">${cs.B.map(cs.cardB).join('')}</div>`), page_kind: 'tabela', fields: { credito: { path: 'td[4]' }, segmento: { value: 'imovel' } } });
+    assert.deepEqual([r2c.kind, r2c.config], ['listagem', { segmento: { value: 'imovel' } }]);
+
+    // Coleta da página incompleta: o registro da execução diz quantas linhas a página tem e quantas vieram
+    const sv = await call('gestor', 'POST', `/api/contempladas/parceiros/${p.data.id}/fontes`, { name: 'DT', url: `${S}/dt450`, item_path: r1.item_path, fields: r1.config });
+    assert.equal(sv.status, 200, JSON.stringify(sv.data));
+    const c = (await call('gestor', 'POST', `/api/contempladas/fontes/${sv.data.id}/coletar`, {})).data;
+    assert.equal(c.done, true, JSON.stringify(c));
+    const run = (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${sv.data.id}`)).data.runs[0];
+    assert.equal(run.found, 100, run.log.join('\n'));
+    assert.ok(run.log.some((l) => /a página diz que tem 450 linha\(s\) e trouxe 100: configure a navegação/.test(l)), run.log.join('\n'));
+  } finally {
+    site.close();
+    cs.close();
+  }
+});
+
+test('Tela Contemplada: dupla checagem dos valores (parcela única abaixo de R$ 50, saldo e CET impossíveis) fora da coleta e do ranking', async () => {
+  const cont = require('../server/services/contemplated');
+  const coll = require('../server/services/contemplated-collect');
+  const ok = { credit: 300000, entry: 90000, inst: 1900, term: 150, balance: 285000 };
+  assert.equal(cont.crossCheck(ok), null);
+  assert.equal(cont.crossCheck({ ...ok, inst: 45, balance: null }), 'parcela abaixo de R$ 50 (erro do site)');
+  // A regra dos R$ 50 vale para a parcela única; a composta fica pela média ponderada
+  assert.equal(cont.crossCheck({ credit: 3000, entry: 1000, inst: 38.33, term: 50, composite: true }), null);
+  assert.equal(cont.crossCheck({ ...ok, inst: 300000, balance: null }), 'parcela maior que o crédito (erro do site)');
+  assert.equal(cont.crossCheck({ ...ok, entry: 0 }), 'entrada abaixo de 1% do crédito (erro do site)');
+  assert.equal(cont.crossCheck({ ...ok, balance: 1900 }), 'saldo devedor não bate com parcela × prazo (erro do site)');
+  assert.equal(cont.crossCheck({ ...ok, balance: null, term: 50 }), 'entrada + saldo devedor abaixo do crédito (erro do site)');
+  assert.equal(cont.crossCheck({ credit: 300000, entry: 90000 }), null, 'sem parcela e sem saldo não há o que conferir');
+
+  // Na coleta: a carta com valor de erro do site nem entra (nem leva, nem sobe); o motivo vai para o teste e o log
+  const norm = (raw) => coll.normalizeItem(appDb, { credito: 'R$ 300.000,00', entrada: 'R$ 90.000,00', ...raw }, { partner_id: null, segment: 'imovel' }, {});
+  assert.equal(norm({ prazo: '150', parcela: 'R$ 1.900,00' }).ok, true);
+  assert.deepEqual(norm({ prazo: '150', parcela: 'R$ 45,00' }), { ok: false, reason: 'parcela abaixo de R$ 50 (erro do site)' });
+  assert.equal(norm({ parcelas: '150x R$ 19,00' }).reason, 'parcela abaixo de R$ 50 (erro do site)');
+  assert.equal(norm({ prazo: '150', parcela: 'R$ 1.900,00', saldo: 'R$ 1.900,00' }).reason, 'saldo devedor não bate com parcela × prazo (erro do site)');
+  assert.equal(norm({ prazo: '15', parcela: 'R$ 1.900,00' }).reason, 'entrada + saldo devedor abaixo do crédito (erro do site)');
+  const comp = norm({ credito: 'R$ 3.000,00', entrada: 'R$ 1.000,00', parcela: '10 x R$ 30,00 + 50 x R$ 40,00' });
+  assert.deepEqual([comp.ok, comp.letter.installment, comp.letter.term], [true, 38.33, 50]);
+
+  // No ranking, nos destaques e na junção: a carta cadastrada à mão com valor incoerente fica de fora (e é contada)
+  const before = (await call('c1', 'GET', '/api/contempladas/ranking?segmento=veiculo&comissao=0')).data;
+  const bad = await call('gestor', 'POST', '/api/contempladas', { segment: 'veiculo', administrator_name: 'Administradora Teste', credit: 80000, down_payment: 20000, term: 60, installment: 30, notes: 'Parcela digitada errada' });
+  assert.equal(bad.status, 200, JSON.stringify(bad.data));
+  const rk = (await call('c1', 'GET', '/api/contempladas/ranking?segmento=veiculo&comissao=0')).data;
+  assert.deepEqual([rk.total, rk.excluded], [before.total, before.excluded + 1]);
+  assert.ok(rk.lists.every((l) => l.rows.every((r) => r.id !== bad.data.id)), 'fora das listas do ranking');
+  const hl = (await call('c1', 'GET', '/api/contempladas/destaques?comissao=0')).data;
+  assert.equal(hl.veiculo.excluded, rk.excluded);
+  const auto = (await call('c1', 'POST', '/api/contempladas/juncao/automatica', { alvo: 80000, tolerancia: 1, segmento: 'veiculo', comissao: 0 })).data;
+  assert.ok(auto.options.every((o) => o.items.every((i) => i.id !== bad.data.id)), 'fora da junção automática');
+  // O detalhe da carta mostra o motivo
+  assert.equal((await call('c1', 'GET', `/api/contempladas/${bad.data.id}`)).data.problem, 'parcela abaixo de R$ 50 (erro do site)');
+});
+
+test('Tela Contemplada: simulador etapa 2 (crédito com margem, entrada e parcela) com a carta única, a junção ou a opção mais próxima', async () => {
+  const adm = 'Adm Sugestao Teste';
+  const mk = async (credit, down, term, inst) => (await call('gestor', 'POST', '/api/contempladas', { segment: 'servico', administrator_name: adm, credit, down_payment: down, term, installment: inst })).data;
+  const S1 = await mk(100000, 30000, 100, 800);
+  const S2 = await mk(150000, 50000, 120, 1000);
+  const S3 = await mk(200000, 70000, 150, 1100);
+  const S4 = await mk(60000, 15000, 80, 600);
+  assert.ok(S1.id && S2.id && S3.id && S4.id, 'cartas criadas');
+  const sug = async (b) => call('c1', 'POST', '/api/contempladas/sugestoes', { segmento: 'servico', administradora: adm, comissao: 0, ...b });
+  const ids = (o) => o.items.map((i) => i.id).sort((a, b) => a - b);
+  assert.equal((await sug({ credito: '' })).status, 400);
+
+  // Carta única que cabe: crédito 150 mil ± 3%, entrada até 60 mil e parcela até 1.200
+  let r = (await sug({ credito: 150000, margem: 3, entrada: 60000, parcela: 1200 })).data;
+  assert.equal(r.mode, 'exato');
+  assert.deepEqual(r.options.map(ids), [[S2.id]]);
+  assert.deepEqual([r.options[0].fit.in_margin, r.options[0].fit.credit_diff, r.options[0].fit.entry_over], [true, 0, 0]);
+  // Junção: 160 mil só fecha com duas cartas
+  r = (await sug({ credito: 160000, margem: 3, entrada: 50000, parcela: 1500 })).data;
+  assert.deepEqual([r.mode, r.options.map(ids)], ['exato', [[S1.id, S4.id]]]);
+  assert.deepEqual([r.options[0].totals.credit, r.options[0].totals.down_payment, r.options[0].totals.installment_initial], [160000, 45000, 1400]);
+  // Sem exata: dentro da entrada e da parcela, o crédito mais perto (empate: o menor custo)
+  r = (await sug({ credito: 230000, margem: 1, entrada: 100000, parcela: 2500 })).data;
+  assert.equal(r.mode, 'proximo');
+  assert.deepEqual(r.options.slice(0, 2).map(ids), [[S2.id, S4.id], [S1.id, S2.id]]);
+  assert.deepEqual([r.options[0].fit.credit_diff, r.options[0].fit.in_margin, r.options[0].fit.entry_over, r.options[0].fit.installment_over], [-20000, false, 0, 0]);
+  // Nem assim: a que passa um pouco da entrada, com a diferença
+  r = (await sug({ credito: 120000, margem: 2, entrada: 25000, parcela: 900 })).data;
+  assert.deepEqual([r.mode, r.options.map(ids)], ['acima', [[S1.id]]]);
+  assert.deepEqual([r.options[0].fit.entry_over, r.options[0].fit.installment_over, Math.round(r.options[0].fit.credit_pct)], [5000, 0, -17]);
+  assert.deepEqual([r.target.credito, r.target.margem, r.target.entrada, r.target.parcela], [120000, 2, 25000, 900]);
 });
