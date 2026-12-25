@@ -699,21 +699,33 @@ function readListing(doc, { itemPath = '', fields = {}, prevPlan = null, pageUrl
   }
   const links = cardLinks(nodes, doc, pageUrl);
   const stats = {};
+  // Como cada campo foi reconhecido nos cards (pelo nome, pelo formato, pelo logo…): o modo mais comum de cada um
+  const hows = {};
   const order = Object.keys(labels).length ? Object.keys(labels) : null;
   const items = nodes.slice(0, 2000).map((card, i) => {
-    const { raw } = readCard(card, ctx);
-    if (!raw.link && links[i]) raw.link = links[i];
-    for (const [k, v] of Object.entries(over[i] || {})) if (v) raw[k] = v;
+    const { raw, how } = readCard(card, ctx);
+    if (!raw.link && links[i]) {
+      raw.link = links[i];
+      how.link = 'link';
+    }
+    for (const [k, v] of Object.entries(over[i] || {})) {
+      if (!v) continue;
+      raw[k] = v;
+      how[k] = 'configuração';
+    }
     const out = {};
     for (const k of order || Object.keys(raw)) if (raw[k]) out[k] = raw[k];
     Object.keys(out).forEach((k) => {
       stats[k] = (stats[k] || 0) + 1;
+      const h = (hows[k] ||= {});
+      h[how[k] || 'nome'] = (h[how[k] || 'nome'] || 0) + 1;
     });
     return out;
   });
+  const howOf = Object.fromEntries(Object.entries(hows).map(([k, h]) => [k, Object.entries(h).sort((a, b) => b[1] - a[1])[0][0]]));
   return {
     nodes, plan, notes, adjusted: found.adjusted, items, term_found: termFound,
-    cards: { count: nodes.length, path: found.path, how: found.how, links: items.filter((x) => x.link).length, fields: stats },
+    cards: { count: nodes.length, path: found.path, how: found.how, links: items.filter((x) => x.link).length, fields: stats, field_how: howOf },
   };
 }
 

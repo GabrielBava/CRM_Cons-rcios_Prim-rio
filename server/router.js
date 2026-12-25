@@ -570,6 +570,7 @@ function createRouter(db) {
   add('GET', '/api/contempladas/ranking', ({ user, query }) => contemp.ranking(db, user, query));
   add('POST', '/api/contempladas/juncao', ({ user, body }) => contemp.combine(db, user, body));
   add('POST', '/api/contempladas/juncao/automatica', ({ user, body }) => contemp.autoCombine(db, user, body));
+  add('POST', '/api/contempladas/sugestoes', ({ user, body }) => contemp.suggest(db, user, body));
   add('POST', '/api/contempladas/proposta', ({ user, body }) => contemp.toProposal(db, user, body));
   add('POST', '/api/contempladas/comunidade/texto', ({ user, body }) => contemp.communityText(db, user, body));
   add('POST', '/api/contempladas/comunidade/enviar', ({ user, body }) => contemp.sendCommunity(db, user, body));

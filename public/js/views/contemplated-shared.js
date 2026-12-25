@@ -356,6 +356,7 @@ export async function openLetter(id, ctx) {
         <div class="ct-kpi"><span>CET</span><strong>${l.cet_month != null ? `${pct(l.cet_month)} a.m.` : '—'}</strong><small>${l.cet_year != null ? `${pct(l.cet_year)} a.a.` : ''}</small></div>
       </div>
       ${l.commission_value ? html`<p class="ct-comm-line strong">${commissionLine(ctx.cfg, ctx.commission(), { entry: l.down_payment_base, credit: l.credit })}</p>` : ''}
+      ${l.problem ? html`<div class="alert warn small"><strong>Valores que não fecham:</strong> ${l.problem}. Esta carta fica fora dos destaques, do ranking e da junção automática até o valor ser corrigido${l.can_edit_all ? ' (edite a carta)' : ' (confira a configuração do parceiro: a próxima coleta já descarta a carta)'}.</div>` : ''}
       <div class="kv">
         <div><span>Fonte</span>${sourceCell(l)}</div>
         <div><span>Link no parceiro</span>${l.source_url ? html`<a href="${l.source_url}" target="_blank" rel="noopener noreferrer">Abrir a carta no site ${icon('externo', 12)}</a>` : '—'}</div>
@@ -460,7 +461,7 @@ export async function openCommunity(ids, ctx) {
   const c = cfg.community;
   const status = c.configured
     ? html`<p class="small ${c.instance_connected ? 'ok-text' : 'warn-text'}">${icon('whatsapp', 13)} Grupo: <strong>${c.group_name || 'grupo de avisos'}</strong> · número ${c.instance_name || '—'} ${c.instance_connected ? '(conectado)' : '(desconectado: reconecte em Integrações › WhatsApp Lite)'}</p>`
-    : html`<p class="small warn-text">${icon('whatsapp', 13)} A comunidade ainda não foi configurada${cfg.is_admin ? ' (Contemplada › Parceiros › Comunidade)' : ' (peça ao administrador)'}. Você pode copiar o texto ou abrir no WhatsApp.</p>`;
+    : html`<p class="small warn-text">${icon('whatsapp', 13)} A comunidade ainda não foi configurada${cfg.is_admin ? ' (Contemplada › Configurações › Comunidade)' : ' (peça ao administrador)'}. Você pode copiar o texto ou abrir no WhatsApp.</p>`;
   return modal({
     title: multi ? `Comunidade · ${ids.length} cartas` : 'Comunidade · encaminhar carta',
     wide: true,
