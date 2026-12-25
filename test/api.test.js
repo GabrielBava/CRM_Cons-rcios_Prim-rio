@@ -6138,9 +6138,10 @@ test('Tela Contemplada: tabela pelo XPath da tabela, reconhecer campos pelo mode
     assert.equal(r1.ok, true, JSON.stringify(r1).slice(0, 600));
     assert.deepEqual([r1.origin, r1.table_path, r1.rows, r1.header.source], ['html', '//table[@id="cotas"]', 3, 'cabeçalho (thead)']);
     assert.deepEqual(r1.columns.map((c) => c.key), ['codigo', 'administradora', 'segmento', 'credito', 'entrada', 'parcelas', 'status', null]);
+    // Cada campo leva o caminho e o nome da coluna (a dupla validação da coleta)
     assert.deepEqual(r1.fields, {
-      codigo: { path: 'td[1]' }, administradora: { path: 'td[2]' }, segmento: { path: 'td[3]' }, credito: { path: 'td[4]' }, entrada: { path: 'td[5]' },
-      parcelas: { path: 'td[6]' }, status: { path: 'td[7]' }, link: { path: 'td[8]//a/@href' },
+      codigo: { path: 'td[1]', col: 'Código' }, administradora: { path: 'td[2]', col: 'Administradora' }, segmento: { path: 'td[3]', col: 'Tipo' }, credito: { path: 'td[4]', col: 'Valor do Crédito (R$)' },
+      entrada: { path: 'td[5]', col: 'Entrada' }, parcelas: { path: 'td[6]', col: 'Parcelas' }, status: { path: 'td[7]', col: 'Situação' }, link: { path: 'td[8]//a/@href' },
     });
     assert.deepEqual(r1.missing, []);
     assert.deepEqual([r1.preview.items, r1.preview.ok], [3, 3]);
@@ -6272,7 +6273,8 @@ test('Tela Contemplada: reconhecer ao anexar o HTML (tabela ou listagem), teste 
     assert.match(r1.paging.advice.title, /450 linha\(s\), mas este HTML traz só 100/);
     // Validar leva tudo: o caminho de cada campo, inclusive o código do anúncio
     assert.deepEqual(r1.config, {
-      codigo: { path: 'td[1]' }, administradora: { path: 'td[2]' }, segmento: { path: 'td[3]' }, credito: { path: 'td[4]' }, entrada: { path: 'td[5]' }, prazo: { path: 'td[6]' }, parcela: { path: 'td[7]' },
+      codigo: { path: 'td[1]', col: 'Código' }, administradora: { path: 'td[2]', col: 'Administradora' }, segmento: { path: 'td[3]', col: 'Tipo' }, credito: { path: 'td[4]', col: 'Crédito' },
+      entrada: { path: 'td[5]', col: 'Entrada' }, prazo: { path: 'td[6]', col: 'Prazo' }, parcela: { path: 'td[7]', col: 'Parcela' },
     });
     // Teste dos campos: de onde vem cada um, exemplos para conferir com o site e quantas cartas tiveram valor
     const f1 = Object.fromEntries(r1.field_rows.map((f) => [f.key, f]));
@@ -6306,11 +6308,11 @@ test('Tela Contemplada: reconhecer ao anexar o HTML (tabela ou listagem), teste 
     assert.deepEqual([r3.kind, r3.kind_changed, r3.item_path], ['tabela', true, '//table[@id="cotas"]']);
     assert.match(r3.notes[0], /passa a "Tabela"/);
     assert.ok(r3.notes.some((n) => /\(Saldo devedor\) eram do outro tipo de página/.test(n)), r3.notes.join(' | '));
-    assert.deepEqual([r3.config.saldo, r3.config.segmento], [undefined, { path: 'td[3]', value: 'imovel' }]);
+    assert.deepEqual([r3.config.saldo, r3.config.segmento], [undefined, { path: 'td[3]', col: 'Tipo', value: 'imovel' }]);
     // Mesmo tipo: o que o formulário já tinha nos outros campos fica e aparece como "do formulário"
     const r3b = await rec({ url: `${S}/rs`, page_kind: 'tabela', fields: { saldo: { path: 'td[9]' }, segmento: { value: 'imovel' }, parcela: { term: 'R$ {valor}' } } });
     assert.equal(r3b.kind_changed, false);
-    assert.deepEqual([r3b.config.segmento, r3b.config.saldo, r3b.config.parcela, r3b.config.credito], [{ path: 'td[3]', value: 'imovel' }, { path: 'td[9]' }, { term: 'R$ {valor}' }, { path: 'td[4]' }]);
+    assert.deepEqual([r3b.config.segmento, r3b.config.saldo, r3b.config.parcela, r3b.config.credito], [{ path: 'td[3]', col: 'Tipo', value: 'imovel' }, { path: 'td[9]' }, { term: 'R$ {valor}' }, { path: 'td[4]', col: 'Valor do Crédito (R$)' }]);
     assert.deepEqual(r3b.keep.sort(), ['parcela', 'saldo']);
     const f3 = Object.fromEntries(r3b.field_rows.map((f) => [f.key, f]));
     assert.deepEqual([f3.saldo.source, f3.saldo.filled, f3.segmento.source], ['formulário', 0, 'reconhecido']);
@@ -6402,4 +6404,243 @@ test('Tela Contemplada: simulador etapa 2 (crédito com margem, entrada e parcel
   assert.deepEqual([r.mode, r.options.map(ids)], ['acima', [[S1.id]]]);
   assert.deepEqual([r.options[0].fit.entry_over, r.options[0].fit.installment_over, Math.round(r.options[0].fit.credit_pct)], [5000, 0, -17]);
   assert.deepEqual([r.target.credito, r.target.margem, r.target.entrada, r.target.parcela], [120000, 2, 25000, 900]);
+});
+
+// Site fictício das cartas montadas por JavaScript (fonte de dados da página) e da tabela salva com uma coluna a mais
+async function dataSite() {
+  const http = require('node:http');
+  const page = (body) => `<!doctype html><html><head><meta charset="utf-8"><title>Cartas</title></head><body><header><a href="/">Início</a></header>${body}<footer>Rodapé</footer></body></html>`;
+  const brl = (n) => {
+    const [a, b] = n.toFixed(2).split('.');
+    return `${a.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${b}`;
+  };
+  // 12 cartas fictícias: entrada de 30%, prazo de 110 a 121 e parcela com o custo de 25% sobre o saldo
+  const cartas = Array.from({ length: 12 }, (_, i) => {
+    const credit = 150000 + i * 10000;
+    const term = 110 + i;
+    const inst = Math.round(((credit * 0.7 * 1.25) / term) * 100) / 100;
+    return { i, segment: i % 3 === 2 ? 'Veículo' : 'Imóvel', credit, entry: credit * 0.3, term, inst, fee: 900 + i * 40, status: i % 4 === 3 ? 'Reservada' : 'Disponível' };
+  });
+  const joined = (c) => `${c.term}x${c.inst.toFixed(2).replace('.', ',')}`;
+  const head = (check) => `<thead><tr>${check ? '<th></th>' : ''}<th>Categoria</th><th>Valor do crédito</th><th>Entrada</th><th>Parcelas</th><th>Tax. Transf.</th><th>Disponibilidade</th></tr></thead>`;
+  const row = (c, check) => `<tr>${check ? '<td><input type="checkbox"></td>' : ''}<td data-col="CATEGORIA">${c.segment}</td><td data-col="VALOR DO CRÉDITO">R$ ${brl(c.credit)}</td><td data-col="ENTRADA">R$ ${brl(c.entry)}</td><td data-col="PARCELAS">${joined(c)}</td><td>R$ ${brl(c.fee)}</td><td>${c.status}</td></tr>`;
+  const table = (list, check) => `<table id="cartas">${head(check)}<tbody>${list.map((c) => row(c, check)).join('')}</tbody></table>`;
+  // Como a fonte de dados entrega: nomes de campo com hífen, parcelas juntas sem espaço e a taxa em reais
+  const json = (c) => ({ id: 700 + c.i, categoria: c.segment, 'valor-do-credito': `R$ ${brl(c.credit)}`, entrada: `R$ ${brl(c.entry)}`, parcelas: joined(c), 'tax-trans': `R$ ${brl(c.fee)}`, 'situacao-da-carta': c.status, observacoes: 'Carta de teste' });
+  // Outro formato: tipo, valor_credito, total_parcelas (juntas), parcelas (o prazo) e valor_parcela
+  const json2 = (c) => ({ id: 900 + c.i, tipo: c.segment, valor_credito: brl(c.credit), entrada: brl(c.entry), total_parcelas: joined(c), parcelas: c.term, valor_parcela: c.inst.toFixed(2).replace('.', ','), taxa: `${brl(c.fee)}`, status: c.status });
+  const hits = {};
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const base = `http://127.0.0.1:${server.address().port}`;
+    hits[u.pathname] = (hits[u.pathname] || 0) + 1;
+    const html = (b) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(page(b));
+    };
+    const send = (obj) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    // HTML salvo pelo navegador (com a coluna de seleção) e a página do site (sem ela)
+    if (u.pathname === '/salvo') return html(table(cartas.slice(0, 3), true));
+    if (u.pathname === '/vivo') return html(table(cartas.slice(0, 3), false));
+    // Página com as 5 primeiras cartas no HTML e a fonte de dados declarada (as 12)
+    if (u.pathname === '/declarada') return html(`<section data-source="api:/api/db/cartas/data" data-source-map="credito:valor-do-credito">${table(cartas.slice(0, 5), false)}</section>`);
+    if (u.pathname === '/api/db/cartas/data') return send(cartas.map(json));
+    // Tabela só com os nomes das colunas; o script da página busca as cartas (em duas partes)
+    if (u.pathname === '/montada') {
+      return html('<table id="resultTable"><thead><tr><th></th><th>TIPO</th><th>CRÉDITO</th><th>ENTRADA</th><th>PARC<span>ELA</span></th><th>STATUS</th></tr></thead><tbody></tbody></table>'
+        + '<script src="/assets/jquery.min.js"></script><script src="/assets/contempladas.min.js"></script>');
+    }
+    if (u.pathname === '/assets/jquery.min.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      return res.end('/* biblioteca */ var x = "/api/nao-e-esta";');
+    }
+    if (u.pathname === '/assets/contempladas.min.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      return res.end(`(()=>{const E=["tipo","valor_credito","entrada","total_parcelas","status"],g="${base}/api/v1/consorcios";fetch(g).then(r=>r.json()).then(d=>{window.render(d.data,E)})})();`);
+    }
+    if (u.pathname === '/api/v1/consorcios') {
+      if (u.searchParams.get('page') === '2') return send({ data: cartas.slice(8).map(json2), links: { next: null } });
+      return send({ data: cartas.slice(0, 8).map(json2), meta: { has_more: true }, links: { next: '/api/v1/consorcios?page=2' } });
+    }
+    // "Carregar mais" e rolagem só com JavaScript: o HTML traz 4 cartas e o script busca as seguintes de 4 em 4. No botão,
+    // o endereço é montado no script ("…?offset=" + off); na rolagem, o número da página vai à parte ({ page: n })
+    if (u.pathname === '/mais') {
+      return html(`${table(cartas.slice(0, 4), false)}<button id="mais" type="button" onclick="mais()">Carregar mais</button><script>let off=4;function mais(){fetch('/api/cartas?offset='+off).then(r=>r.json()).then(d=>{off+=d.length})}</script>`);
+    }
+    if (u.pathname === '/rolagem') {
+      return html(`${table(cartas.slice(0, 4), false)}<script>let n=1;window.addEventListener('scroll',()=>{n++;$.getJSON('/api/lista',{ page: n },(d)=>render(d))});</script>`);
+    }
+    if (u.pathname === '/api/cartas') {
+      const off = Number(u.searchParams.get('offset') || 0);
+      return send(cartas.slice(off, off + 4).map(json));
+    }
+    if (u.pathname === '/api/lista') {
+      const pg = Number(u.searchParams.get('page') || 1);
+      return send(cartas.slice((pg - 1) * 4, pg * 4).map(json));
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('nada');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { page, table, cartas, hits, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+test('Tela Contemplada: nome da coluna (dupla validação), termo de procura e travas de prazo e parcela', async () => {
+  const coll = require('../server/services/contemplated-collect');
+  const tables = require('../server/services/contemplated-tables');
+  const scrape = require('../server/services/contemplated-scrape');
+  const hx = require('../server/services/htmlxpath');
+  const db = appDb;
+  const src = { partner_id: null, segment: 'imovel' };
+  const norm = (raw) => coll.normalizeItem(db, { credito: 'R$ 200.000,00', entrada: 'R$ 60.000,00', administradora: 'Porto Seguro', ...raw }, src, new Map());
+
+  // Parcelas juntas: "120x 1500", só "1500", com centavos e com o R$
+  assert.deepEqual([norm({ parcelas: '120x 1500' }).letter.term, norm({ parcelas: '120x 1500' }).letter.installment], [120, 1500]);
+  assert.deepEqual([norm({ parcelas: '1500' }).letter.term, norm({ parcelas: '1500' }).letter.installment], [null, 1500]);
+  assert.deepEqual([norm({ parcelas: '1.500,37' }).letter.installment, norm({ parcelas: '120 1.500,37' }).letter.term], [1500.37, 120]);
+  assert.deepEqual([norm({ parcelas: '132x1961,00' }).letter.term, norm({ parcelas: '132x1961,00' }).letter.installment], [132, 1961]);
+  // Prazo: número inteiro; valor em reais no campo do prazo não é prazo
+  assert.equal(norm({ prazo: '150 meses', parcela: 'R$ 1.700,00' }).letter.term, 150);
+  assert.equal(norm({ prazo: 'R$ 1.700,00', parcela: 'R$ 1.700,00' }).letter.term, null);
+  // Trava do prazo: até 300; só administradora de clube passa disso (até 600)
+  const longo = norm({ prazo: '360', parcela: 'R$ 1.200,00' });
+  assert.deepEqual([longo.letter.term, longo.notes.some((x) => /acima da trava \(até 300\)/.test(x))], [null, true]);
+  assert.equal(norm({ prazo: '360', parcela: 'R$ 1.200,00', administradora: 'Clube de Consórcio Beta' }).letter.term, 360);
+  // Trava da parcela: acima de R$ 300; o número inteiro pequeno no lugar da parcela é o prazo; veículo pode ser menor
+  const baixa = norm({ parcela: 'R$ 250,90', prazo: '100' });
+  assert.deepEqual([baixa.letter.installment, baixa.notes.some((x) => /abaixo da trava/.test(x))], [null, true]);
+  const troca = norm({ parcela: '120' });
+  assert.deepEqual([troca.letter.term, troca.letter.installment], [120, null]);
+  assert.equal(norm({ parcela: 'R$ 256,00', prazo: '78', segmento: 'Veículo', credito: 'R$ 20.000,00', entrada: 'R$ 4.000,00' }).letter.installment, 256);
+  // Parcela no campo próprio diferente das parcelas juntas (outra coluna em reais): valem as parcelas juntas
+  const dupla = norm({ parcela: 'R$ 1.100,00', parcelas: '120x 1.950,00' });
+  assert.deepEqual([dupla.letter.installment, dupla.notes.some((x) => /parcelas juntas/.test(x))], [1950, true]);
+
+  // Termo de procura: "R$" pega o valor à direita; nas parcelas juntas o prazo à esquerda vem junto
+  const cell = hx.parseHtml('<table><tr><td>Imóvel</td><td>Crédito R$ 300.000,00</td><td>Entrada: R$ 90.000,00</td><td>150x R$ 2.100,00</td><td>Prazo 150</td></tr></table>');
+  const read = scrape.readHtml(cell, '//tr', { credito: { path: 'td[2]', term: 'R$' }, entrada: { path: 'td[3]', term: 'R$' }, parcelas: { path: 'td[4]', term: 'R$' } }, { labels: coll.FIELDS });
+  assert.deepEqual([read.items[0].credito, read.items[0].entrada, read.items[0].parcelas], ['300.000,00', '90.000,00', '150 x 2.100,00']);
+  // Sem o termo no campo, vale o texto do campo quando ele já é o valor
+  const plain = scrape.readHtml(hx.parseHtml('<table><tr><td>300.000,00</td><td>90.000,00</td></tr></table>'), '//tr', { credito: { path: 'td[1]', term: 'R$' }, entrada: { path: 'td[2]', term: 'R$' } }, { labels: coll.FIELDS });
+  assert.deepEqual([plain.items[0].credito, plain.items[0].entrada], ['300.000,00', '90.000,00']);
+
+  // Reconhecimento: "Tax. Transf." (em reais, sem nome conhecido) não vira parcela quando as parcelas juntas já existem
+  const site = await dataSite();
+  const rv = tables.recognize(hx.parseHtml(site.page(site.table(site.cartas.slice(0, 3), false))), { labels: coll.FIELDS });
+  assert.deepEqual(rv.columns.map((c) => c.key), ['segmento', 'credito', 'entrada', 'parcelas', null, 'status']);
+  assert.equal(tables.columnByName(['Categoria', 'Valor do crédito', 'Entrada'], 'VALOR DO CRÉDITO', 'credito'), 2);
+  assert.equal(tables.columnByName(['Tipo', 'Crédito (R$)', 'Entrada'], 'Valor do crédito', 'credito'), 2, 'pelo campo do nome quando o nome exato não existe');
+
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const S = site.url;
+  try {
+    const p = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Dados', site: S });
+    assert.equal(p.status, 200, JSON.stringify(p.data));
+    const rec = async (b) => (await call('gestor', 'POST', '/api/contempladas/fontes/reconhecer', { partner_id: p.data.id, name: 'Cartas', segment: 'imovel', ...b })).data;
+    const testar = async (b) => (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, name: 'Cartas', segment: 'imovel', ...b })).data;
+
+    // HTML salvo com a coluna de seleção: cada campo leva o caminho e o nome da coluna
+    const r1 = await rec({ url: `${S}/vivo`, html: site.page(site.table(site.cartas.slice(0, 3), true)), html_name: 'salvo.html' });
+    assert.equal(r1.ok, true, JSON.stringify(r1).slice(0, 600));
+    assert.deepEqual([r1.config.credito, r1.config.entrada, r1.config.parcelas], [{ path: 'td[3]', col: 'Valor do crédito' }, { path: 'td[4]', col: 'Entrada' }, { path: 'td[5]', col: 'Parcelas' }]);
+    assert.equal(r1.config.parcela, undefined, 'a taxa em reais não vira parcela');
+    // Testar no site (sem a coluna de seleção): o XPath cai na coluna ao lado e o nome da coluna acerta
+    const t1 = await testar({ url: `${S}/vivo`, item_path: r1.item_path, fields: r1.config });
+    assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 800));
+    assert.deepEqual(t1.list.map((x) => [x.segmento, x.credito, x.entrada, x.prazo, x.parcela]), site.cartas.slice(0, 3).map((c) => [c.segment === 'Imóvel' ? 'imovel' : 'veiculo', c.credit, c.entry, c.term, c.inst]));
+    assert.ok(t1.notes.some((n) => /Dupla validação — Crédito: o XPath cai na coluna 3 \("Entrada"\)/.test(n)), t1.notes.join(' | '));
+    const m1 = Object.fromEntries(t1.map.fields.map((f) => [f.key, f]));
+    assert.deepEqual([m1.credito.column, m1.credito.check.status], [2, 'trocada']);
+    // Só o nome da coluna (sem XPath): a coleta acha a coluna por ele
+    const t1b = await testar({ url: `${S}/vivo`, item_path: '//table[@id="cartas"]', fields: { credito: { col: 'Valor do crédito' }, entrada: { col: 'Entrada' }, parcelas: { col: 'Parcelas' } } });
+    assert.deepEqual(t1b.list.map((x) => [x.credito, x.entrada, x.parcela]), site.cartas.slice(0, 3).map((c) => [c.credit, c.entry, c.inst]), JSON.stringify(t1b).slice(0, 600));
+    assert.equal((await call('gestor', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, name: 'X', url: `${S}/vivo`, item_path: '//table', fields: { credito: { col: 'x'.repeat(81) } } })).status, 400);
+  } finally {
+    site.close();
+  }
+});
+
+test('Tela Contemplada: varredura completa pela fonte de dados da página (declarada, montada por JavaScript, carregar mais e rolagem)', async () => {
+  process.env.CONT_PACE = '0.01';
+  process.env.CONT_ALLOW_LOCAL = '1';
+  const site = await dataSite();
+  const S = site.url;
+  const all = site.cartas.map((c) => c.credit).sort((a, b) => a - b);
+  try {
+    const p = await call('gestor', 'POST', '/api/contempladas/parceiros', { name: 'Parceiro Varredura', site: S });
+    assert.equal(p.status, 200, JSON.stringify(p.data));
+    const testar = async (b) => (await call('gestor', 'POST', '/api/contempladas/fontes/testar', { partner_id: p.data.id, name: 'Cartas', segment: 'imovel', ...b })).data;
+    const fields = { segmento: { path: 'td[1]', col: 'Categoria' }, credito: { path: 'td[2]', col: 'Valor do crédito' }, entrada: { path: 'td[3]', col: 'Entrada' }, parcelas: { path: 'td[4]', col: 'Parcelas' }, status: { path: 'td[6]', col: 'Disponibilidade' } };
+    const newSrc = async (b) => {
+      const r = await call('gestor', 'POST', `/api/contempladas/parceiros/${p.data.id}/fontes`, { segment: 'imovel', fields, item_path: '//table[@id="cartas"]', ...b });
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      return r.data.id;
+    };
+    const runOf = async (id) => {
+      const c = (await call('gestor', 'POST', `/api/contempladas/fontes/${id}/coletar`, {})).data;
+      assert.equal(c.done, true, JSON.stringify(c));
+      return (await call('gestor', 'GET', `/api/contempladas/coletas?fonte=${id}`)).data.runs[0];
+    };
+    const credits = (id) => appDb.prepare("SELECT credit FROM cont_letters WHERE source_id = ? AND status IN ('disponivel','reservada') ORDER BY credit").all(id).map((x) => x.credit);
+
+    // 1) Fonte declarada na página (data-source="api:…"): o HTML traz 5, a fonte traz as 12
+    const t1 = await testar({ url: `${S}/declarada`, item_path: '//table[@id="cartas"]', fields });
+    assert.equal(t1.ok, true, JSON.stringify(t1).slice(0, 800));
+    assert.deepEqual([t1.items_found, t1.data_source.used, t1.data_source.html_items, t1.data_source.count], [12, true, 5, 12], JSON.stringify(t1.data_source));
+    assert.match(t1.data_source.how, /declarada na página \(data-source\)/);
+    assert.deepEqual(t1.list.map((x) => x.parcela), site.cartas.map((c) => c.inst), 'a taxa da fonte de dados não vira parcela');
+    let id = await newSrc({ name: 'Declarada', url: `${S}/declarada` });
+    let run = await runOf(id);
+    assert.deepEqual([run.status, run.found], ['ok', 12], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /fonte de dados da página: .*\/api\/db\/cartas\/data .*12 item\(ns\); o HTML do site trazia 5 carta\(s\)/.test(l)), run.log.join('\n'));
+    assert.deepEqual(credits(id), all);
+
+    // 2) Tabela só com os nomes das colunas: o endereço de dados vem do script da página (sem as bibliotecas), em 2 partes
+    const t2 = await testar({ url: `${S}/montada`, item_path: '//table[@id="resultTable"]', fields: { segmento: { path: 'td[2]', col: 'TIPO' }, credito: { path: 'td[3]', col: 'CRÉDITO' }, entrada: { path: 'td[4]', col: 'ENTRADA' }, parcelas: { path: 'td[5]', col: 'PARCELA' } }, nav_mode: 'rolar', max_pages: 5 });
+    assert.equal(t2.ok, true, JSON.stringify(t2).slice(0, 900));
+    assert.deepEqual([t2.items_found, t2.data_source.used, t2.data_source.html_items], [8, true, 0], JSON.stringify(t2.data_source));
+    assert.match(t2.data_source.how, /endereço de dados no script contempladas\.min\.js/);
+    assert.equal(site.hits['/api/nao-e-esta'], undefined, 'o endereço das bibliotecas não é buscado');
+    assert.deepEqual(t2.nav.pages.map((x) => x.items), [8, 4], JSON.stringify(t2.nav));
+    assert.deepEqual(t2.list.slice(0, 2).map((x) => [x.credito, x.prazo, x.parcela]), site.cartas.slice(0, 2).map((c) => [c.credit, c.term, c.inst]));
+    id = await newSrc({ name: 'Montada', url: `${S}/montada`, item_path: '//table[@id="resultTable"]', fields: { credito: { col: 'CRÉDITO' }, entrada: { col: 'ENTRADA' }, parcelas: { col: 'PARCELA' } }, nav_mode: 'rolar', max_pages: 5 });
+    run = await runOf(id);
+    assert.deepEqual([run.status, run.found, run.pages], ['ok', 12, 2], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /navegação: o site indicou que não há mais cartas/.test(l)), run.log.join('\n'));
+    assert.deepEqual(credits(id), all);
+    // Sem navegação, a tabela vazia também lê a fonte de dados (a primeira parte)
+    run = await runOf(await newSrc({ name: 'Montada sem nav', url: `${S}/montada`, item_path: '//table[@id="resultTable"]', fields: { credito: { col: 'CRÉDITO' }, entrada: { col: 'ENTRADA' } } }));
+    assert.equal(run.found, 8, run.log.join('\n'));
+
+    // 3) "Carregar mais" só com JavaScript: o HTML traz 4; a fonte do script traz as seguintes de 4 em 4 até acabar
+    const t3 = await testar({ url: `${S}/mais`, item_path: '//table[@id="cartas"]', fields, nav_mode: 'carregar_mais', nav_xpath: '//button[@id="mais"]', max_pages: 10 });
+    assert.equal(t3.ok, true, JSON.stringify(t3).slice(0, 900));
+    assert.deepEqual([t3.items_found, t3.data_source.used, t3.data_source.continuation], [4, true, true], JSON.stringify(t3.data_source));
+    assert.deepEqual(t3.nav.pages.map((x) => [x.items, x.fresh]), [[4, 4], [4, 4], [4, 4]], JSON.stringify(t3.nav));
+    // O endereço do script vem sem o número ("…?offset=" + off): a primeira página da fonte repete o HTML e a seguinte entra
+    assert.equal(t3.data_source.url, `${S}/api/cartas?offset=4`, JSON.stringify(t3.data_source));
+    assert.match(t3.data_source.how, /página seguinte/);
+    id = await newSrc({ name: 'Carregar mais', url: `${S}/mais`, nav_mode: 'carregar_mais', nav_xpath: '//button[@id="mais"]', max_pages: 10 });
+    run = await runOf(id);
+    assert.deepEqual([run.status, run.found], ['ok', 12], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /entra depois das 4 carta\(s\) do HTML do site/.test(l)), run.log.join('\n'));
+    assert.deepEqual(credits(id), all);
+
+    // 4) Rolar para baixo sem indicação no HTML: a mesma varredura pela fonte do script
+    run = await runOf(await newSrc({ name: 'Rolagem', url: `${S}/rolagem`, nav_mode: 'rolar', max_pages: 10 }));
+    assert.deepEqual([run.status, run.found], ['ok', 12], run.log.join('\n'));
+    assert.ok(run.log.some((l) => /no lugar do rolar para baixo que só funciona com JavaScript/.test(l)), run.log.join('\n'));
+    // O número da página vem à parte no script ({ page: n }): page=2, 3 e 4 (vazia: fim)
+    assert.equal(site.hits['/api/lista'] >= 4, true, JSON.stringify(site.hits));
+
+    // 5) HTML anexado (sem o site): não busca nada, só mostra a fonte declarada
+    const off = await testar({ url: `${S}/declarada`, item_path: '//table[@id="cartas"]', fields, html: site.page(`<section data-source="api:/api/db/cartas/data">${site.table(site.cartas.slice(0, 5), false)}</section>`), html_name: 'pagina.html' });
+    assert.deepEqual([off.items_found, off.data_source.offline, off.data_source.declared[0].url], [5, true, `${S}/api/db/cartas/data`], JSON.stringify(off.data_source));
+  } finally {
+    site.close();
+  }
 });

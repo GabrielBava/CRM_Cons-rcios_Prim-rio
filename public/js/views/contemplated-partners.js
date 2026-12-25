@@ -483,21 +483,26 @@ const FIELD_HELP = {
   html: 'Caminho (XPath) de cada campo dentro da carta: td[4] é a 4ª coluna da linha; num card, .//span[@class="credito"]. Pode colar o XPath copiado do navegador (//*[@id="…"]/tbody/tr[1]/td[2]): o coletor ajusta para ler o campo em cada carta.',
   json: 'Caminho dentro de cada item, ex.: valor_credito ou administradora.nome.',
 };
-/** Exemplo de termo fixo de cada campo ({valor} é o valor que o coletor pega). */
+/** Exemplo de termo de procura de cada campo (o valor vem logo depois do termo; {valor} marca outra posição). */
 const TERM_HINT = {
-  codigo: 'Cód. {valor}', administradora: 'Adm: {valor}', segmento: 'Tipo: {valor}', credito: 'Crédito R$ {valor}', entrada: 'Entrada R$ {valor}', prazo: '{valor}x',
-  parcela: 'R$ {valor}', parcelas: 'Parcelas: {valor}', saldo: 'Saldo R$ {valor}', status: 'Situação: {valor}', grupo: 'Grupo {valor}', cota: 'Cota {valor}',
+  codigo: 'Cód.', administradora: 'Adm:', segmento: 'Tipo:', credito: 'R$', entrada: 'R$', prazo: '{valor}x',
+  parcela: 'R$', parcelas: 'R$', saldo: 'R$', status: 'Situação:', grupo: 'Grupo', cota: 'Cota',
+};
+/** Exemplo do nome da coluna de cada campo na tabela (a dupla validação do caminho). */
+const COL_HINT = {
+  codigo: 'Código', administradora: 'Administradora', segmento: 'Categoria', credito: 'Valor do crédito', entrada: 'Entrada', prazo: 'Prazo',
+  parcela: 'Parcela', parcelas: 'Parcelas', saldo: 'Saldo devedor', status: 'Situação', grupo: 'Grupo', cota: 'Cota',
 };
 /** De onde o teste leu cada campo (mapa). */
 const WHERE = {
   coluna: 'coluna', linha: 'na linha (fora das colunas)', grupo: 'linha de grupo acima da carta', fora: 'fora da linha da carta', página: 'página (o mesmo em todas)',
-  carta: 'dentro da carta', 'valor fixo': 'valor fixo', 'texto da carta': 'texto da carta (termo fixo)', json: 'item da API',
+  carta: 'dentro da carta', 'valor fixo': 'valor fixo', 'texto da carta': 'texto da carta (termo de procura)', json: 'item da API',
 };
 const NAV = {
   nenhuma: { icon: 'lista', title: 'Sem nenhuma ação (padrão)', desc: 'Todas as cotas estão na mesma página. Coleta só a página do endereço (ou as páginas da numeração, se informada).' },
-  rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais").' },
+  rolar: { icon: 'abaixo', title: 'Rolar para baixo', desc: 'A página carrega mais cotas ao rolar. O coletor segue o que a página indica para a próxima carga (próxima página, endereço da carga ou o botão "Carregar mais"); quando a carga é feita por JavaScript, busca a fonte de dados da página e lê todas as cotas.' },
   proxima: { icon: 'avancar', title: 'Clique no botão de próxima página (XPath)', desc: 'Informe o XPath do botão "Próxima". O coletor segue o botão página a página até ele sumir ou ficar desativado.' },
-  carregar_mais: { icon: 'adicionar', title: 'Clique no botão de carregar mais (XPath)', desc: 'Informe o XPath do botão "Carregar mais". O coletor busca as cotas que o botão traz, sem contar de novo as que já leu.' },
+  carregar_mais: { icon: 'adicionar', title: 'Clique no botão de carregar mais (XPath)', desc: 'Informe o XPath do botão "Carregar mais". O coletor busca as cotas que o botão traz, sem contar de novo as que já leu; se o botão só funciona com JavaScript, segue pela fonte de dados da página até acabar.' },
   endereco: { icon: 'link', title: 'Trocar a página no endereço (URL base)', desc: 'O site troca só o número da página no fim do endereço (…/cartas?page=2). Informe a URL padrão: o coletor lê a página 1, 2, 3… até o máximo de páginas.' },
 };
 const NAV_SHORT = { nenhuma: 'sem ação', rolar: 'rolar para baixo', proxima: 'botão de próxima página', carregar_mais: 'botão de carregar mais', endereco: 'URL base + número da página' };
@@ -559,10 +564,12 @@ function readSource(form, fields) {
   const out = {};
   for (const k of Object.keys(fields)) {
     const path = String(d[`f_${k}_path`] || '').trim();
+    // Nome da coluna: só na tabela da página HTML (a dupla validação do caminho)
+    const col = d.mode !== 'json' && (d.page_kind || 'tabela') === 'tabela' ? String(d[`f_${k}_col`] || '').trim() : '';
     const term = String(d[`f_${k}_term`] || '').trim();
     const regex = String(d[`f_${k}_regex`] || '').trim();
     const value = String(d[`f_${k}_value`] || '').trim();
-    if (path || value || term) out[k] = { ...(path ? { path } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
+    if (path || value || term || col) out[k] = { ...(path ? { path } : {}), ...(col ? { col } : {}), ...(term ? { term } : {}), ...(regex ? { regex } : {}), ...(value ? { value } : {}) };
   }
   return {
     name: d.name, segment: d.segment || null, mode: d.mode, method: d.method, url: d.url, body: d.body, headers: d.headers, page_param: d.page_param,
@@ -661,20 +668,23 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         <div class="ct-card-open" data-card-open>${field({ name: 'card_open', label: 'Abrir a página de cada card para completar o que faltar (grupo, cota, prazo…)', type: 'checkbox', value: !!s?.card_open, help: 'O coletor abre o link de cada card, com pausa entre as páginas, e completa só os campos vazios. Card já aberto e igual na lista não é aberto de novo. Até 150 páginas de card por coleta.' })}</div>
         <p class="small muted" data-fhelp>${FIELD_HELP[s?.mode || 'html']}</p>
         <p class="small ct-kind-note" data-kind-note>Na listagem, os campos abaixo são opcionais: preencha só o que o CRM não reconhecer no card (o que você preencher vale por cima do reconhecido).</p>
-        <details class="ct-adv ct-fields-help"><summary>Como cada campo é lido: caminho, termo fixo, valor fixo e expressão</summary>
+        <details class="ct-adv ct-fields-help"><summary>Como cada campo é lido: caminho, nome da coluna, termo de procura, valor fixo e expressão</summary>
           <ul class="small">
             <li><strong>Caminho</strong>: onde o valor está na carta (na tabela, a coluna: td[4]; na API, o nome do campo).</li>
-            <li><strong>Termo fixo</strong>: o texto que vem sempre junto do valor, com <code>{valor}</code> no lugar dele. Ex.: <code>R$ {valor}</code> pega 2.100,00 em "150x R$ 2.100,00"; <code>{valor}x</code> pega 150; <code>Grupo {valor}</code> pega 1234. Sem <code>{valor}</code>, o valor é o que vem depois do termo. Com caminho, o termo procura no campo (e, se não achar, no texto da carta); sem caminho, no texto da carta inteira. O valor em reais é o número logo depois do "R$".</li>
+            <li><strong>Nome da coluna</strong> (tabela): o nome que aparece no topo da coluna, ex.: "Valor do crédito". É a dupla validação: a cada página o coletor confere se o caminho cai na coluna desse nome; se a página mudou (uma coluna a mais ou a menos, como a de seleção que aparece no HTML salvo), ele lê a coluna pelo nome. Só o nome, sem caminho, também funciona.</li>
+            <li><strong>Termo de procura</strong>: um texto que ajuda a achar o valor no campo, como o <code>R$</code>: o valor é o que vem logo à direita dele (em "150x R$ 2.100,00", o <code>R$</code> pega 2.100,00 e, nas parcelas juntas, o 150 da esquerda vem junto como prazo). Para outra posição, use <code>{valor}</code>: <code>{valor}x</code> pega 150; <code>Grupo {valor}</code> pega 1234. Se o campo não tem o termo, vale o texto do próprio campo (ex.: "1.500,00" ou só "1500").</li>
+            <li><strong>Travas</strong>: o prazo é um número inteiro de até 300 parcelas (só administradora de clube passa disso); a parcela fica acima de R$ 300 (veículo pode ser menor). Parcelas juntas podem vir como "120x 1.500,37", "120 1500" ou só "1500".</li>
             <li><strong>Valor fixo</strong>: vale para todas as cartas (ex.: segmento "imovel") ou quando o caminho e o termo não acham nada.</li>
             <li><strong>Expressão</strong> (avançado): uma expressão regular que recorta o texto, depois do termo. Ex.: <code>(\\d+)x</code>.</li>
           </ul>
         </details>
         <div class="alert warn small ct-adjust-note" data-adjust-note hidden></div>
         <div class="table-wrap"><table class="compact ct-fields ${Object.values(f).some((x) => x?.regex) ? 'with-regex' : ''}" data-fields-table>
-          <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th>Termo fixo <small class="muted">({valor} = o valor)</small></th><th class="ct-rx">Expressão</th><th>Valor fixo</th></tr></thead>
+          <thead><tr><th>Campo</th><th>Caminho (XPath / JSON)</th><th class="ct-colname" data-col-cell>Nome da coluna <small class="muted">(dupla validação)</small></th><th>Termo de procura <small class="muted">(R$ · {valor}x)</small></th><th class="ct-rx">Expressão</th><th>Valor fixo</th></tr></thead>
           <tbody>${Object.entries(F).map(([k, label]) => html`<tr><td>${label}${data.required.includes(k) ? html` <span class="req" data-req>*</span>` : ''}</td>
             <td><input name="f_${k}_path" value="${f[k]?.path || ''}" aria-label="Caminho de ${label}"></td>
-            <td>${k === 'link' ? html`<span class="muted small" title="O link vem do caminho (ex.: td[8]//a/@href)">—</span>` : html`<input name="f_${k}_term" value="${f[k]?.term || ''}" placeholder="${TERM_HINT[k] || ''}" maxlength="120" aria-label="Termo fixo de ${label}">`}</td>
+            <td class="ct-colname" data-col-cell>${k === 'link' ? html`<span class="muted small">—</span>` : html`<input name="f_${k}_col" value="${f[k]?.col || ''}" placeholder="${COL_HINT[k] || ''}" maxlength="80" aria-label="Nome da coluna de ${label}">`}</td>
+            <td>${k === 'link' ? html`<span class="muted small" title="O link vem do caminho (ex.: td[8]//a/@href)">—</span>` : html`<input name="f_${k}_term" value="${f[k]?.term || ''}" placeholder="${TERM_HINT[k] || ''}" maxlength="120" aria-label="Termo de procura de ${label}">`}</td>
             <td class="ct-rx"><input name="f_${k}_regex" value="${f[k]?.regex || ''}" aria-label="Expressão de ${label}"></td>
             <td><input name="f_${k}_value" value="${f[k]?.value || ''}" aria-label="Valor fixo de ${label}"></td></tr>`)}</tbody></table></div>
         <label class="check inline ct-rx-toggle"><input type="checkbox" data-show-regex ${Object.values(f).some((x) => x?.regex) ? 'checked' : ''}> Mostrar a expressão avançada (expressão regular)</label>
@@ -733,6 +743,9 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         $('[data-kind-note]', form).hidden = k !== 'listagem';
         $$('[data-req]', form).forEach((x) => {
           x.hidden = k === 'listagem';
+        });
+        $$('[data-col-cell]', form).forEach((x) => {
+          x.hidden = json || k !== 'tabela';
         });
         const lab = $('[data-item-field] label', form);
         if (lab) lab.textContent = ITEM_LABEL[json ? 'json' : k];
@@ -885,6 +898,8 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         for (const [k, v] of Object.entries(eff.fields || {})) {
           const input = form.elements[`f_${k}_path`];
           if (input && v.path) input.value = v.path;
+          const col = form.elements[`f_${k}_col`];
+          if (col && v.col && !col.value) col.value = v.col;
         }
         toast('Caminhos atualizados. Salve a configuração para usar na coleta.');
       });
@@ -903,7 +918,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         }
       };
       const setField = (k, v = {}) => {
-        for (const part of ['path', 'term', 'regex', 'value']) {
+        for (const part of ['path', 'col', 'term', 'regex', 'value']) {
           const input = form.elements[`f_${k}_${part}`];
           if (input) input.value = v[part] || '';
         }
@@ -963,7 +978,7 @@ function sourceForm(data, cfg, partner, s = null, { onPartnerChange } = {}) {
         if (adjust.length) {
           const note = $('[data-adjust-note]', form);
           note.hidden = false;
-          render(note, html`<strong>Ajuste os campos marcados em amarelo:</strong> ${adjust.join(', ')}. Eles não estavam fiéis no reconhecimento (o que ele achou aparece no campo, como lembrete). ${r.kind === 'listagem' ? 'Na listagem, informe o caminho ou o termo fixo: ele vale por cima do reconhecido no card. ' : ''}Depois use "Testar" e salve.`);
+          render(note, html`<strong>Ajuste os campos marcados em amarelo:</strong> ${adjust.join(', ')}. Eles não estavam fiéis no reconhecimento (o que ele achou aparece no campo, como lembrete). ${r.kind === 'listagem' ? 'Na listagem, informe o caminho ou o termo de procura: ele vale por cima do reconhecido no card. ' : ''}Depois use "Testar" e salve.`);
         }
         const box = $('[data-rec-box]', recBox());
         if (box) {
@@ -1119,8 +1134,8 @@ function recResult(r, F) {
         <td data-label="Exemplos" class="ct-ex">${f.examples?.length ? f.examples.join(' · ') : '—'}</td>
         <td class="num" data-label="Com valor">${f.total ? `${f.filled}/${f.total}` : '—'}</td></tr>`)}
     </tbody></table></div>
-    ${table && r.missing?.length ? html`<p class="small warn-text">Sem coluna para: ${r.missing.map(label).join(', ')}. Se o dado está junto de outro texto, use o "Termo fixo"; se não está na página, o "Valor fixo".</p>` : ''}
-    ${!table && r.missing?.length ? html`<p class="small warn-text">Não achado nos cards: ${r.missing.map(label).join(', ')}. Informe o caminho ou o termo fixo desses campos (ou marque "Abrir a página de cada card").</p>` : ''}
+    ${table && r.missing?.length ? html`<p class="small warn-text">Sem coluna para: ${r.missing.map(label).join(', ')}. Se o dado está junto de outro texto, use o "Termo de procura"; se não está na página, o "Valor fixo".</p>` : ''}
+    ${!table && r.missing?.length ? html`<p class="small warn-text">Não achado nos cards: ${r.missing.map(label).join(', ')}. Informe o caminho ou o termo de procura desses campos (ou marque "Abrir a página de cada card").</p>` : ''}
     ${r.notes?.length ? html`<details class="ct-notes"><summary class="small">O que o CRM fez para reconhecer (${r.notes.length})</summary><ul class="small">${r.notes.map((n) => html`<li>${n}</li>`)}</ul></details>` : ''}
     ${p.list?.length ? html`<details class="ct-all" open><summary>Teste dos campos: ${p.ok} de ${p.items} carta(s) válida(s)${p.items > p.list.length ? ` (mostrando ${p.list.length})` : ''}</summary>
       <div class="table-wrap ct-list-wrap"><table class="compact ct-list"><thead><tr><th>#</th><th>Código</th><th>Administradora</th><th>Segmento</th><th class="num">Crédito</th><th class="num">Entrada</th><th class="num">Prazo</th><th class="num">Parcela</th><th class="num">Saldo</th><th>Grupo · cota</th><th></th></tr></thead><tbody>
@@ -1144,19 +1159,46 @@ function recResult(r, F) {
   </div>`;
 }
 
-/** Mapa do teste: de onde veio cada campo (coluna, linha de grupo, termo fixo…), quantas cartas tiveram valor e as colunas livres. */
+/** Conferência da coluna pelo nome (dupla validação): o que aconteceu com cada campo nesta página. */
+const CHECK = {
+  ok: { cls: 'ok-text', text: 'confere com o nome da coluna' },
+  trocada: { cls: 'warn-text', text: 'lida pela coluna do nome (o caminho caía em outra)' },
+  'pelo nome': { cls: 'ok-text', text: 'achada pelo nome da coluna' },
+  'sem coluna': { cls: 'danger-text', text: 'nenhuma coluna com esse nome nesta página' },
+  'sem nome': { cls: 'muted', text: 'coluna sem nome nesta página' },
+  conferir: { cls: 'warn-text', text: 'confira: a coluna tem outro nome' },
+};
+const foldName = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+// O nome configurado só aparece quando é outro que não o título da coluna lida
+const checkText = (c, header = '') => (c && CHECK[c.status] ? html`<small class="ct-sub ${CHECK[c.status].cls}">${CHECK[c.status].text}${c.col && foldName(c.col) !== foldName(header) ? ` · "${c.col}"` : ''}</small>` : '');
+
+/** Mapa do teste: de onde veio cada campo (coluna, linha de grupo, termo de procura…), quantas cartas tiveram valor e as colunas livres. */
 function mapSummary(m) {
   if (!m?.fields?.length) return '';
-  const where = (f) => (f.where === 'coluna' ? html`coluna ${f.column}${f.header ? html` <small class="muted">"${f.header}"</small>` : ''}` : WHERE[f.where] || f.where || '—');
+  const where = (f) => (f.where === 'coluna' ? html`coluna ${f.column}${f.header ? html` <small class="muted">"${f.header}"</small>` : ''}${checkText(f.check, f.header)}` : html`${WHERE[f.where] || f.where || '—'}${checkText(f.check)}`);
   const termText = (t) => [t.campo ? `${t.campo} no campo` : '', t.carta ? `${t.carta} no texto da carta` : '', t.nada ? `${t.nada} sem achar` : ''].filter(Boolean).join(' · ');
   return html`<details class="ct-all ct-map-box" open><summary>De onde vem cada campo${m.header_source ? ` (nomes das colunas: ${m.header_source})` : ''}</summary>
-    <div class="table-wrap"><table class="compact ct-map"><thead><tr><th>Campo</th><th>De onde</th><th>Caminho · termo fixo</th><th class="num">Com valor</th><th>Exemplo</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="compact ct-map"><thead><tr><th>Campo</th><th>De onde</th><th>Caminho · termo de procura</th><th class="num">Com valor</th><th>Exemplo</th></tr></thead><tbody>
       ${m.fields.map((f) => html`<tr class="${f.filled ? '' : 'empty'}"><td data-label="Campo">${f.label}</td><td data-label="De onde">${where(f)}</td>
-        <td data-label="Caminho · termo fixo">${f.path ? html`<code>${f.path}</code>` : ''}${f.term ? html`${f.path ? ' · ' : ''}<code>${f.term}</code>${f.term_found ? html`<small class="ct-sub">termo achado: ${termText(f.term_found) || '—'}</small>` : ''}` : ''}${f.regex ? html` · <code>${f.regex}</code>` : ''}${f.value ? html`<small class="ct-sub">valor fixo: ${f.value}</small>` : ''}</td>
+        <td data-label="Caminho · termo de procura">${f.path ? html`<code>${f.path}</code>` : ''}${f.term ? html`${f.path ? ' · ' : ''}<code>${f.term}</code>${f.term_found ? html`<small class="ct-sub">termo achado: ${termText(f.term_found) || '—'}</small>` : ''}` : ''}${f.regex ? html` · <code>${f.regex}</code>` : ''}${f.value ? html`<small class="ct-sub">valor fixo: ${f.value}</small>` : ''}</td>
         <td class="num" data-label="Com valor">${f.filled}/${f.total}</td><td data-label="Exemplo" class="ct-ex">${f.example || '—'}</td></tr>`)}
     </tbody></table></div>
     ${m.free_columns?.length ? html`<p class="small muted">Colunas da tabela sem campo: ${m.free_columns.map((c) => `${c.n}${c.header ? ` "${c.header}"` : ''}`).join(' · ')}.</p>` : ''}
   </details>`;
+}
+
+/** Fonte de dados da página (cartas montadas por JavaScript): o endereço usado, quantas cartas e como cada campo foi ligado. */
+function dataSourceBox(d, label) {
+  if (!d) return '';
+  if (d.offline) {
+    return html`<div class="alert info small ct-data-src"><strong>Fonte de dados declarada na página:</strong> ${d.declared.map((x) => html`<span class="ct-url-text">${x.url}</span> `)}<br>No HTML anexado o CRM não acessa o site. No teste no site (e na coleta), as cartas vêm dessa fonte quando ela traz mais do que o HTML.</div>`;
+  }
+  if (!d.used) {
+    return d.tried?.length ? html`<details class="ct-all"><summary>Fonte de dados da página: ${d.tried.length} endereço(s) testado(s), nenhum com mais cartas</summary><ul class="small">${d.tried.map((t) => html`<li><span class="ct-url-text">${t.url || 'dados embutidos na página'}</span> <small class="muted">· ${t.how}${t.error ? ` · ${t.error}` : ` · ${t.items} carta(s)`}</small></li>`)}</ul></details>` : '';
+  }
+  return html`<div class="alert ok-alert small ct-data-src"><p><strong>${icon('confirmar', 13)} Fonte de dados da página:</strong> ${d.count} item(ns) em <span class="ct-url-text">${d.url || 'dados embutidos na página'}</span> <small class="muted">(${d.how})</small>.
+    ${d.continuation ? `As ${d.html_items} carta(s) do HTML do site ficam na primeira página e a fonte de dados traz as seguintes (o botão ou a rolagem só funcionam com JavaScript).` : `O HTML do site trazia ${d.html_items} carta(s): a coleta lê todas pela fonte de dados.`}</p>
+    ${d.map?.length ? html`<p class="small">Campos ligados às colunas dos dados: ${d.map.filter((m) => m.column).map((m) => html`<span class="ct-chip">${label(m.key)} ← "${m.name}" <small class="muted">(${m.how})</small></span> `)}</p>` : ''}</div>`;
 }
 
 /**
@@ -1170,6 +1212,7 @@ function testResult(r, F, { apply = false } = {}) {
     <p class="${r.ok ? 'ok-text' : 'warn-text'}"><strong>${r.ok ? html`${icon('confirmar', 14)} ` : ''}${fromHtml ? 'HTML anexado' : r.status ? `HTTP ${r.status}` : 'Sem resposta'}${r.items_found != null ? ` · ${r.items_found} carta(s) encontrada(s) na página` : ''}${r.rejected ? ` · ${r.rejected} rejeitada(s)` : ''}</strong></p>
     ${r.error ? html`<div class="alert ${r.ok ? 'warn' : 'danger'} small">${r.error}</div>` : ''}
     ${r.hint ? html`<div class="alert warn small">${r.hint}</div>` : ''}
+    ${dataSourceBox(r.data_source, label)}
     ${pagingBox(r.paging)}
     ${fromHtml ? '' : html`<p class="small muted">Página testada: ${r.url || '—'}</p>`}
     ${r.cards ? cardsOverview(r, label) : ''}

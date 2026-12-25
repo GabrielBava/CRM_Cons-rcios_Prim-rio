@@ -432,6 +432,8 @@ function summary(db, user) {
     out.tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE (assignee_id = ? AND status IN ('aberto','em_andamento')) OR (requester_id = ? AND status = 'devolvido')").get(user.id, user.id).n;
   }
   if (hasModule(user, 'whatsapp')) out.whatsapp = require('./whatsapp').unreadCount(db, user);
+  // Avisos do Vero Academy ainda não vistos (ex.: nova dúvida de colaborador): contador no item Treinamentos
+  if (hasModule(user, 'treinamentos')) out.treinamentos = require('./academy').unreadCount(db, user);
   return out;
 }
 

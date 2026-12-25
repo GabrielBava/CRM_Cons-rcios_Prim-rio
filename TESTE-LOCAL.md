@@ -437,7 +437,7 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
        <p>Crédito</p><p>R$ 40.000,00</p><a href="/cota/1002">Ver cota</a></div>
    </div></body></html>
    ```
-8. **Tabela: reconhecer campos, termo fixo, ativar e apagar:** crie um **Novo parceiro** para o teste (ex.: "Parceiro
+8. **Tabela: reconhecer campos, nome da coluna, termo de procura, ativar e apagar:** crie um **Novo parceiro** para o teste (ex.: "Parceiro
    Teste") e, nele, **+ Configuração**: preencha o nome e um endereço qualquer (ex.: `https://parceiro.exemplo/cotas`). A
    caixa **Ativa** começa desmarcada (a configuração nova só entra na coleta depois de validada no site). Na etapa 3,
    **Colar HTML** com o exemplo abaixo (tabela com cabeçalho, parcelas juntas e grupo e cota na mesma coluna) e **Usar
@@ -445,21 +445,28 @@ Os parceiros, as cartas e as compras da demonstração são fictícios (administ
    de validar): o tipo da página (Tabela), a tabela
    (`//table[@id="estoque"]`), o mapa (cada coluna, o nome na página, o campo do CRM, como foi ligado, o exemplo e o
    caminho; "Ágio" vira entrada, "Parcelas" com "120x R$ 1.500,00" vira parcelas juntas, "Ação" vira o link de cada
-   linha) e a prévia (2 de 2 cartas válidas); grupo e cota saem da mesma coluna pelo termo fixo (`Grupo {valor}` e
+   linha) e a prévia (2 de 2 cartas válidas); grupo e cota saem da mesma coluna pelo termo de procura (`Grupo {valor}` e
    `Cota {valor}`). Clique em **Não validar**: aparece a coluna **Fiel?**; marque só a primeira linha (cada carta) e o
    crédito e **Manter os marcados**: os outros campos ficam em branco e em amarelo na tabela dos campos, com o que foi
    achado como lembrete. **Reconhecer campos** de novo e, agora, **Validar**: tudo vai para o formulário. **Tabela
    incompleta:** cole o mesmo HTML com `<p>Mostrando 1 a 2 de 450 registros</p>` depois do `</table>`: o teste avisa "A
    página diz que tem 450 linha(s), mas este HTML traz só 2." e explica o código-fonte (Ctrl+U). O botão **Reconhecer campos** refaz a busca (no HTML anexado ou, sem ele, no site) e **Modelo padrão de
-   campos** lista os nomes que o CRM reconhece. Na tabela de campos, a coluna **Termo fixo** mostra um exemplo em cada
-   campo (`R$ {valor}`, `{valor}x`…), "Como cada campo é lido" explica as colunas e "Mostrar a expressão avançada" mostra
-   a coluna da expressão. **Testar no HTML anexado**: "De onde vem cada campo" mostra a coluna de cada campo e, no grupo e
-   na cota, em quantas cartas o termo foi achado. Salve: a linha aparece como **inativa**, com o botão **Ativar**. Clique
+   campos** lista os nomes que o CRM reconhece. Na tabela de campos, a coluna **Nome da coluna** vem com o nome de cada
+   coluna ("Valor do crédito (R$)"; só aparece na tabela, não na listagem nem na API JSON), a coluna **Termo de procura**
+   mostra um exemplo em cada campo (`R$`, `{valor}x`…), "Como cada campo é lido" explica as colunas e as travas (prazo até
+   300, parcela acima de R$ 300 fora de veículo) e "Mostrar a expressão avançada" mostra a coluna da expressão. **Testar
+   no HTML anexado**: "De onde vem cada campo" mostra a coluna de cada campo, "confere com o nome da coluna" e, no grupo e
+   na cota, em quantas cartas o termo foi achado. **Dupla validação:** troque o caminho do Crédito para `td[4]` (a coluna
+   do Ágio) e teste de novo: as cartas saem iguais, com a nota "Dupla validação — Crédito: o XPath cai na coluna 4
+   ("Ágio") nesta página; lida a coluna 3 ("Valor do crédito (R$)") pelo nome." e, no mapa, "lida pela coluna do nome";
+   **Usar estes caminhos** devolve `td[3]` ao formulário. Salve: a linha aparece como **inativa**, com o botão **Ativar**. Clique
    em **Ativar**: o CRM testa no site antes; como o site do exemplo não existe, a configuração continua desativada e a
    linha mostra "Não ativada: …" (com um site de verdade, ela ativa e já começa a coleta). Por fim, a lixeira do
    **Parceiro Teste**: a confirmação diz que saem as cartas coletadas e o histórico delas, as coletas, as configurações,
    o HTML e os termos do parceiro (as cartas cadastradas à mão ficam, sem o parceiro). A base viva (a carta que saiu do
-   site sai do painel), a ativação aprovada e o aviso só no sino são cobertos pelo `npm test`.
+   site sai do painel), a ativação aprovada, o aviso só no sino, as travas de prazo e parcela e a **fonte de dados da
+   página** (tabela montada por JavaScript, fonte declarada, "Carregar mais" e rolagem que só funcionam com JavaScript,
+   lidos até a última carta) são cobertos pelo `npm test` com um site de teste fictício.
 
    ```html
    <html><body><table id="estoque">
