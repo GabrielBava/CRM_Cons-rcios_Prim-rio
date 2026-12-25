@@ -255,8 +255,22 @@ function resolvePage(doc, itemPath, fields, labels = {}) {
       if (list.length >= 2) adopt(rows ? `${best.path}[td]` : best.path, list, `O XPath da carta apontava para um item só (${splitSteps(item).pop().step}); a coleta usa os ${list.length} itens da lista.`);
     }
   }
-  // 2) Caminho do bloco que reúne as cartas: a carta é o item que se repete dentro dele (guiado pelos campos)
-  if (nodes.length === 1) {
+  // 2) Tabela (o XPath da tabela é o jeito indicado na página em tabela): cada linha com dados é uma carta; as linhas de
+  //    títulos, de grupo ou de aviso ficam de fora
+  let table = false;
+  if (nodes.length === 1 && ['table', 'tbody', 'thead'].includes(nodes[0].tag)) {
+    const box = nodes[0];
+    const t = require('./contemplated-tables').tableRows(doc, box);
+    if (t.rows.length) {
+      item = `${item.includes('|') ? `(${item})` : item}${box.tag === 'table' ? '//' : '/'}tr[td]`;
+      nodes = t.rows;
+      changed = true;
+      table = true;
+      notes.push(`Tabela: ${t.rows.length} linha(s) com dados, cada uma é uma carta${t.skipped ? ` (${t.skipped} linha(s) de títulos, grupo ou aviso ficam de fora)` : ''}.`);
+    }
+  }
+  // 3) Caminho do bloco que reúne as cartas: a carta é o item que se repete dentro dele (guiado pelos campos)
+  if (nodes.length === 1 && !table) {
     const box = nodes[0];
     const targets = [];
     for (const f of Object.values(fields)) {
@@ -267,24 +281,26 @@ function resolvePage(doc, itemPath, fields, labels = {}) {
     }
     const u = repeatingUnit(item, doc, box, targets);
     if (u) adopt(u.path, u.nodes, `O XPath da carta apontava para o bloco que reúne as cartas (<${box.tag}>); a coleta usa cada um dos ${u.nodes.length} itens.`);
-    else if (['table', 'tbody', 'thead', 'ul', 'ol'].includes(box.tag)) {
-      const p = ['table'].includes(box.tag) ? `${item}//tr[td]` : ['tbody', 'thead'].includes(box.tag) ? `${item}/tr[td]` : `${item}/li`;
+    else if (['ul', 'ol'].includes(box.tag)) {
+      const p = `${item}/li`;
       const list = units(safeNodes(p, doc) || []);
-      if (list.length >= 2) adopt(p, list, `O XPath da carta apontava para a ${box.tag === 'table' ? 'tabela' : 'lista'} inteira; a coleta usa cada uma das ${list.length} ${box.tag === 'ul' || box.tag === 'ol' ? 'linhas da lista' : 'linhas'}.`);
+      if (list.length >= 2) adopt(p, list, `O XPath da carta apontava para a lista inteira; a coleta usa cada um dos ${list.length} itens da lista.`);
     }
   }
-  // Linhas de cabeçalho (só <th>) não são cartas
-  if (nodes.length > 1 && nodes.every((n) => n.tag === 'tr') && nodes.some(hasTd)) {
-    const heads = nodes.filter((n) => !hasTd(n)).length;
-    if (heads) {
-      nodes = nodes.filter(hasTd);
-      notes.push(`${heads} linha(s) de cabeçalho ignorada(s).`);
+  // Linhas de títulos (cabeçalho, só <th> ou a primeira linha com os nomes das colunas), de grupo ou de aviso não são cartas
+  if (!table && nodes.length > 1 && nodes.every((n) => n.tag === 'tr') && nodes.some(hasTd)) {
+    const t = require('./contemplated-tables').dataRows(doc, nodes);
+    if (t.dropped) {
+      nodes = t.rows;
+      notes.push(`${t.dropped} linha(s) de títulos, grupo ou aviso ignorada(s).`);
     }
   }
 
   // Campos: o caminho de cada um lido dentro da carta
   const plan = { item_path: item, fields: planFields(doc, nodes, orig, fields, labels, changed, notes) };
-  const adjusted = changed || Object.values(plan.fields).some((f) => f.how === 'dentro' || f.how === 'ajustado');
+  // Na tabela informada pelo XPath da tabela, o caminho fica como está (é o jeito indicado)
+  if (table) plan.user_item = String(itemPath).trim();
+  const adjusted = (changed && !table) || Object.values(plan.fields).some((f) => f.how === 'dentro' || f.how === 'ajustado');
   return { nodes, plan, notes, adjusted };
 }
 
@@ -329,6 +345,13 @@ function planFields(doc, nodes, orig, fields, labels = {}, changed = false, note
         continue;
       }
       if (abs) {
+        // O primeiro achado na página está fora das cartas (ex.: a linha de títulos), mas cada carta tem o seu: lê dentro dela
+        const inside = nodes.length > 1 ? safeNodes(p, nodes[0], { inside: true }) : null;
+        if (inside && inside.length) {
+          plan.fields[k] = { path: p, how: 'dentro' };
+          notes.push(`Campo "${label(k)}": o caminho começa em "${p.startsWith('//') ? '//' : '/'}"; é lido dentro de cada carta (.${p.startsWith('//') ? p : `/${p.replace(/^\/+/, '')}`}).`);
+          continue;
+        }
         plan.fields[k] = { path: p, how: 'pagina' };
         if (nodes.length > 1) notes.push(`Campo "${label(k)}": está fora das cartas; o valor da página vale para todas as cartas dela.`);
         continue;
@@ -351,7 +374,129 @@ function planFields(doc, nodes, orig, fields, labels = {}, changed = false, note
 }
 
 /** Valores de cada carta pelo plano (com a expressão regular e o valor fixo de cada campo). */
-function readItems(doc, nodes, plan, fields, pageValues = {}) {
+/* ------------------------- Termo fixo ------------------------- */
+
+// Tipo do valor de cada campo no termo fixo: número em reais, número de parcelas, código curto ou texto
+const TERM_KIND = { credito: 'money', entrada: 'money', parcela: 'money', saldo: 'money', prazo: 'int', grupo: 'token', cota: 'token', codigo: 'token' };
+const TERM_VALUE = {
+  money: '\\d(?:[\\d.,]*\\d)?(?:\\s*(?:mil|mi|milh(?:ão|ao|ões|oes)|k)\\b)?',
+  int: '\\d{1,4}',
+  token: '[A-Za-z0-9][\\w./-]*',
+};
+const ACCENTS = { a: 'aáàâãä', e: 'eéèêë', i: 'iíìîï', o: 'oóòôõö', u: 'uúùûü', c: 'cç', n: 'nñ' };
+/** Texto fixo do termo como expressão: sem diferença de acento, maiúscula e espaço ("R$" acha "R$1" e "R$ 1"). */
+function termLiteral(s) {
+  let out = '';
+  for (const ch of String(s || '')) {
+    const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (/\s/.test(ch)) {
+      if (!out.endsWith('\\s*')) out += '\\s*';
+    } else if (ACCENTS[base]) out += `[${ACCENTS[base]}]`;
+    else if (ch === ':') out += ':?';
+    else out += ch.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+  }
+  return out;
+}
+/**
+ * Termo fixo do campo: o texto que vem antes (e, se houver, depois) do valor, com {valor} no lugar dele. "R$ {valor}"
+ * pega o número logo depois do "R$"; "{valor}x" o número antes do "x"; "Grupo {valor}" o código depois de "Grupo". Sem
+ * {valor}, o termo é o texto antes do valor ("R$" = "R$ {valor}"). key: o campo (define o formato do valor).
+ */
+function compileTerm(term, key) {
+  let t = hx.squash(String(term || ''));
+  if (!t) return null;
+  if (!/\{valor\}/i.test(t)) t = `${t} {valor}`;
+  const at = t.search(/\{valor\}/i);
+  const before = t.slice(0, at).trim();
+  const after = t.slice(at + 7).replace(/\{valor\}/gi, ' ').trim();
+  const kind = TERM_KIND[key] || 'text';
+  const pre = termLiteral(before);
+  const post = termLiteral(after);
+  const value = kind !== 'text' ? TERM_VALUE[kind] : post ? '[^|]+?' : '[^|•·;]+';
+  const re = new RegExp(`${pre ? `${pre}\\s*` : ''}(${value})${post ? `\\s*${post}` : ''}`, 'i');
+  return { re, kind, post: !!post };
+}
+/** Valor achado pelo termo no texto (para texto sem fim marcado: até o próximo "Nome:" ou "R$"). */
+function termValue(c, text) {
+  const m = c.re.exec(String(text || ''));
+  if (!m) return '';
+  let v = hx.squash(m[1]);
+  if (c.kind === 'text' && !c.post) {
+    const cut = v.search(/\s(?:[A-Za-zÀ-ÿ][\wÀ-ÿ.]*\s*:|R\$)/);
+    if (cut > 0) v = v.slice(0, cut);
+    v = v.slice(0, 80).replace(/[\s\-–—:|,.]+$/, '');
+  }
+  return v;
+}
+const BLOCKS = new Set(['td', 'th', 'tr', 'div', 'p', 'li', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'dd', 'dt', 'dl', 'section', 'article', 'table', 'thead', 'tbody', 'ul', 'ol', 'header', 'footer', 'label', 'button']);
+/** Texto da carta com " | " entre as células e os blocos (para o termo não juntar dois valores vizinhos). */
+function itemText(el) {
+  if (!el || el.type !== 'element') return hx.squash(hx.textOf(el));
+  let out = '';
+  const walk = (x) => {
+    for (const c of x.children || []) {
+      if (c.type === 'text') out += c.text;
+      else if (c.type === 'element' && c.tag !== 'script' && c.tag !== 'style') {
+        const block = BLOCKS.has(c.tag);
+        if (block) out += ' | ';
+        walk(c);
+        if (block) out += ' | ';
+      }
+    }
+  };
+  walk(el);
+  return out.replace(/\s+/g, ' ').replace(/(?:\s*\|\s*)+/g, ' | ').replace(/^\s*\|\s*|\s*\|\s*$/g, '').trim().slice(0, 8000);
+}
+/**
+ * Aplica o termo fixo: procura primeiro no texto do campo (o do caminho) e, sem achar, no texto da carta toda.
+ * Devolve { value, where: 'campo' | 'carta' | null }.
+ */
+function applyTerm(c, fieldText, wholeText) {
+  if (fieldText) {
+    const v = termValue(c, fieldText);
+    if (v) return { value: v, where: 'campo' };
+  }
+  const w = typeof wholeText === 'function' ? wholeText() : wholeText;
+  const v = w ? termValue(c, w) : '';
+  return v ? { value: v, where: 'carta' } : { value: '', where: null };
+}
+/** Termos fixos compilados dos campos ({ campo: termo }). */
+function compileTerms(fields) {
+  const out = {};
+  for (const [k, f] of Object.entries(fields || {})) {
+    if (!f || !f.term) continue;
+    try {
+      out[k] = compileTerm(f.term, k);
+    } catch {
+      out[k] = null;
+    }
+  }
+  return out;
+}
+/**
+ * Valor final do campo: o texto do caminho, o termo fixo (no campo ou na carta) e a expressão; sem nada, o valor fixo.
+ * found: contagem de onde o termo achou o valor ({ campo: { campo, carta, nada } }).
+ */
+function fieldValue(k, f, text, term, whole, found) {
+  let v = hx.squash(String(text ?? '').slice(0, 2000));
+  if (term) {
+    const r = applyTerm(term, v, whole);
+    if (found) {
+      const s = found[k] || (found[k] = { campo: 0, carta: 0, nada: 0 });
+      s[r.where || 'nada']++;
+    }
+    v = r.value;
+  }
+  if (f.regex && v) {
+    const mm = new RegExp(f.regex, 'i').exec(v);
+    v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
+  }
+  if (!v && f.value) v = f.value;
+  return v;
+}
+
+function readItems(doc, nodes, plan, fields, pageValues = {}, found = null) {
+  const terms = compileTerms(fields);
   const page = {};
   for (const [k, pf] of Object.entries(plan.fields)) {
     if (pf.how !== 'pagina') continue;
@@ -365,6 +510,8 @@ function readItems(doc, nodes, plan, fields, pageValues = {}) {
   }
   return nodes.slice(0, 2000).map((n) => {
     const raw = {};
+    let whole = null;
+    const wholeText = () => (whole === null ? (whole = itemText(n)) : whole);
     for (const [k, f] of Object.entries(fields)) {
       if (!f) continue;
       const pf = plan.fields[k];
@@ -377,13 +524,8 @@ function readItems(doc, nodes, plan, fields, pageValues = {}) {
         } catch {
           v = '';
         }
-      } else v = f.value || '';
-      v = hx.squash(String(v ?? '').slice(0, 2000));
-      if (f.regex && v) {
-        const mm = new RegExp(f.regex, 'i').exec(v);
-        v = mm ? hx.squash(mm[1] ?? mm[0]) : '';
       }
-      raw[k] = v;
+      raw[k] = fieldValue(k, f, v, terms[k], wholeText, found);
     }
     return raw;
   });
@@ -400,7 +542,8 @@ function readHtml(doc, itemPath, fields, { prevPlan = null, labels = {} } = {}) 
     if (!nodes.length) nodes = units(safeNodes(tailPath(prevPlan.item_path), doc) || []);
     if (nodes.length) r = { nodes, plan: prevPlan, notes: ['Página lida pelo modelo da primeira página (veio só o trecho com as cartas).'], adjusted: false };
   }
-  const items = readItems(doc, r.nodes, r.plan, fields, prevPlan?.page_values || {});
+  const found = {};
+  const items = readItems(doc, r.nodes, r.plan, fields, prevPlan?.page_values || {}, found);
   // Valores da página (fora das cartas) guardados para as continuações que vêm só com o trecho das cartas
   const pv = {};
   Object.entries(r.plan.fields).forEach(([k, f]) => {
@@ -411,18 +554,18 @@ function readHtml(doc, itemPath, fields, { prevPlan = null, labels = {} } = {}) 
   if (items.length >= 2 && items.every((it) => it.credito && it.credito === items[0].credito && it.entrada === items[0].entrada)) {
     r.notes.push('Todas as cartas vieram com o mesmo crédito e a mesma entrada: confira se os caminhos dos campos são relativos à carta (ex.: .//td[2]).');
   }
-  return { ...r, plan, items };
+  return { ...r, plan, items, term_found: found };
 }
 
 /** Caminhos que a coleta usa de fato (para "Usar estes caminhos" na tela). */
 function effective(plan, fields) {
-  const out = { item_path: plan.item_path, fields: {} };
+  const out = { item_path: plan.user_item || plan.item_path, fields: {} };
   for (const [k, f] of Object.entries(fields)) {
     if (!f) continue;
     const pf = plan.fields[k];
     let path = f.path || '';
     if (pf) path = pf.how === 'dentro' && isAbs(pf.path) ? `.${pf.path.trim().startsWith('//') ? pf.path.trim() : `/${pf.path.trim().replace(/^\/+/, '')}`}` : pf.path;
-    out.fields[k] = { ...(path ? { path } : {}), ...(f.regex ? { regex: f.regex } : {}), ...(f.value ? { value: f.value } : {}) };
+    out.fields[k] = { ...(path ? { path } : {}), ...(f.term ? { term: f.term } : {}), ...(f.regex ? { regex: f.regex } : {}), ...(f.value ? { value: f.value } : {}) };
   }
   return out;
 }
@@ -721,7 +864,7 @@ function addressBase(url) {
 
 module.exports = {
   NAV_MODES, HTML_MAX, cleanHtml, resolvePage, planFields, readHtml, readItems, effective, htmlFromJson, nextPage, continueFrom, bumpPage, clickTarget,
-  scrollTarget, tailPath, relPath, addressUrl, addressBase,
+  scrollTarget, tailPath, relPath, addressUrl, addressBase, compileTerm, compileTerms, applyTerm, fieldValue, itemText,
   // Para a leitura dos cards (contemplated-cards.js)
   _h: { classes, units, isInside, sameKind, walkElements, fold, safeNodes, resolveUrl, baseOf, closest, DATA_URL, ROWISH, stepFor },
 };

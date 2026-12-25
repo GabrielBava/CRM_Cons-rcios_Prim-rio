@@ -2527,6 +2527,7 @@ td.center, th.center { text-align: center; }
 .ct-partner-head h2 { margin: 0 0 4px; font-size: 1.1rem; }
 .ct-partner-head .badges { align-items: center; }
 .ct-src-table tr.off td { opacity: .6; }
+.ct-src-table tr.off td.ct-acts { opacity: 1; }
 .ct-url { max-width: 28rem; }
 .ct-url a { word-break: break-all; font-size: var(--fs-sm); }
 .ct-acts { white-space: nowrap; text-align: right; }
@@ -2539,6 +2540,21 @@ td.center, th.center { text-align: center; }
 .ct-adv summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-muted); margin-bottom: 8px; }
 .ct-fields input { width: 100%; min-width: 7rem; }
 .ct-fields td:first-child { white-space: nowrap; font-size: var(--fs-sm); }
+.ct-fields:not(.with-regex) .ct-rx { display: none; }
+.ct-fields input::placeholder { color: color-mix(in srgb, var(--text-muted) 70%, transparent); }
+.ct-rx-toggle { margin: 6px 0 0; }
+.ct-fields-help ul { margin: 2px 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ct-fields-help code, .ct-map code, .ct-rec code { font-size: var(--fs-xs); word-break: break-all; }
+/* Reconhecer campos (tabela) e o mapa de onde vem cada campo */
+.ct-rec-bar { margin: 2px 0 6px; }
+.ct-rec { border: 1px solid color-mix(in srgb, var(--primary-bright) 35%, var(--border)); background: color-mix(in srgb, var(--primary-bright) 5%, transparent); border-radius: var(--radius-sm); padding: 8px 12px; margin: 6px 0 10px; }
+.ct-rec > p { margin: 3px 0; }
+.ct-map td { font-size: var(--fs-xs); vertical-align: top; }
+.ct-map tr.free td, .ct-map tr.empty td { color: var(--text-muted); }
+.ct-map tr.empty td:first-child { color: var(--warning); }
+.ct-ex { max-width: 16rem; overflow-wrap: anywhere; }
+.ct-model-table td { font-size: var(--fs-xs); }
+.ct-model-table td:first-child { white-space: nowrap; font-weight: 600; }
 .ct-test { margin-top: 12px; }
 .ct-test-table tr.rejected td { background: color-mix(in srgb, var(--danger) 7%, transparent); }
 .ct-raw { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 0; font-size: var(--fs-xs); }

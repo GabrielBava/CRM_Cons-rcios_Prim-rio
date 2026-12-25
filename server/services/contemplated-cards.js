@@ -688,11 +688,12 @@ function readListing(doc, { itemPath = '', fields = {}, prevPlan = null, pageUrl
   const found = findCards(doc, { itemPath, prevPath: prevPlan?.item_path || null, ctx });
   const notes = found.notes.slice();
   const nodes = found.nodes;
-  const conf = Object.fromEntries(Object.entries(fields || {}).filter(([, f]) => f && (f.path || f.value)));
+  const conf = Object.fromEntries(Object.entries(fields || {}).filter(([, f]) => f && (f.path || f.value || f.term)));
   const plan = { kind: 'listagem', item_path: found.path, fields: scrape.planFields(doc, nodes, nodes, conf, labels, true, notes), page_values: prevPlan?.page_values || {} };
   let over = [];
+  const termFound = {};
   try {
-    over = Object.keys(conf).length ? scrape.readItems(doc, nodes, plan, conf, plan.page_values) : [];
+    over = Object.keys(conf).length ? scrape.readItems(doc, nodes, plan, conf, plan.page_values, termFound) : [];
   } catch {
     over = [];
   }
@@ -711,9 +712,13 @@ function readListing(doc, { itemPath = '', fields = {}, prevPlan = null, pageUrl
     return out;
   });
   return {
-    nodes, plan, notes, adjusted: found.adjusted, items,
+    nodes, plan, notes, adjusted: found.adjusted, items, term_found: termFound,
     cards: { count: nodes.length, path: found.path, how: found.how, links: items.filter((x) => x.link).length, fields: stats },
   };
 }
 
-module.exports = { PAGE_KINDS, KNOWN_ADMINS, readListing, readCard, readDetail, findCards, cardLinks, context, labelOf, comboText, hasCombo };
+module.exports = {
+  PAGE_KINDS, KNOWN_ADMINS, readListing, readCard, readDetail, findCards, cardLinks, context, labelOf, comboText, hasCombo,
+  // Para as tabelas (contemplated-tables.js)
+  isAdmin, hasMoney, moneyValue, stableId, SEG_WORDS, STATUS_WORDS, SOCIAL, LINK_WORDS,
+};
